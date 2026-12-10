@@ -1,0 +1,314 @@
+'use strict';
+/* global window, document, F, requestAnimationFrame, getComputedStyle */
+const api = window.api;
+const $ = (id) => document.getElementById(id);
+
+const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const AFTERGLOW_SEC = 3;
+
+api.getState().then((st) => {
+  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis; O.sync = st.sync;
+  applySettings(); buildTimeline(); renderSummary();
+});
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; buildTimeline(); renderSummary(); });
+api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; buildTimeline(); renderSummary(); });
+api.on('sync', (s) => { O.sync = s; });
+api.on('settings', (s) => { O.settings = s; applySettings(); });
+api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
+api.on('overlay:cycle', () => { O.density = (O.density + 1) % 3; applyDensity(); });
+
+// ------------------------------------------------------------------ layout
+function applySettings() {
+  const s = O.settings; if (!s) return;
+  const root = $('root');
+  root.style.transform = `scale(${s.overlayScale || 1})`;
+  root.style.width = 100 / (s.overlayScale || 1) + 'vw'; root.style.height = 100 / (s.overlayScale || 1) + 'vh';
+  root.style.opacity = s.overlayOpacity ?? 0.95;
+  const W = window.innerWidth / (s.overlayScale || 1);
+  for (const [key, pos] of Object.entries(s.widgets || {})) {
+    const el = document.querySelector(`.w[data-key="${key}"]`);
+    if (!el) continue;
+    const w = el.offsetWidth || 300;
+    const x = pos.x ?? (key === 'timeline' ? (W - w) / 2 : W - w - 24);
+    const y = pos.y ?? (window.innerHeight / (s.overlayScale || 1) - 170);
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+  }
+  applyDensity();
+}
+
+function applyDensity() {
+  // 0 = everything, 1 = duel + speed only, 2 = chip only
+  const vis = { duel: O.density < 2, speed: O.density < 2, summary: O.density === 0, timeline: O.density === 0 };
+  for (const el of document.querySelectorAll('.w')) {
+    const k = el.dataset.key;
+    const userOn = !O.settings || !O.settings.widgets[k] || O.settings.widgets[k].visible !== false;
+    el.classList.toggle('hidden', !O.edit && !(vis[k] && userOn));
+  }
+  $('w-duel').classList.toggle('compact', O.density === 1);
+}
+
+// drag in edit mode
+let drag = null;
+document.addEventListener('pointerdown', (e) => {
+  if (!O.edit) return;
+  const w = e.target.closest('.w'); if (!w) return;
+  const sc = (O.settings && O.settings.overlayScale) || 1;
+  drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc };
+  w.setPointerCapture(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  drag.w.style.left = Math.round(e.clientX / drag.sc - drag.dx) + 'px';
+  drag.w.style.top = Math.round(e.clientY / drag.sc - drag.dy) + 'px';
+});
+document.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const k = drag.w.dataset.key;
+  api.setSettings({ widgets: { [k]: { x: drag.w.offsetLeft, y: drag.w.offsetTop } } });
+  drag = null;
+});
+
+// ------------------------------------------------------------------ clock
+function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
+function nowTick() {
+  const s = O.sync;
+  if (!s || s.anchorTick == null) return null;
+  return s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr() + (s.offsetTicks || 0);
+}
+
+function roundAt(tick) {
+  if (!O.header) return null;
+  let r = null;
+  for (const rd of O.header.rounds) if (rd.startTick <= tick) r = rd; else break;
+  return r;
+}
+
+// speed at a tick: duel trace (every tick) when available, otherwise the 4-tick timeline
+function speedAt(tick, duel) {
+  if (duel && duel.speedTrace.length) {
+    const tr0 = duel.speedTrace[0].tick;
+    const p = duel.speedTrace[Math.round(tick) - tr0];
+    if (p && p.tick === Math.round(tick)) return { speed: p.speed, limit: p.limit };
+  }
+  const tl = O.analysis && O.analysis.timeline;
+  if (!tl || !tl.length) return null;
+  let lo = 0, hi = tl.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= tick) lo = m; else hi = m - 1; }
+  const row = tl[lo];
+  if (!row[2]) return { speed: 0, limit: null, dead: true };
+  return { speed: row[1], limit: limitFor(row[3], row[4]) };
+}
+
+const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
+  deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
+const ALIAS = { 'ak-47': 'ak47', 'm4a4': 'm4a1', 'm4a1-s': 'm4a1_silencer', 'galil ar': 'galilar', 'sg 553': 'sg556', 'desert eagle': 'deagle', 'r8 revolver': 'revolver', 'ssg 08': 'ssg08', 'scar-20': 'scar20', 'mp5-sd': 'mp5sd', 'ump-45': 'ump45', 'sawed-off': 'sawedoff' };
+function limitFor(weapon, scoped) {
+  if (!weapon) return null;
+  const k0 = String(weapon).toLowerCase().replace(/^weapon_/, '');
+  const k = ALIAS[k0] || k0;
+  if (/knife|bayonet|karambit|dagger|c4|grenade|flashbang|smoke|molotov|decoy|incgren/.test(k)) return null;
+  const s = SPEEDS[k] || [240];
+  return (scoped && s[1] ? s[1] : s[0]) * 0.34;
+}
+
+function duelState(tick) {
+  const ds = (O.analysis && O.analysis.duels) || [];
+  let active = null, recent = null, next = null;
+  for (const d of ds) {
+    if (tick >= d.startTick && tick <= d.endTick) active = d;
+    else if (tick > d.endTick && tick <= d.endTick + AFTERGLOW_SEC * tr()) recent = d;
+    else if (d.startTick > tick && !next) next = d;
+  }
+  return { active, recent, next };
+}
+
+// ------------------------------------------------------------------ render
+function renderChip(tick) {
+  const s = O.sync, chip = $('chip');
+  let text, cls = '';
+  if (!O.header) text = 'No demo loaded in DuelLens';
+  else if (!O.analysis) text = 'Pick a player in DuelLens';
+  else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
+    if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
+    else text = 'Waiting for CS2 · start the demo';
+  } else {
+    const r = roundAt(tick);
+    text = `${O.analysis.player.name} · R${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '×'}${s.offsetTicks ? ` · ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    cls = 'live';
+  }
+  chip.className = 'chip ' + cls;
+  $('chipText').innerHTML = `<span class="brand">DuelLens</span> ${F.esc(text)}`;
+}
+
+function renderDuel(tick, st) {
+  const body = $('duelBody');
+  const d = st.active || st.recent;
+  if (!d) {
+    O.lastKey = null;
+    if (st.next) {
+      const sec = (st.next.firstContactTick - tick) / tr();
+      const sameRound = roundAt(tick) && roundAt(tick).index === st.next.roundIndex;
+      body.innerHTML = `<div class="d-head"><span class="d-title">Next duel</span><span class="dim">#${st.next.id} · R${st.next.round}</span></div>
+        <div class="d-next">vs <b>${F.esc(st.next.enemyName)}</b> · ${F.weapon(st.next.weapon)} ${sameRound ? `in <b>${Math.max(0, sec).toFixed(1)}s</b>` : `in round ${st.next.round}`}</div>`;
+    } else body.innerHTML = '<div class="d-idle">No more duels for this player.</div>';
+    return;
+  }
+  const live = !!st.active;
+  const shown = d.shots.filter((s) => s.tick <= tick);
+  // rebuild only when the duel or revealed shots change (keeps the pop animation sane)
+  const resolved = (d.killTick && tick >= d.killTick) || (d.deathTick && tick >= d.deathTick) || tick > d.lastContactTick;
+  const key = `${d.id}:${shown.length}:${resolved}`;
+  if (key === O.lastKey) { updateLiveStats(d, tick); return; }
+  O.lastKey = key;
+  const o = F.outcome(d.outcome);
+  const hits = shown.filter((s) => s.hit).length;
+  const s0 = d.shots[0];
+  const fsShown = s0 && s0.tick <= tick;
+  body.innerHTML = `
+    <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
+    <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
+    <div class="d-wp"><span>${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</span><span>${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</span></div>
+    <div class="shots">${shown.map((s) => `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.accurate ? '' : ' moving'}" title="${Math.round(s.speed)} u/s"></i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
+    <div class="d-stats">
+      <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
+      <div class="st"><span>Accuracy</span><b>${shown.length ? Math.round((hits / shown.length) * 100) + '%' : '–'}</b></div>
+      <div class="st"><span>1st shot spd</span><b class="${fsShown ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown ? Math.round(s0.speed) : '–'}</b></div>
+      <div class="st"><span>Movement</span><b class="${fsShown && d.counterStrafe === 'moving' ? 'bad' : fsShown && d.counterStrafe === 'counter-strafed' ? 'good' : ''}" style="font-size:12px">${fsShown && d.counterStrafe ? F.csLabel[d.counterStrafe] : '–'}</b></div>
+      <div class="st"><span>Dmg dealt</span><b id="liveDmg">–</b></div>
+      <div class="st"><span>${resolved && d.timeToKillMs != null ? 'TTK' : 'Elapsed'}</span><b id="liveT">–</b></div>
+    </div>
+    ${resolved ? `<div class="d-result"><span class="badge ${o.cls}">${o.icon} ${o.label}</span>${d.killFlags.length ? `<span class="d-flags">${d.killFlags.map(F.esc).join(' · ')}</span>` : ''}${d.shotFirst ? '<span class="d-flags">shot first</span>' : ''}</div>` : ''}`;
+  updateLiveStats(d, tick);
+}
+
+function updateLiveStats(d, tick) {
+  const dmg = d.shots.filter((s) => s.tick <= tick).reduce((a, s) => a + (s.damage || 0), 0);
+  const el = $('liveDmg'); if (el) el.textContent = dmg;
+  const t = $('liveT');
+  if (t) {
+    const resolved = (d.killTick && tick >= d.killTick) || (d.deathTick && tick >= d.deathTick) || tick > d.lastContactTick;
+    t.textContent = resolved && d.timeToKillMs != null ? F.ms(d.timeToKillMs) : Math.max(0, (Math.min(tick, d.lastContactTick) - d.firstContactTick) / tr()).toFixed(1) + 's';
+  }
+}
+
+// speed widget + sparkline
+const spark = $('spark'), sctx = spark.getContext('2d');
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COL = {};
+function renderSpeed(tick, st) {
+  const d = st.active;
+  const cur = speedAt(tick, d);
+  const max = 260;
+  if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = '–'; $('spdState').className = 'spd-state'; return; }
+  const sp = Math.round(cur.speed);
+  $('spdVal').textContent = cur.dead ? '–' : sp;
+  const limit = cur.limit;
+  $('gZone').style.width = limit ? (limit / max) * 100 + '%' : '0';
+  $('gLimit').style.left = limit ? (limit / max) * 100 + '%' : '-10px';
+  const fill = $('gFill');
+  fill.style.width = Math.min(100, (sp / max) * 100) + '%';
+  let state = 'mov', label = 'MOVING';
+  if (cur.dead) { state = ''; label = 'DEAD'; }
+  else if (limit == null) { state = ''; label = 'NO GUN'; }
+  else if (sp <= limit) {
+    state = 'acc'; label = 'ACCURATE';
+    const before = speedAt(tick - 0.25 * tr(), d);
+    if (before && before.limit && before.speed > before.limit * 1.6) { state = 'cs'; label = 'STOPPED'; }
+  }
+  fill.className = 'g-fill ' + (state === 'cs' ? 'acc' : state);
+  const se = $('spdState'); se.textContent = label; se.className = 'spd-state ' + state;
+
+  // sparkline: last 3 s
+  if (!COL.ink) Object.assign(COL, { ink: css('--ink'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss') });
+  const dpr = window.devicePixelRatio || 1, W = spark.clientWidth, H = spark.clientHeight;
+  if (spark.width !== W * dpr) { spark.width = W * dpr; spark.height = H * dpr; }
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.clearRect(0, 0, W, H);
+  const span = 3 * tr(), t0 = tick - span;
+  const X = (t) => ((t - t0) / span) * W, Y = (v) => H - 4 - (Math.min(v, max) / max) * (H - 8);
+  const pts = [];
+  for (let t = t0; t <= tick; t += 2) { const p = speedAt(t, d) || speedAt(t, null); if (p) pts.push([t, p.speed, p.limit]); }
+  if (pts.length) {
+    sctx.fillStyle = COL.zone;
+    sctx.beginPath(); sctx.moveTo(X(pts[0][0]), H);
+    for (const p of pts) sctx.lineTo(X(p[0]), Y(p[2] || 0));
+    sctx.lineTo(X(pts[pts.length - 1][0]), H); sctx.fill();
+    sctx.strokeStyle = COL.ink; sctx.lineWidth = 2; sctx.lineJoin = 'round';
+    sctx.beginPath();
+    pts.forEach((p, i) => (i ? sctx.lineTo(X(p[0]), Y(p[1])) : sctx.moveTo(X(p[0]), Y(p[1]))));
+    sctx.stroke();
+  }
+  // shots in window (from any duel)
+  for (const du of (O.analysis && O.analysis.duels) || []) {
+    if (du.endTick < t0 || du.startTick > tick) continue;
+    for (const s of du.shots) {
+      if (s.tick < t0 || s.tick > tick) continue;
+      const x = X(s.tick), y = Y(s.speed);
+      sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.9)'; sctx.fill();
+      sctx.beginPath(); sctx.arc(x, y, s.hit ? 4.5 : 3.8, 0, Math.PI * 2);
+      if (s.hit) { sctx.fillStyle = COL.hit; sctx.fill(); } else { sctx.strokeStyle = COL.miss; sctx.lineWidth = 2; sctx.stroke(); }
+    }
+  }
+}
+
+function renderSummary() {
+  const el = $('sumBody');
+  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in DuelLens.</div>'; return; }
+  const s = O.analysis.summary;
+  el.innerHTML = `<div class="s-name">${F.esc(O.analysis.player.name)}</div><div class="s-sub">${s.duels} duels this match</div>
+    <div class="s-row"><span>Duels W–L–T</span><b>${s.won}–${s.lost}–${s.traded}</b></div>
+    <div class="s-row"><span>Win rate</span><b>${F.pct(s.winRate)}</b></div>
+    <div class="s-row"><span>Accuracy</span><b>${F.pct(s.accuracy)}</b></div>
+    <div class="s-row"><span>Headshot %</span><b>${F.pct(s.hsRate)}</b></div>
+    <div class="s-row"><span>First-shot acc.</span><b>${F.pct(s.firstShotAccuracy)}</b></div>
+    <div class="s-sep"></div>
+    <div class="s-row"><span>Shots at accurate spd</span><b>${F.pct(s.accurateShotPct)}</b></div>
+    <div class="s-row"><span>Counter-strafed</span><b>${F.pct(s.counterStrafeRate)}</b></div>
+    <div class="s-row"><span>Acc. still / moving</span><b>${F.pct(s.accuracyWhenStill)} / ${F.pct(s.accuracyWhenMoving)}</b></div>
+    <div class="s-row"><span>Median TTK</span><b>${F.ms(s.medianTimeToKillMs)}</b></div>`;
+}
+
+// timeline
+let tlScale = null;
+function buildTimeline() {
+  const rounds = O.header ? O.header.rounds : [];
+  $('tlRounds').innerHTML = ''; $('tlDuels').innerHTML = '';
+  if (!rounds.length) { tlScale = null; return; }
+  const a = rounds[0].startTick, b = rounds[rounds.length - 1].nextStartTick || rounds[rounds.length - 1].endTick || O.header.meta.lastTick;
+  tlScale = (t) => Math.max(0, Math.min(100, ((t - a) / (b - a)) * 100));
+  $('tlRounds').innerHTML = rounds.map((r, i) => {
+    const end = r.nextStartTick || r.endTick || b;
+    return `<div data-i="${i}" style="width:${tlScale(end) - tlScale(r.startTick)}%"></div>`;
+  }).join('');
+  if (O.analysis) $('tlDuels').innerHTML = O.analysis.duels.map((d) => `<i data-id="${d.id}" class="${F.outcome(d.outcome).cls}" style="left:${tlScale(d.firstContactTick)}%"></i>`).join('');
+}
+
+function renderTimeline(tick, st) {
+  if (!tlScale) { $('tlLeft').textContent = ''; $('tlRight').textContent = ''; return; }
+  $('tlHead').style.left = tlScale(tick) + '%';
+  const r = roundAt(tick);
+  document.querySelectorAll('#tlRounds div').forEach((el) => el.classList.toggle('cur', r && +el.dataset.i === O.header.rounds.indexOf(r)));
+  document.querySelectorAll('#tlDuels i').forEach((el) => el.classList.toggle('active', st.active && +el.dataset.id === st.active.id));
+  const inRound = r && r.freezeEndTick != null ? (tick - r.freezeEndTick) / tr() : null;
+  $('tlLeft').innerHTML = r ? `Round <b>${r.index + 1}</b> / ${O.header.rounds.length}${inRound != null && inRound >= 0 ? ` · ${F.clock(inRound)}` : ' · freeze time'}` : '';
+  const done = O.analysis ? O.analysis.duels.filter((d) => d.endTick < tick) : [];
+  $('tlRight').innerHTML = O.analysis ? `Duels so far <b>${done.filter((d) => d.outcome === 'won').length}W ${done.filter((d) => d.outcome === 'lost').length}L</b> of ${done.length}` : '';
+}
+
+function frame() {
+  const tick = nowTick();
+  renderChip(tick);
+  if (tick != null && O.analysis) {
+    const st = duelState(tick);
+    renderDuel(tick, st);
+    renderSpeed(tick, st);
+    renderTimeline(tick, st);
+  } else if (!O.analysis) {
+    $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
+  } else {
+    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+  }
+  setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
+}
+window.addEventListener('resize', applySettings);
+frame();

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>DuelLens</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◎</span> DuelLens <span class="tag">CS2 duel analyzer</span></div>
+    <div class="file" id="fileInfo">No demo loaded</div>
+    <label class="player-pick" id="playerPickWrap" hidden>
+      <span>Player</span>
+      <select id="playerSelect"></select>
+    </label>
+    <div class="spacer"></div>
+    <div class="pills">
+      <span class="pill" id="pillGsi" title="Game State Integration: keeps the overlay in sync with the demo you are watching">GSI</span>
+      <span class="pill" id="pillNetcon" title="CS2 console link (launch option -netconport 2121): lets DuelLens jump the demo to a duel">Console</span>
+    </div>
+    <button class="btn" id="btnOpen">Open demo</button>
+    <button class="btn ghost" id="btnSample" title="Synthetic match: explore the UI without a demo">Sample data</button>
+    <button class="btn primary" id="btnOverlay" disabled>Show overlay</button>
+    <button class="btn ghost icon" id="btnSettings" title="Setup & settings">⚙</button>
+  </header>
+  <div class="statusbar" id="status"></div>
+
+  <main id="empty" class="empty">
+    <div class="drop" id="drop">
+      <div class="drop-icon">⤓</div>
+      <h1>Drop a CS2 demo here</h1>
+      <p>DuelLens finds every duel your player took and shows how fast they were moving on each shot, whether it hit, and how the fight ended. Then it overlays all of it on CS2 while you watch the demo.</p>
+      <div class="drop-actions"><button class="btn primary" id="btnOpen2">Choose .dem file</button><button class="btn ghost" id="btnSample2">Try sample data</button></div>
+      <ol class="steps">
+        <li><b>Load a demo</b> and pick a player.</li>
+        <li><b>Install the GSI config</b> (⚙) once, and add <code>-netconport 2121</code> to CS2's launch options.</li>
+        <li>Set CS2 to <b>Fullscreen Windowed</b>, play the demo, press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd>.</li>
+      </ol>
+    </div>
+  </main>
+
+  <main id="app" class="app" hidden>
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid-2">
+      <div class="card duel-list-card">
+        <div class="card-head">
+          <h2>Duels</h2>
+          <div class="filters">
+            <select id="fOutcome"><option value="">All outcomes</option><option value="won">Won</option><option value="lost">Lost</option><option value="traded">Traded</option><option value="other">No kill / other</option></select>
+            <select id="fWeapon"><option value="">All weapons</option></select>
+            <select id="fMove"><option value="">Any movement</option><option value="counter-strafed">Counter-strafed</option><option value="stationary">Stationary</option><option value="moving">Shot while moving</option></select>
+            <label class="chk"><input type="checkbox" id="fOpening"> Opening only</label>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="duels" id="duelTable"><thead><tr>
+          <th data-k="id">#</th><th data-k="round">Rd</th><th data-k="enemyName">Opponent</th><th data-k="weapon">Weapon</th>
+          <th data-k="outcome">Result</th><th data-k="shotsFired" class="num">Shots</th><th data-k="accuracy" class="num">Acc</th>
+          <th data-k="firstShotSpeed" class="num" title="Speed when the first shot was fired">1st spd</th><th data-k="counterStrafe">Move</th><th data-k="timeToKillMs" class="num">TTK</th>
+        </tr></thead><tbody></tbody></table></div>
+      </div>
+
+      <div class="card detail" id="detail"></div>
+    </section>
+
+    <section class="grid-3">
+      <div class="card">
+        <div class="card-head"><h2>Accuracy by movement speed</h2><span class="hint">share of the weapon's max speed when firing</span></div>
+        <div id="speedBuckets" class="chart-box"></div>
+        <p class="note">Below 34% of max speed (the green band in duel charts) CS2 applies no movement inaccuracy.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Duels by round</h2><div class="legend"><span><span class="sq good"></span>Won</span><span><span class="sq critical"></span>Lost</span><span><span class="sq warning"></span>Traded</span><span><span class="sq neutral"></span>No kill</span></div></div>
+        <div id="roundStrip" class="round-strip"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>By weapon</h2></div>
+        <table class="mini" id="weaponTable"></table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Overlay setup</h2>
+      <div class="setup-step">
+        <h3>1 · Game State Integration</h3>
+        <p>CS2 sends the round clock to DuelLens. That is how the overlay follows the demo.</p>
+        <button type="button" class="btn" id="btnInstallGsi">Install GSI config</button> <span id="gsiResult" class="hint"></span>
+      </div>
+      <div class="setup-step">
+        <h3>2 · Console link (optional, recommended)</h3>
+        <p>Add <code>-netconport 2121</code> to CS2's launch options in Steam. DuelLens can then jump the demo to any duel ("Watch" buttons, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd>).</p>
+      </div>
+      <div class="setup-step">
+        <h3>3 · Display mode</h3>
+        <p>Use <b>Fullscreen Windowed</b> in CS2 video settings. Exclusive fullscreen hides overlays.</p>
+      </div>
+      <h3>Options</h3>
+      <label class="row"><input type="checkbox" id="optFollow"> Analyze whichever player you spectate in CS2</label>
+      <label class="row">Pre-roll before a duel <input type="number" id="optPreRoll" min="0" max="10" step="0.5"> s</label>
+      <label class="row">Overlay scale <input type="range" id="optScale" min="0.7" max="1.6" step="0.05"></label>
+      <label class="row">Overlay opacity <input type="range" id="optOpacity" min="0.4" max="1" step="0.05"></label>
+      <h3>Hotkeys (global)</h3>
+      <table class="mini keys">
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></td><td>Show / hide overlay</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd> / <kbd>←</kbd></td><td>Next / previous duel</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></td><td>Replay current duel</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Nudge sync ±0.25 s</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd></td><td>Cycle overlay detail level</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></td><td>Edit overlay layout (drag widgets)</td></tr>
+      </table>
+      <div class="dialog-actions"><button class="btn" id="btnExport" type="button">Export analysis JSON</button><span class="spacer"></span><button class="btn primary" value="close">Done</button></div>
+    </form>
+  </dialog>
+
+  <script src="../shared/format.js"></script>
+  <script src="../shared/charts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

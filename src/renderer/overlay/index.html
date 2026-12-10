@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>DuelLens overlay</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div id="root">
+    <div class="chip" id="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
+    <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
+
+    <section class="w" id="w-duel" data-key="duel">
+      <div class="w-grip">Duel</div>
+      <div id="duelBody"></div>
+    </section>
+
+    <section class="w" id="w-speed" data-key="speed">
+      <div class="w-grip">Speed</div>
+      <div class="spd-top">
+        <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
+        <div class="spd-state" id="spdState">–</div>
+      </div>
+      <div class="gauge"><div class="g-zone" id="gZone"></div><div class="g-fill" id="gFill"></div><div class="g-limit" id="gLimit"></div></div>
+      <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
+      <canvas id="spark" width="300" height="70"></canvas>
+      <div class="spark-legend"><span><i class="zone"></i>accurate</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span class="dim">last 3 s</span></div>
+    </section>
+
+    <section class="w" id="w-summary" data-key="summary">
+      <div class="w-grip">Match</div>
+      <div id="sumBody"></div>
+    </section>
+
+    <section class="w" id="w-timeline" data-key="timeline">
+      <div class="w-grip">Timeline</div>
+      <div class="tl-info"><span id="tlLeft"></span><span id="tlRight"></span></div>
+      <div class="tl" id="tl"><div class="tl-rounds" id="tlRounds"></div><div class="tl-duels" id="tlDuels"></div><div class="tl-head" id="tlHead"></div></div>
+    </section>
+  </div>
+  <script src="../shared/format.js"></script>
+  <script src="../shared/charts.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

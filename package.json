@@ -1,0 +1,27 @@
+{
+  "name": "duellens",
+  "version": "0.1.0",
+  "description": "CS2 demo duel analyzer with an in-game overlay: movement speed, shots, hits, accuracy and kills for every duel of a selected player.",
+  "main": "src/main/main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "analyze": "node scripts/analyze-cli.js",
+    "preview": "node scripts/preview.js",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "@laihoe/demoparser2": "^0.42.3"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "dev.duellens.app",
+    "productName": "DuelLens",
+    "files": ["src/**/*", "config/**/*", "package.json"],
+    "asarUnpack": ["node_modules/@laihoe/**"]
+  }
+}

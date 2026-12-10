@@ -1,0 +1,51 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b0e14;
+  --surface: #11151c;
+  --surface-2: #171c25;
+  --surface-3: #1f2632;
+  --line: #262e3b;
+  --grid: #222a36;
+  --ink: #e8ecf2;
+  --ink-2: #98a2b3;
+  --ink-3: #667085;
+  --accent: #f2b33d;
+  /* data colours (validated: blue/orange pair is CVD-safe; hit/miss also differ by fill vs ring) */
+  --hit: #338ced;
+  --miss: #e76624;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --zone: rgba(0, 168, 136, 0.16);
+  --zone-edge: #00a888;
+  /* status (always shown with an icon + label) */
+  --good: #0aac23;
+  --warning: #fbb315;
+  --serious: #f18a59;
+  --critical: #dc3c3d;
+  --font: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+.chart { display: block; font-family: var(--font); overflow: visible; }
+.axis-label { fill: var(--ink-3); font-size: 11px; }
+.axis-label.faint { fill: var(--ink-3); opacity: .7; }
+.zone-label { fill: var(--zone-edge); }
+.value-label { fill: var(--ink-2); font-size: 11px; font-weight: 600; }
+.tooltip { position: fixed; z-index: 1000; display: none; pointer-events: none; min-width: 150px; max-width: 280px;
+  background: #0d1118f2; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px/1.45 var(--font); color: var(--ink);
+  box-shadow: 0 8px 24px #0008; }
+.tt-title { font-weight: 700; margin-bottom: 4px; }
+.tt-row { display: flex; justify-content: space-between; gap: 14px; color: var(--ink-2); }
+.tt-row b { color: var(--ink); font-weight: 600; }
+.tt-sep { height: 1px; background: var(--line); margin: 5px 0; }
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .02em;
+  border: 1px solid currentColor; white-space: nowrap; }
+.badge.good { color: var(--good); } .badge.critical { color: #f06a6b; } .badge.warning { color: var(--warning); }
+.badge.serious { color: var(--serious); } .badge.neutral { color: var(--ink-2); }
+.legend { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.legend i.hit { background: var(--hit); }
+.legend i.miss { border: 2px solid var(--miss); }
+.legend i.hs { background: var(--hit); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--hit); }
+.legend i.zone { border-radius: 2px; background: var(--zone); border: 1px dashed var(--zone-edge); }
+.legend i.line { border-radius: 1px; height: 2px; width: 14px; background: var(--ink); }

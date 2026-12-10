@@ -1,0 +1,29 @@
+'use strict';
+/* global window */
+(function () {
+  const WEAPON_NAMES = {
+    glock: 'Glock-18', hkp2000: 'P2000', usp_silencer: 'USP-S', p250: 'P250', elite: 'Dual Berettas', fiveseven: 'Five-SeveN',
+    tec9: 'Tec-9', cz75a: 'CZ75-Auto', deagle: 'Desert Eagle', revolver: 'R8', mac10: 'MAC-10', mp9: 'MP9', mp7: 'MP7',
+    mp5sd: 'MP5-SD', ump45: 'UMP-45', p90: 'P90', bizon: 'PP-Bizon', ak47: 'AK-47', m4a1: 'M4A4', m4a1_silencer: 'M4A1-S',
+    famas: 'FAMAS', galilar: 'Galil AR', aug: 'AUG', sg556: 'SG 553', awp: 'AWP', ssg08: 'SSG 08', scar20: 'SCAR-20',
+    g3sg1: 'G3SG1', nova: 'Nova', xm1014: 'XM1014', mag7: 'MAG-7', sawedoff: 'Sawed-Off', m249: 'M249', negev: 'Negev',
+  };
+  const OUTCOME = {
+    won: { label: 'Won', cls: 'good', icon: '✔' },
+    lost: { label: 'Lost', cls: 'critical', icon: '✖' },
+    traded: { label: 'Traded', cls: 'warning', icon: '⇄' },
+    unresolved: { label: 'No kill', cls: 'neutral', icon: '—' },
+    enemy_killed_by_other: { label: 'Enemy killed by team', cls: 'neutral', icon: '↗' },
+    died_to_other: { label: 'Died to other', cls: 'serious', icon: '↘' },
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pct = (x, d = 0) => (x == null ? '–' : (x * 100).toFixed(d) + '%');
+  const num = (x, d = 0) => (x == null ? '–' : Number(x).toFixed(d));
+  const ms = (x) => (x == null ? '–' : x >= 1000 ? (x / 1000).toFixed(2) + 's' : Math.round(x) + 'ms');
+  const weapon = (k) => WEAPON_NAMES[k] || (k ? String(k).replace(/^weapon_/, '') : '–');
+  const outcome = (o) => OUTCOME[o] || OUTCOME.unresolved;
+  const clock = (sec) => { if (sec == null) return '–'; const s = Math.max(0, sec); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+  const csLabel = { 'counter-strafed': 'Counter-strafed', stationary: 'Stationary', moving: 'Shot while moving' };
+  const csShort = { 'counter-strafed': 'Strafe stop', stationary: 'Still', moving: 'Moving' };
+  window.F = { esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
+})();

@@ -1,0 +1,27 @@
+'use strict';
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const CHANNELS = ['demo:loaded', 'analysis', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
+
+contextBridge.exposeInMainWorld('api', {
+  openDemo: () => ipcRenderer.invoke('demo:open'),
+  openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
+  loadSample: () => ipcRenderer.invoke('demo:sample'),
+  selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
+  getState: () => ipcRenderer.invoke('state:get'),
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
+  setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
+  gotoTick: (tick, preRoll) => ipcRenderer.invoke('demo:goto', tick, preRoll),
+  demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
+  nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
+  manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),
+  installGsi: () => ipcRenderer.invoke('gsi:install'),
+  exportJson: () => ipcRenderer.invoke('export:json'),
+  on: (channel, fn) => {
+    if (!CHANNELS.includes(channel)) throw new Error('bad channel ' + channel);
+    const h = (_e, payload) => fn(payload);
+    ipcRenderer.on(channel, h);
+    return () => ipcRenderer.removeListener(channel, h);
+  },
+});
