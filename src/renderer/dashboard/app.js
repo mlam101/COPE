@@ -36,7 +36,6 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
-for (const id of ['btnSample', 'btnSample2']) if ($(id)) $(id).onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = (e) => api.selectPlayer(e.target.value);
@@ -70,7 +69,7 @@ api.getState().then((st) => {
 
 function onHeader(h) {
   S.header = h; S.analysis = null; S.selectedDuel = null;
-  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds${h.meta.synthetic ? ' · <span class="synthetic">synthetic sample</span>' : ''}`;
+  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');
   const teams = { 2: 'T side at start', 3: 'CT side at start' };
   sel.innerHTML = '<option value="" disabled selected>Select a player…</option>' + [2, 3].map((t) => {
@@ -83,7 +82,6 @@ function onHeader(h) {
   $('kpis').innerHTML = '<div class="kpi-empty">Select a player to analyze their duels.</div>';
   $('duelTable').querySelector('tbody').innerHTML = '';
   $('detail').innerHTML = '';
-  if (h.players[0] && h.meta.synthetic) api.selectPlayer(h.players[0].steamid);
 }
 
 function onAnalysis(a) {

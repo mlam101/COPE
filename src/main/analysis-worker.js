@@ -2,8 +2,7 @@
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast.
 const { parentPort } = require('worker_threads');
-const { loadDemo, speedTimeline, timelineRow, TIMELINE_EVERY } = require('../core/demo-loader');
-const { sampleMatch } = require('../core/synthetic');
+const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
 const { analyzePlayer } = require('../core/analyze');
 const B = require('../core/batch');
 const progress = (text, i, n) => parentPort.postMessage({ progress: { text, i, n } });
@@ -15,12 +14,7 @@ function header(raw) {
 }
 
 function timelineFor(steamid) {
-  if (current.buffer) return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, TIMELINE_EVERY, current.raw.meta.buttonsProp || null, current.raw.meta.tickrate || 64);
-  // synthetic: sample the tick source
-  const ticks = [];
-  for (let t = 0; t <= current.raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
-  const m = current.tickSource(ticks, [steamid]);
-  return ticks.map((t) => timelineRow(t, m.get(t) && m.get(t).get(steamid)));
+  return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, TIMELINE_EVERY, current.raw.meta.buttonsProp || null, current.raw.meta.tickrate || 64);
 }
 
 // Position lookups at shot ticks are shared by every player's analysis.
@@ -58,9 +52,6 @@ parentPort.on('message', (msg) => {
       const t0 = Date.now();
       current = { ...loadDemo(msg.file), cache: new Map() };
       reply({ ok: true, header: header(current.raw), ms: Date.now() - t0 });
-    } else if (msg.type === 'sample') {
-      current = { ...sampleMatch(), buffer: null, cache: new Map() };
-      reply({ ok: true, header: header(current.raw) });
     } else if (msg.type === 'analyze') {
       if (!current) throw new Error('No demo loaded');
       if (!current.cache.has(msg.steamid)) {
@@ -90,17 +81,6 @@ parentPort.on('message', (msg) => {
           demos.push({ file, group, ok: false, error: String(e.message || e) });
         }
       });
-      if (msg.sample) {
-        // synthetic demo groups so the batch view can be explored without demos
-        const { sampleMatch } = require('../core/synthetic');
-        [['sample · lvl 5', 3, 0.1], ['sample · lvl 10', 11, 0.5], ['sample · pro', 29, 0.9]].forEach(([group, seed, skill]) => {
-          for (let k = 0; k < 2; k++) {
-            const m = sampleMatch(seed + k, skill);
-            items.push({ file: `synthetic-${seed + k}.dem`, group, analyses: B.analyzeAllPlayers(m.raw, m.tickSource) });
-            demos.push({ file: `synthetic-${seed + k}.dem`, group, map: m.raw.meta.map, ok: true, synthetic: true });
-          }
-        });
-      }
       reply({ ok: true, result: { ...B.aggregate(items), demos } });
     }
   } catch (e) {

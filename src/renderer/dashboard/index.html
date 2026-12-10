@@ -39,7 +39,7 @@
     <div class="drop" id="drop">
       <div class="drop-icon">⤓</div>
       <h1>Drop a CS2 demo here</h1>
-      <div class="drop-actions"><button class="btn primary" id="btnOpen2">Choose .dem file</button><button class="btn ghost" id="btnSample2">Try sample data</button></div>
+      <div class="drop-actions"><button class="btn primary" id="btnOpen2">Choose .dem file</button></div>
       <ol class="steps">
         <li><b>Load a demo</b> and pick a player.</li>
         <li><b>Install the GSI config</b> (⚙) once, and add <code>-netconport 2121</code> to CS2's launch options.</li>
@@ -105,7 +105,7 @@
     <div class="card">
       <div class="card-head">
         <h2>Many demos</h2>
-        <div class="filters"><button class="btn small" id="btnBatchAdd">Add demos or folders…</button><button class="btn small ghost" id="btnBatchSample">Use synthetic sample groups</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
+        <div class="filters"><button class="btn small" id="btnBatchAdd">Add demos or folders…</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
       </div>
       <p class="hint">Each demo's <b>parent folder name is its group</b> (e.g. <code>faceit-lvl10/</code>, <code>pros/</code>). Every player of every demo is analyzed, then the groups are compared.</p>
       <div id="batchFiles" class="batch-files"></div>

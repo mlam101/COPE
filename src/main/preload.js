@@ -6,7 +6,6 @@ const CHANNELS = ['demo:loaded', 'analysis', 'status', 'sync', 'settings', 'over
 contextBridge.exposeInMainWorld('api', {
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
-  loadSample: () => ipcRenderer.invoke('demo:sample'),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   getState: () => ipcRenderer.invoke('state:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
@@ -20,7 +19,7 @@ contextBridge.exposeInMainWorld('api', {
   exportJson: () => ipcRenderer.invoke('export:json'),
   analyzeAll: () => ipcRenderer.invoke('players:all'),
   pickBatch: () => ipcRenderer.invoke('batch:pick'),
-  runBatch: (files, sample) => ipcRenderer.invoke('batch:run', files, sample),
+  runBatch: (files) => ipcRenderer.invoke('batch:run', files),
   exportCsv: (name, csv) => ipcRenderer.invoke('export:csv', name, csv),
   setInteractive: (on) => ipcRenderer.invoke('overlay:interactive', on),
   seek: (sec) => ipcRenderer.invoke('demo:seek', sec),

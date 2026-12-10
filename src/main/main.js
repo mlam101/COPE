@@ -218,7 +218,6 @@ ipcMain.handle('demo:open', async () => {
   }
 });
 ipcMain.handle('demo:openPath', (_e, file) => (typeof file === 'string' && file.toLowerCase().endsWith('.dem') ? loadDemo(file) : { ok: false, error: 'Not a .dem file' }));
-ipcMain.handle('demo:sample', async () => { const r = await ask({ type: 'sample' }); onLoaded(r.header); return { ok: true, header: r.header }; });
 ipcMain.handle('player:select', (_e, steamid) => selectPlayer(String(steamid)));
 ipcMain.handle('players:all', async () => {
   try { const r = await ask({ type: 'analyzeAll' }); broadcast('status', { busy: false, text: `Analyzed ${r.rows.length} players` }); return { ok: true, rows: r.rows }; }
@@ -237,8 +236,8 @@ ipcMain.handle('batch:pick', async () => {
   for (const p of r.filePaths) walk(p, fs.statSync(p).isDirectory() ? p : path.dirname(p));
   return out;
 });
-ipcMain.handle('batch:run', async (_e, files, sample) => {
-  try { const r = await ask({ type: 'batch', files: files || [], sample: !!sample }); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
+ipcMain.handle('batch:run', async (_e, files) => {
+  try { const r = await ask({ type: 'batch', files: files || [] }); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
   catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
 });
 ipcMain.handle('export:csv', async (_e, name, csv) => {

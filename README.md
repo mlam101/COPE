@@ -19,7 +19,7 @@ It has two surfaces:
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
 
-*(Screenshots use the built-in synthetic sample, not a real match.)*
+*(Screenshots are rendered from a generated test match, not a real one.)*
 
 ## Quick start
 
@@ -95,7 +95,7 @@ Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the pla
 ```
 src/core/        demo-loader (demoparser2 → normalized data), analyze (duels & metrics),
                  stats (COPE counters, rules, CSV), batch (all players, many demos, groups),
-                 sync (GSI → tick), weapons (speed table), synthetic (sample match)
+                 sync (GSI → tick), weapons (speed table)
 src/main/        Electron main: windows, hotkeys, IPC, analysis worker thread,
                  GSI HTTP listener, netcon (CS2 telnet console) client, GSI cfg installer
 src/renderer/    dashboard/ (app.js player view, views.js COPE tabs) and overlay/ (plain HTML/CSS/JS,
