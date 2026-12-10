@@ -1,6 +1,6 @@
 'use strict';
-/* global window, document, F, requestAnimationFrame, getComputedStyle */
-const api = window.api;
+/* global window, document, F, requestAnimationFrame, getComputedStyle, api */
+// `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };

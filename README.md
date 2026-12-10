@@ -87,7 +87,8 @@ src/main/        Electron main: windows, hotkeys, IPC, analysis worker thread,
 src/renderer/    dashboard/ (app.js player view, views.js COPE tabs) and overlay/ (plain HTML/CSS/JS,
                  no build step), shared/ charts and the spread model
 test/            node:test suites (npm test)
-scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a mocked bridge)
+scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a mocked bridge),
+                 smoke-electron.js (npm run smoke: launches the real app and clicks through it)
 ```
 
 ## Status and known limits

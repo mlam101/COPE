@@ -9,7 +9,8 @@
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
     "preview": "node scripts/preview.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win portable",
+    "smoke": "node scripts/smoke-electron.js"
   },
   "dependencies": {
     "@laihoe/demoparser2": "^0.42.3"

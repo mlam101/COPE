@@ -18,7 +18,7 @@ kbd { background: var(--surface-3); border: 1px solid var(--line); border-bottom
 .player-pick { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
 select, input[type=number] { background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
 #playerSelect { min-width: 190px; font-weight: 600; }
-.btn { background: var(--surface-3); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 600; }
+.btn { background: var(--surface-3); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .btn:hover:not(:disabled) { border-color: #3a4555; background: #252d3a; }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #1a1200; }

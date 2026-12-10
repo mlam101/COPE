@@ -1,6 +1,6 @@
 'use strict';
-/* global window, document, F, Charts */
-const api = window.api;
+/* global window, document, F, Charts, api */
+// `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 const tip = Charts.makeTooltip();
 

@@ -36,14 +36,15 @@ function mockApi(state) {
   // runs in the page
   const listeners = {};
   window.__emit = (ch, p) => (listeners[ch] || []).forEach((f) => f(p));
-  window.api = new Proxy({
+  // like contextBridge.exposeInMainWorld: a non-configurable, read-only global, so a `const api` in a page script fails here too
+  Object.defineProperty(window, 'api', { configurable: false, enumerable: true, writable: false, value: new Proxy({
     getState: async () => state,
     on: (ch, fn) => { (listeners[ch] = listeners[ch] || []).push(fn); return () => {}; },
     selectPlayer: async () => ({ ok: true }),
     analyzeAll: async () => ({ ok: true, rows: state.allRows }),
     runBatch: async () => ({ ok: true, result: state.batch }),
     pickBatch: async () => state.batchFiles || [],
-  }, { get: (t, k) => t[k] || (async () => ({ ok: false })) });
+  }, { get: (t, k) => t[k] || (async () => ({ ok: false })) }) });
 }
 
 (async () => {
