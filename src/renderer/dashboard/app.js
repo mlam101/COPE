@@ -36,7 +36,6 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
-for (const id of ['btnSample', 'btnSample2']) if ($(id)) $(id).onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = (e) => api.selectPlayer(e.target.value);
@@ -60,8 +59,19 @@ api.on('sync', (s) => onSync(s));
 api.on('settings', (s) => { S.settings = s; });
 api.on('overlay:visible', setOverlayBtn);
 
+// demos analyzed before (also in earlier sessions): one click, no re-analysis
+async function renderRecent() {
+  const r = await api.recentDemos();
+  const list = Array.isArray(r) ? r : [];
+  $('recent').hidden = !list.length;
+  $('recentList').innerHTML = list.map((r, i) => `<li><button class="link" data-i="${i}"><b>${F.esc(String(r.file).split(/[\\/]/).pop())}</b></button> <span class="dim">${F.esc(r.map || '')} · ${r.rounds} rounds · ${new Date(r.savedAt).toLocaleDateString()}</span></li>`).join('');
+  $('recentList').querySelectorAll('button[data-i]').forEach((b) => (b.onclick = () => api.openRecent(list[+b.dataset.i].file)));
+}
+renderRecent();
+
 api.getState().then((st) => {
   S.settings = st.settings;
+  S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
   if (st.header) onHeader(st.header);
   if (st.analysis) onAnalysis(st.analysis);
@@ -70,7 +80,7 @@ api.getState().then((st) => {
 
 function onHeader(h) {
   S.header = h; S.analysis = null; S.selectedDuel = null;
-  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds${h.meta.synthetic ? ' · <span class="synthetic">synthetic sample</span>' : ''}`;
+  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');
   const teams = { 2: 'T side at start', 3: 'CT side at start' };
   sel.innerHTML = '<option value="" disabled selected>Select a player…</option>' + [2, 3].map((t) => {
@@ -83,7 +93,6 @@ function onHeader(h) {
   $('kpis').innerHTML = '<div class="kpi-empty">Select a player to analyze their duels.</div>';
   $('duelTable').querySelector('tbody').innerHTML = '';
   $('detail').innerHTML = '';
-  if (h.players[0] && h.meta.synthetic) api.selectPlayer(h.players[0].steamid);
 }
 
 function onAnalysis(a) {
@@ -308,17 +317,25 @@ setInterval(() => {
 function openSettings() {
   const s = S.settings || {};
   $('optFollow').checked = !!s.followSpectated;
+  $('optAutoHide').checked = s.autoHideOverlay !== false;
+  $('optAutoGsi').checked = s.autoInstallGsi !== false;
+  const g = S.gsiCfg;
+  $('gsiAuto').textContent = !g ? 'Automatic install is off.' : g.ok ? `Installed: ${g.file}` : g.error;
   $('optPreRoll').value = s.preRollSec ?? 2;
   $('optScale').value = s.overlayScale ?? 1;
   $('optOpacity').value = s.overlayOpacity ?? 0.95;
   $('settings').showModal();
 }
 $('optFollow').onchange = (e) => api.setSettings({ followSpectated: e.target.checked });
+$('optAutoHide').onchange = (e) => api.setSettings({ autoHideOverlay: e.target.checked });
+$('optAutoGsi').onchange = (e) => api.setSettings({ autoInstallGsi: e.target.checked });
+$('btnClearSaved').onclick = async () => { await api.clearSaved(); $('savedResult').textContent = 'Cleared.'; renderRecent(); };
 $('optPreRoll').onchange = (e) => api.setSettings({ preRollSec: +e.target.value });
 $('optScale').oninput = (e) => api.setSettings({ overlayScale: +e.target.value });
 $('optOpacity').oninput = (e) => api.setSettings({ overlayOpacity: +e.target.value });
 $('btnInstallGsi').onclick = async () => {
   const r = await api.installGsi();
+  S.gsiCfg = r;
   $('gsiResult').textContent = r.ok ? `Installed: ${r.file}. Restart CS2.` : r.error;
 };
 $('btnExport').onclick = () => api.exportJson();

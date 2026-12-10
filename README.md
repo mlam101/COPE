@@ -19,7 +19,7 @@ It has two surfaces:
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
 
-*(Screenshots use the built-in synthetic sample, not a real match.)*
+*(Screenshots are rendered from a generated test match, not a real one.)*
 
 ## Quick start
 
@@ -38,13 +38,12 @@ npm install
 npm start
 ```
 
-1. Open demo: drop a `.dem` file on the window, then pick a player.
-2. Click on ⚙ icon: Then click "Install GSI config", which writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder. If your Steam library isn't found, copy `config/gamestate_integration_duellens.cfg` there yourself.
-3. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
-4. Set CS2 to Fullscreen Windowed.
-5. Type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
+1. Open demo: drop a `.dem` file on the window, then pick a player. Analyses are saved, so a demo you open again (also after restarting COPE) opens instantly; the start screen lists recent demos. Saved results are dropped automatically when the demo file or the analysis code changes, and ⚙ → Saved analyses → Clear removes them all.
+2. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
+3. Set CS2 to Fullscreen Windowed.
+4. type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
 
-Press Ctrl+Shift+O to enable overlay.
+Press Ctrl+Shift+O to enable overlay. It is only drawn while CS2 is the active window: minimize CS2 or switch to another app and it hides, select CS2 again and it comes back (⚙ → "Show the overlay only while CS2 is the active window" turns this off).
 
 | Hotkey (global) | |
 |---|---|
@@ -94,9 +93,10 @@ Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the pla
 ```
 src/core/        demo-loader (demoparser2 → normalized data), analyze (duels & metrics),
                  stats (COPE counters, rules, CSV), batch (all players, many demos, groups),
-                 sync (GSI → tick), weapons (speed table), synthetic (sample match)
+                 sync (GSI → tick), weapons (speed table)
 src/main/        Electron main: windows, hotkeys, IPC, analysis worker thread,
-                 GSI HTTP listener, netcon (CS2 telnet console) client, GSI cfg installer
+                 GSI HTTP listener, netcon (CS2 telnet console) client, GSI cfg installer,
+                 analysis-cache (saved analyses), foreground (is CS2 the active window?)
 src/renderer/    dashboard/ (app.js player view, views.js COPE tabs) and overlay/ (plain HTML/CSS/JS,
                  no build step), shared/ charts and the spread model
 test/            node:test suites (npm test)
@@ -112,6 +112,7 @@ scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a m
 - The demo tickrate is assumed to be 64 (true for CS2 demos).
 - Whether GSI sends `phase_countdowns` during demo playback, and the `spec_player` / `demo_gototick` console behaviour, follow the documented commands. If sync never locks, the overlay chip shows "Waiting for CS2" and the dashboard still works on its own.
 - Only Windows is a realistic target for watching CS2 with the overlay. The dashboard runs anywhere Electron does.
+- Auto-hide finds the active window with a hidden PowerShell helper on Windows (no install needed) and `xprop` on Linux. The Linux path is tested with a real window manager; the Windows helper is not tested on Windows yet. If it can't run, the overlay simply stays visible.
 
 
 

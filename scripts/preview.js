@@ -2,14 +2,14 @@
 'use strict';
 /**
  * Renders the dashboard and overlay in Chromium (Playwright) with a mocked
- * Electron bridge and the synthetic sample match, and writes screenshots to
+ * Electron bridge and a generated test match (test/fixtures), and writes screenshots to
  * docs/. Useful for UI work without launching Electron or CS2.
  *   node scripts/preview.js            (needs `playwright` available)
  */
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
-const { sampleMatch } = require('../src/core/synthetic');
+const { generateMatch } = require('../test/fixtures/match-generator');
 const { analyzePlayer } = require('../src/core/analyze');
 const B = require('../src/core/batch');
 
@@ -19,7 +19,7 @@ const out = demoFile ? path.join(require('os').tmpdir(), 'duellens-preview') : p
 fs.mkdirSync(out, { recursive: true });
 
 const { timelineRow, TIMELINE_EVERY, loadDemo, speedTimeline } = require('../src/core/demo-loader');
-const loaded = demoFile ? loadDemo(demoFile) : sampleMatch();
+const loaded = demoFile ? loadDemo(demoFile) : generateMatch();
 const { raw, tickSource } = loaded;
 const me = demoFile ? (raw.players.find((p) => p.name === process.env.PLAYER) || raw.players.find((p) => raw.fires.some((f) => f.steamid === p.steamid))).steamid : raw.players[0].steamid;
 const analysis = analyzePlayer(raw, me, tickSource);
@@ -33,7 +33,7 @@ const header = { meta: raw.meta, players: raw.players, rounds: raw.rounds };
 const allRows = B.playerRows(B.analyzeAllPlayers(raw, tickSource), { demo: raw.meta.file });
 const batchItems = [];
 [['faceit lvl 5', 3, 0.1], ['faceit lvl 10', 11, 0.5], ['pro', 29, 0.9]].forEach(([group, seed, skill]) => {
-  for (let k = 0; k < 2; k++) { const mm = sampleMatch(seed + k, skill); batchItems.push({ file: `${group}/m${k}.dem`, group, analyses: B.analyzeAllPlayers(mm.raw, mm.tickSource) }); }
+  for (let k = 0; k < 2; k++) { const mm = generateMatch(seed + k, skill); batchItems.push({ file: `${group}/m${k}.dem`, group, analyses: B.analyzeAllPlayers(mm.raw, mm.tickSource) }); }
 });
 const batch = { ...B.aggregate(batchItems), demos: batchItems.map((i) => ({ file: i.file, group: i.group, ok: true })) };
 const settings = { followSpectated: true, preRollSec: 2, overlayScale: 1, overlayOpacity: 0.95,
@@ -51,6 +51,7 @@ function mockApi(state) {
     analyzeAll: async () => ({ ok: true, rows: state.allRows }),
     runBatch: async () => ({ ok: true, result: state.batch }),
     pickBatch: async () => state.batchFiles || [],
+    recentDemos: async () => state.recent || [],
   }, { get: (t, k) => t[k] || (async () => ({ ok: false })) }) });
 }
 

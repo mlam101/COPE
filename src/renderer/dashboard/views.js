@@ -5,7 +5,7 @@
 const V = {
   tab: 'player', rules: 'all',
   allRows: null, allSort: { k: 'duels', dir: -1 },
-  batchFiles: [], batchSample: false, batch: null, batchSort: { k: 'duels', dir: -1 },
+  batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
   lab: { pct: 52, weapon: 'ak47', crouch: false },
 };
 const svgEl = Charts.el;
@@ -98,12 +98,9 @@ function renderBatchFiles() {
   for (const f of V.batchFiles) { if (!groups.has(f.group)) groups.set(f.group, []); groups.get(f.group).push(f); }
   let h = [...groups].map(([g, fs]) => `<div class="bf-group"><div class="bf-head"><b>${F.esc(g)}</b><span class="dim">${fs.length} demo${fs.length > 1 ? 's' : ''}</span><button class="link" data-rm="${F.esc(g)}" title="Remove this group">✕</button></div>
     <div class="bf-list">${fs.slice(0, 6).map((f) => `<span>${F.esc(base(f.file))}</span>`).join('')}${fs.length > 6 ? `<span class="dim">+${fs.length - 6} more</span>` : ''}</div></div>`).join('');
-  if (V.batchSample) h += '<div class="bf-group synthetic-group"><div class="bf-head"><b>Synthetic sample groups</b><span class="dim">lvl 5 · lvl 10 · pro, 2 demos each</span><button class="link" data-rm-sample title="Remove">✕</button></div></div>';
   $('batchFiles').innerHTML = h || '<div class="dim">No demos added yet.</div>';
   $('batchFiles').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { V.batchFiles = V.batchFiles.filter((f) => f.group !== b.dataset.rm); renderBatchFiles(); }));
-  const rs = $('batchFiles').querySelector('[data-rm-sample]'); if (rs) rs.onclick = () => { V.batchSample = false; renderBatchFiles(); };
-  $('btnBatchRun').disabled = !V.batchFiles.length && !V.batchSample;
-  $('btnBatchSample').disabled = V.batchSample;
+  $('btnBatchRun').disabled = !V.batchFiles.length;
 }
 $('btnBatchAdd').onclick = async () => {
   const add = await api.pickBatch();
@@ -111,10 +108,9 @@ $('btnBatchAdd').onclick = async () => {
   for (const f of add || []) if (!seen.has(f.file)) V.batchFiles.push(f);
   renderBatchFiles();
 };
-$('btnBatchSample').onclick = () => { V.batchSample = true; renderBatchFiles(); };
 $('btnBatchRun').onclick = async () => {
   $('btnBatchRun').disabled = true;
-  const r = await api.runBatch(V.batchFiles, V.batchSample);
+  const r = await api.runBatch(V.batchFiles);
   $('btnBatchRun').disabled = false;
   if (!r.ok) return;
   V.batch = r.result;

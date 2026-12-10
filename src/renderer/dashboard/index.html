@@ -39,10 +39,11 @@
     <div class="drop" id="drop">
       <div class="drop-icon">⤓</div>
       <h1>Drop a CS2 demo here</h1>
-      <div class="drop-actions"><button class="btn primary" id="btnOpen2">Choose .dem file</button><button class="btn ghost" id="btnSample2">Try sample data</button></div>
+      <div class="drop-actions"><button class="btn primary" id="btnOpen2">Choose .dem file</button></div>
+      <div class="recent" id="recent" hidden><h3>Recent demos <span class="dim">· analysis saved, opens instantly</span></h3><ul id="recentList"></ul></div>
       <ol class="steps">
         <li><b>Load a demo</b> and pick a player.</li>
-        <li><b>Install the GSI config</b> (⚙) once, and add <code>-netconport 2121</code> to CS2's launch options.</li>
+        <li>Add <code>-netconport 2121</code> to CS2's launch options. The GSI config is installed for you (status under ⚙).</li>
         <li>Set CS2 to <b>Fullscreen Windowed</b>, play the demo, press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd>.</li>
       </ol>
     </div>
@@ -105,7 +106,7 @@
     <div class="card">
       <div class="card-head">
         <h2>Many demos</h2>
-        <div class="filters"><button class="btn small" id="btnBatchAdd">Add demos or folders…</button><button class="btn small ghost" id="btnBatchSample">Use synthetic sample groups</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
+        <div class="filters"><button class="btn small" id="btnBatchAdd">Add demos or folders…</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
       </div>
       <p class="hint">Each demo's <b>parent folder name is its group</b> (e.g. <code>faceit-lvl10/</code>, <code>pros/</code>). Every player of every demo is analyzed, then the groups are compared.</p>
       <div id="batchFiles" class="batch-files"></div>
@@ -154,8 +155,9 @@
       <h2>Overlay setup</h2>
       <div class="setup-step">
         <h3>1 · Game State Integration</h3>
-        <p>CS2 sends the round clock to DuelLens. That is how the overlay follows the demo.</p>
-        <button type="button" class="btn" id="btnInstallGsi">Install GSI config</button> <span id="gsiResult" class="hint"></span>
+        <p>CS2 sends the round clock to DuelLens. That is how the overlay follows the demo. The config is installed automatically every time DuelLens starts; restart CS2 once after the first install.</p>
+        <p id="gsiAuto" class="hint"></p>
+        <button type="button" class="btn" id="btnInstallGsi">Reinstall GSI config</button> <span id="gsiResult" class="hint"></span>
       </div>
       <div class="setup-step">
         <h3>2 · Console link (optional, recommended)</h3>
@@ -167,6 +169,9 @@
       </div>
       <h3>Options</h3>
       <label class="row"><input type="checkbox" id="optFollow"> Analyze whichever player you spectate in CS2</label>
+      <label class="row"><input type="checkbox" id="optAutoHide"> Show the overlay only while CS2 is the active window (hide when CS2 is minimized or in the background)</label>
+      <label class="row"><input type="checkbox" id="optAutoGsi"> Install the GSI config automatically at startup</label>
+      <label class="row">Saved analyses <button type="button" class="btn small" id="btnClearSaved">Clear</button> <span id="savedResult" class="hint">Analyzed demos are saved, so opening one again is instant.</span></label>
       <label class="row">Pre-roll before a duel <input type="number" id="optPreRoll" min="0" max="10" step="0.5"> s</label>
       <label class="row">Overlay scale <input type="range" id="optScale" min="0.7" max="1.6" step="0.05"></label>
       <label class="row">Overlay opacity <input type="range" id="optOpacity" min="0.4" max="1" step="0.05"></label>

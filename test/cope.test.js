@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildMatch } = require('../src/core/synthetic');
+const { buildMatch } = require('./fixtures/match-generator');
 const { analyzePlayer } = require('../src/core/analyze');
 const Stats = require('../src/core/stats');
 
@@ -53,9 +53,9 @@ test('counters merge across demos and the COPE weapon filter excludes SMGs', () 
 });
 
 test('analyzeAllPlayers + aggregate by group', () => {
-  const { sampleMatch } = require('../src/core/synthetic');
+  const { generateMatch } = require('./fixtures/match-generator');
   const B = require('../src/core/batch');
-  const m = sampleMatch();
+  const m = generateMatch();
   let calls = 0;
   const counting = (t, s) => { calls++; return m.tickSource(t, s); };
   const analyses = B.analyzeAllPlayers(m.raw, counting);

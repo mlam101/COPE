@@ -1,0 +1,67 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { AnalysisCache } = require('../src/main/analysis-cache');
+const { ensureCfg, cfgText } = require('../src/main/gsi-config');
+const { parseLine, overlayShouldShow } = require('../src/main/foreground');
+
+const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `duellens-${name}-`));
+
+test('saved analysis: round trip, and invalidated when the demo file changes', () => {
+  const dir = tmp('cache'), demoDir = tmp('demo');
+  const demo = path.join(demoDir, 'match.dem');
+  fs.writeFileSync(demo, 'demo-bytes');
+  const c = new AnalysisCache(dir);
+  assert.equal(c.read(demo), null);
+  const entry = { header: { meta: { map: 'de_mirage', file: 'match.dem' }, rounds: [{}, {}], players: [] }, players: { 7: { player: { steamid: '7' }, duels: [{ id: 1, opening: undefined }] } }, all: [{ steamid: '7' }] };
+  assert.ok(c.write(demo, entry));
+  const back = c.read(demo);
+  assert.deepEqual(back.players, { 7: { player: { steamid: '7' }, duels: [{ id: 1 }] } });
+  assert.deepEqual(back.all, entry.all);
+  assert.equal(c.recent()[0].map, 'de_mirage');
+  // a new cache instance (= next session) still finds it
+  assert.ok(new AnalysisCache(dir).read(demo));
+  // demo overwritten -> stale result is not used
+  fs.writeFileSync(demo, 'different, longer demo bytes');
+  assert.equal(c.read(demo), null);
+  assert.equal(c.recent().length, 0);
+});
+
+test('saved analysis: a change to the analysis code invalidates old results', () => {
+  const dir = tmp('cache'), demoDir = tmp('demo'), core1 = tmp('core'), core2 = tmp('core');
+  const demo = path.join(demoDir, 'm.dem'); fs.writeFileSync(demo, 'x');
+  fs.writeFileSync(path.join(core1, 'analyze.js'), 'v1'); fs.writeFileSync(path.join(core2, 'analyze.js'), 'v2');
+  new AnalysisCache(dir, core1).write(demo, { header: { meta: {} }, players: {}, all: null });
+  assert.ok(new AnalysisCache(dir, core1).read(demo));
+  assert.equal(new AnalysisCache(dir, core2).read(demo), null);
+});
+
+test('GSI config is installed once and rewritten only when it changes', () => {
+  const dir = tmp('cfg');
+  const a = ensureCfg({ port: 3555, token: 'duellens' }, dir);
+  assert.ok(a.ok && a.changed && a.created);
+  assert.equal(fs.readFileSync(a.file, 'utf8'), cfgText({ port: 3555, token: 'duellens' }));
+  const b = ensureCfg({ port: 3555, token: 'duellens' }, dir);
+  assert.ok(b.ok && !b.changed);
+  const c = ensureCfg({ port: 3600, token: 'duellens' }, dir);
+  assert.ok(c.ok && c.changed && !c.created);
+  assert.match(fs.readFileSync(c.file, 'utf8'), /127\.0\.0\.1:3600/);
+});
+
+test('overlay shows only while CS2 is the active window', () => {
+  const cs2 = parseLine('cs2|4242|False\r');
+  assert.deepEqual(cs2, { name: 'cs2', pid: 4242, minimized: false });
+  const minimized = parseLine('cs2|4242|True');
+  const other = parseLine('chrome|10|False');
+  const on = { wanted: true, autoHide: true, editing: false };
+  assert.equal(overlayShouldShow({ ...on, fg: cs2 }), true);
+  assert.equal(overlayShouldShow({ ...on, fg: minimized }), false);
+  assert.equal(overlayShouldShow({ ...on, fg: other }), false);
+  assert.equal(overlayShouldShow({ ...on, fg: other, editing: true }), true); // layout editing
+  assert.equal(overlayShouldShow({ ...on, fg: null }), true); // unknown foreground: don't hide
+  assert.equal(overlayShouldShow({ ...on, fg: other, autoHide: false }), true);
+  assert.equal(overlayShouldShow({ ...on, fg: cs2, wanted: false }), false);
+});

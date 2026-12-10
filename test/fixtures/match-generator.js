@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Deterministic synthetic match. Used by the tests and the "Load sample"
- * button, so the UI can be explored without a demo file. It is NOT real data.
+ * Deterministic generated match for the tests and scripts/preview.js (screenshots).
+ * It is NOT real data and is not part of the app.
  */
-const W = require('./weapons');
+const W = require('../../src/core/weapons');
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -92,7 +92,7 @@ function buildMatch(spec) {
   // round ends 20 s after the last duel of each round (or 60 s in)
   for (const r of rounds) r.endTick = r.freezeEndTick + 60 * tr;
 
-  const raw = { meta: { file: 'synthetic-sample.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, synthetic: true, hasButtons: true },
+  const raw = { meta: { file: 'generated-match.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, hasButtons: true },
     players: players.map((p) => ({ steamid: p.steamid, name: p.name, team: p.team })), rounds, fires, hurts, deaths };
 
   function tickSource(ticks, steamids) {
@@ -112,9 +112,9 @@ function buildMatch(spec) {
   return { raw, tickSource };
 }
 
-/** A believable 24-round sample for the UI. */
+/** A believable 24-round match for tests and screenshots. */
 /** skill (0..1, optional) shifts how often duels are taken while moving, for the batch demo groups. */
-function sampleMatch(seed = 7, skill = null) {
+function generateMatch(seed = 7, skill = null) {
   const r = rng(seed);
   const pCounter = skill == null ? 0.55 : 0.3 + 0.5 * skill;
   const pMoving = skill == null ? 0.6 : 0.8 - 0.5 * skill;
@@ -153,4 +153,4 @@ function sampleMatch(seed = 7, skill = null) {
   return buildMatch({ players, me: players[0].steamid, rounds: 24, duels, map: 'de_mirage' });
 }
 
-module.exports = { buildMatch, sampleMatch };
+module.exports = { buildMatch, generateMatch };

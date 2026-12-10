@@ -3,7 +3,7 @@
 /**
  * Smoke test of the real Electron app (not the mocked preview): launches it,
  * checks both windows load without script errors, clicks the start-screen
- * buttons and checks the sample match loads.
+ * button and, with DUELLENS_TEST_DEMO=path/to.dem, checks a real demo loads.
  *   npm run smoke            (Linux without a display: xvfb-run -a npm run smoke)
  */
 const path = require('path');
@@ -32,9 +32,13 @@ const electronPath = require('electron');
   await dash.click('#btnOpen2');
   await dash.waitForTimeout(300);
   if (await app.evaluate(() => global.__dialogs) !== 1) errors.push('"Choose .dem file" did not open the file dialog');
-  await dash.click('#btnSample2');
-  await dash.waitForFunction(() => !document.getElementById('app').hidden && document.querySelectorAll('#duelTable tbody tr[data-id]').length > 0, null, { timeout: 30000 })
-    .catch(() => errors.push('"Try sample data" did not load the sample match'));
+  const demo = process.env.DUELLENS_TEST_DEMO;
+  if (demo) {
+    await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, demo);
+    await dash.click('#btnOpen2');
+    await dash.waitForFunction(() => !document.getElementById('app').hidden && document.getElementById('playerSelect').options.length > 2, null, { timeout: 60000 })
+      .catch(() => errors.push('the demo did not load'));
+  }
   await app.close();
   if (errors.length) { console.error('smoke test failed:\n' + errors.join('\n')); process.exit(1); }
   console.log('smoke test passed');
