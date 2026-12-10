@@ -22,3 +22,43 @@ test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELL
   assert.ok(tl.every((r) => r[1] <= 400), 'timeline speeds <= 400');
   if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
 });
+
+test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, async () => {
+  const { Worker } = require('worker_threads');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));
+  const session = () => {
+    const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir } });
+    let id = 0; const pending = new Map(); const progress = [];
+    w.on('message', (m) => { if (m.progress) return progress.push(m.progress.text); const p = pending.get(m.id); pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); });
+    const ask = (msg) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); w.postMessage({ ...msg, id: i }); });
+    return { ask, progress, end: () => w.terminate() };
+  };
+  const s1 = session();
+  const l1 = await s1.ask({ type: 'load', file });
+  assert.equal(l1.fromDisk, false);
+  const sid = l1.header.players.find((p) => p.name).steamid;
+  const a1 = (await s1.ask({ type: 'analyze', steamid: sid })).analysis;
+  const all1 = (await s1.ask({ type: 'analyzeAll' })).rows;
+  await s1.ask({ type: 'flush' });
+  await s1.end();
+
+  const s2 = session();
+  const t0 = Date.now();
+  const l2 = await s2.ask({ type: 'load', file });
+  assert.equal(l2.fromDisk, true);
+  const a2 = (await s2.ask({ type: 'analyze', steamid: sid })).analysis;
+  const all2 = (await s2.ask({ type: 'analyzeAll' })).rows;
+  const ms = Date.now() - t0;
+  assert.equal(a2.duels.length, a1.duels.length);
+  assert.equal(a2.timeline.length, a1.timeline.length);
+  assert.deepEqual(JSON.parse(JSON.stringify(all2)), JSON.parse(JSON.stringify(all1)));
+  assert.ok(!s2.progress.some((t) => /Parsing|Analyzing/.test(t)), 'second session did not re-parse: ' + s2.progress.join(' | '));
+  // another player's timeline was not saved yet: computed on demand (needs a parse), then saved too
+  const other = all1.find((r) => r.steamid !== sid).steamid;
+  assert.ok((await s2.ask({ type: 'analyze', steamid: other })).analysis.timeline.length > 0);
+  const recent = (await s2.ask({ type: 'recent' })).recent;
+  assert.equal(recent[0].file, path.resolve(file));
+  await s2.end();
+  console.log(`# second session: load + analysis + all players in ${ms} ms`);
+});

@@ -69,4 +69,18 @@ function installCfg(opts, dirOverride) {
   return { ok: true, file };
 }
 
-module.exports = { cfgText, findCs2CfgDir, installCfg };
+// Startup: write the cfg only when it is missing or out of date (port/token
+// changed). CS2 reads cfg files at launch, so a running CS2 needs a restart.
+function ensureCfg(opts, dirOverride) {
+  const dir = dirOverride || findCs2CfgDir();
+  if (!dir) return { ok: false, notFound: true, error: 'CS2 not found in any Steam library, so the GSI config could not be installed automatically.' };
+  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  const want = cfgText(opts);
+  let have = null;
+  try { have = fs.readFileSync(file, 'utf8'); } catch { /* missing */ }
+  if (have === want) return { ok: true, file, changed: false };
+  try { fs.writeFileSync(file, want); } catch (e) { return { ok: false, error: `Could not write ${file}: ${e.message}` }; }
+  return { ok: true, file, changed: true, created: have === null };
+}
+
+module.exports = { cfgText, findCs2CfgDir, installCfg, ensureCfg };

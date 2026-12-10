@@ -51,6 +51,7 @@ function mockApi(state) {
     analyzeAll: async () => ({ ok: true, rows: state.allRows }),
     runBatch: async () => ({ ok: true, result: state.batch }),
     pickBatch: async () => state.batchFiles || [],
+    recentDemos: async () => state.recent || [],
   }, { get: (t, k) => t[k] || (async () => ({ ok: false })) }) });
 }
 

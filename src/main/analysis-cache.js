@@ -1,0 +1,82 @@
+'use strict';
+// Saved analyses, so a demo opened again (also after a restart) does not have
+// to be parsed and analyzed again. One gzipped JSON file per demo, keyed by the
+// demo's path, size and modified time, plus a fingerprint of the analysis code:
+// an update to the analysis invalidates old results automatically.
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const crypto = require('crypto');
+
+const CORE = ['analyze.js', 'demo-loader.js', 'batch.js', 'weapons.js'];
+const MAX_DEMOS = 60;
+
+class AnalysisCache {
+  constructor(dir, coreDir = path.join(__dirname, '..', 'core')) {
+    this.dir = dir;
+    const h = crypto.createHash('sha1');
+    for (const f of CORE) { try { h.update(fs.readFileSync(path.join(coreDir, f))); } catch { /* packaged without it */ } }
+    this.version = h.digest('hex').slice(0, 12);
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* read-only: cache just misses */ }
+  }
+
+  keyFor(file) {
+    const abs = path.resolve(file);
+    const st = fs.statSync(abs);
+    return { abs, size: st.size, mtimeMs: Math.round(st.mtimeMs), key: crypto.createHash('sha1').update(`${abs}|${st.size}|${Math.round(st.mtimeMs)}|${this.version}`).digest('hex') };
+  }
+
+  fileOf(key) { return path.join(this.dir, key + '.json.gz'); }
+
+  read(file) {
+    let id;
+    try { id = this.keyFor(file); } catch { return null; }
+    try {
+      const data = JSON.parse(zlib.gunzipSync(fs.readFileSync(this.fileOf(id.key))).toString('utf8'));
+      if (data.version !== this.version) return null;
+      return { ...data, key: id.key };
+    } catch { return null; }
+  }
+
+  // entry: { header, players: { steamid: analysis }, all }
+  write(file, entry) {
+    let id;
+    try { id = this.keyFor(file); } catch { return false; }
+    const data = { version: this.version, file: id.abs, size: id.size, mtimeMs: id.mtimeMs, savedAt: Date.now(), ...entry };
+    try {
+      const tmp = this.fileOf(id.key) + '.tmp';
+      fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: 6 }));
+      fs.renameSync(tmp, this.fileOf(id.key));
+      this.updateIndex(id.key, data);
+      return true;
+    } catch { return false; }
+  }
+
+  indexFile() { return path.join(this.dir, 'index.json'); }
+  readIndex() { try { return JSON.parse(fs.readFileSync(this.indexFile(), 'utf8')); } catch { return []; } }
+
+  updateIndex(key, data) {
+    const h = data.header || {};
+    let idx = this.readIndex().filter((e) => e.key !== key && e.file !== data.file);
+    idx.unshift({ key, file: data.file, map: h.meta && h.meta.map, rounds: (h.rounds || []).length, players: Object.keys(data.players || {}).length, savedAt: data.savedAt });
+    const drop = idx.slice(MAX_DEMOS); idx = idx.slice(0, MAX_DEMOS);
+    for (const e of drop) { try { fs.unlinkSync(this.fileOf(e.key)); } catch { /* gone */ } }
+    fs.writeFileSync(this.indexFile(), JSON.stringify(idx));
+  }
+
+  // most recent first, only demos whose saved analysis is still valid
+  recent(limit = 8) {
+    const out = [];
+    for (const e of this.readIndex()) {
+      if (out.length >= limit) break;
+      try { if (this.keyFor(e.file).key === e.key && fs.existsSync(this.fileOf(e.key))) out.push(e); } catch { /* demo moved or deleted */ }
+    }
+    return out;
+  }
+
+  clear() {
+    for (const f of fs.readdirSync(this.dir)) if (f.endsWith('.json.gz') || f === 'index.json') { try { fs.unlinkSync(path.join(this.dir, f)); } catch { /* ignore */ } }
+  }
+}
+
+module.exports = { AnalysisCache };

@@ -46,6 +46,11 @@ body.dragging .drop { border-color: var(--accent); }
 .drop-actions { display: flex; justify-content: center; gap: 10px; margin: 18px 0 26px; }
 .steps { text-align: left; color: var(--ink-2); margin: 0 auto; max-width: 480px; padding-left: 20px; }
 .steps li { margin: 6px 0; }
+.recent { text-align: left; max-width: 480px; margin: 0 auto 22px; }
+.recent h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin: 0 0 6px; }
+.recent ul { list-style: none; margin: 0; padding: 0; }
+.recent li { padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+.recent .link { font: inherit; color: var(--ink); }
 
 /* app layout */
 .app { flex: 1; overflow: auto; padding: 16px 18px 24px; display: flex; flex-direction: column; gap: 14px; }

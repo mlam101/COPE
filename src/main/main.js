@@ -5,13 +5,14 @@ const fs = require('fs');
 const { Worker } = require('worker_threads');
 const { GsiServer } = require('./gsi-server');
 const { Netcon } = require('./netcon');
-const { installCfg, findCs2CfgDir } = require('./gsi-config');
+const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
+const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
-  layout: 4, followSpectated: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
+  layout: 4, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
@@ -48,12 +49,14 @@ function deepMerge(a, b) {
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
 let overlayEdit = false;
-const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null };
+const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
+  overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
-let gsi = null, netcon = null;
+let gsi = null, netcon = null, fgWatch = null;
 
 // ----------------------------------------------------------------- worker
-const worker = new Worker(path.join(__dirname, 'analysis-worker.js'));
+// workerData.cacheDir: saved analyses (analysis-cache.js), kept between sessions
+const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
 worker.on('message', (m) => {
@@ -69,7 +72,7 @@ async function loadDemo(file) {
   broadcast('status', { busy: true, text: `Parsing ${path.basename(file)}…` });
   try {
     const r = await ask({ type: 'load', file });
-    onLoaded(r.header);
+    onLoaded(r.header, r.fromDisk);
     return { ok: true, header: r.header };
   } catch (e) {
     broadcast('status', { busy: false, error: e.message });
@@ -77,11 +80,11 @@ async function loadDemo(file) {
   }
 }
 
-function onLoaded(header) {
+function onLoaded(header, fromDisk) {
   state.header = header; state.analysis = null; state.selected = null;
   clock.tr = header.meta.tickrate || 64;
   broadcast('demo:loaded', header);
-  broadcast('status', { busy: false, text: `${header.meta.map} · ${header.rounds.length} rounds · ${header.players.length} players` });
+  broadcast('status', { busy: false, text: `${header.meta.map} · ${header.rounds.length} rounds · ${header.players.length} players${fromDisk ? ' · saved analysis' : ''}` });
 }
 
 async function selectPlayer(steamid) {
@@ -177,16 +180,29 @@ function setOverlayEdit(on) {
   if (!overlay) return;
   overlay.setIgnoreMouseEvents(!on, { forward: true });
   overlay.setFocusable(on);
-  if (on) { overlay.showInactive(); overlay.focus(); }
+  if (on) { state.overlayWanted = true; overlay.showInactive(); overlay.focus(); broadcast('overlay:visible', true); }
   overlay.webContents.send('overlay:edit', on);
+  applyOverlayVisibility();
+}
+
+// The overlay is on screen when the user has it switched on and, with
+// autoHideOverlay, only while CS2 is the active window (not minimized).
+function applyOverlayVisibility() {
+  if (!overlay) return;
+  const show = overlayShouldShow({ wanted: state.overlayWanted, autoHide: settings.autoHideOverlay, fg: fgWatch && fgWatch.current, editing: overlayEdit });
+  if (show && !overlay.isVisible()) overlay.showInactive();
+  else if (!show && overlay.isVisible()) overlay.hide();
 }
 
 function toggleOverlay(force) {
   if (!overlay) createOverlay();
-  const show = force ?? !overlay.isVisible();
-  if (show) overlay.showInactive(); else { setOverlayEdit(false); overlay.hide(); }
-  broadcast('overlay:visible', show);
-  return show;
+  const want = force ?? !state.overlayWanted;
+  state.overlayWanted = want;
+  if (!want) setOverlayEdit(false);
+  applyOverlayVisibility();
+  if (want && !overlay.isVisible()) broadcast('status', { busy: false, text: 'Overlay on: it appears when CS2 is the active window' });
+  broadcast('overlay:visible', want);
+  return want;
 }
 
 function registerShortcuts() {
@@ -259,8 +275,8 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   clock.set(t, Date.now(), 0); pushSync();
   return { ok: !!sent, tick: t };
 });
-ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: !!(overlay && overlay.isVisible()), overlayEdit }));
-ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); return settings; });
+ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
+ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
 ipcMain.handle('demo:goto', (_e, tick, preRoll = true) => jumpTo(Number(tick), { preRoll }));
@@ -277,7 +293,9 @@ ipcMain.handle('demo:cmd', (_e, cmd) => {
 });
 ipcMain.handle('sync:nudge', (_e, sec) => { clock.nudge(Number(sec) || 0); pushSync(); return clock.offsetTicks; });
 ipcMain.handle('sync:manual', (_e, tick, rate = 1) => { clock.set(Number(tick), Date.now(), rate); pushSync(); });
-ipcMain.handle('gsi:install', () => installCfg({ port: settings.gsiPort, token: settings.gsiToken }));
+ipcMain.handle('gsi:install', () => { state.gsiCfg = installCfg({ port: settings.gsiPort, token: settings.gsiToken }); return state.gsiCfg; });
+ipcMain.handle('recent:list', async () => { try { return (await ask({ type: 'recent', limit: 8 })).recent; } catch { return []; } });
+ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
 ipcMain.handle('export:json', async () => {
   if (!state.analysis) return { ok: false };
@@ -295,6 +313,16 @@ app.whenReady().then(() => {
   createDashboard();
   createOverlay();
   registerShortcuts();
+  // GSI config: installed (or updated) automatically, every start
+  if (settings.autoInstallGsi) {
+    state.gsiCfg = ensureCfg({ port: settings.gsiPort, token: settings.gsiToken });
+    const msg = state.gsiCfg.ok
+      ? (state.gsiCfg.changed ? 'Installed the GSI config into CS2. If CS2 is already running, restart it once.' : null)
+      : state.gsiCfg.error + ' Open ⚙ to install it by hand.';
+    if (msg) dashboard.webContents.once('did-finish-load', () => broadcast('status', { busy: false, text: state.gsiCfg.ok ? msg : undefined, error: state.gsiCfg.ok ? undefined : msg }));
+  }
+  fgWatch = new ForegroundWatcher().start();
+  fgWatch.on('change', applyOverlayVisibility);
   gsi = new GsiServer({ port: settings.gsiPort, token: settings.gsiToken }).start();
   gsi.on('state', onGsi);
   gsi.on('error', (e) => broadcast('status', { error: `GSI listener: ${e.message}` }));
@@ -305,5 +333,12 @@ app.whenReady().then(() => {
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); worker.terminate(); });
+// write any pending saved analysis before the worker goes away
+let flushed = false;
+app.on('before-quit', (e) => {
+  if (flushed) return;
+  e.preventDefault();
+  Promise.race([ask({ type: 'flush' }), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
+});
+app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());
