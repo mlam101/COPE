@@ -39,12 +39,12 @@ npm start
 ```
 
 1. Open demo: drop a `.dem` file on the window, then pick a player.
-2. Click on ⚙ icon: Then click Install GSI config, which writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder. If your Steam library isn't found, copy `config/gamestate_integration_duellens.cfg` there yourself.
+2. Click on ⚙ icon: Then click "Install GSI config", which writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder. If your Steam library isn't found, copy `config/gamestate_integration_duellens.cfg` there yourself.
 3. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
 4. Set CS2 to Fullscreen Windowed.
-5. type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
+5. Type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
 
-Press Ctrl+Shift+O to enable overlay
+Press Ctrl+Shift+O to enable overlay.
 
 | Hotkey (global) | |
 |---|---|
@@ -55,7 +55,6 @@ Press Ctrl+Shift+O to enable overlay
 | Ctrl+Shift+H | cycle overlay detail: full → duel + speed → off |
 | Ctrl+Shift+E | edit overlay layout (drag panels; positions are saved) |
 
-With **"Analyze whichever player you spectate"** enabled (on by default), switching the spectated player in CS2 switches the analysis to them.
 
 Headless use:
 
