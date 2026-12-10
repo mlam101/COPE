@@ -195,9 +195,13 @@ function registerShortcuts() {
 
 // --------------------------------------------------------------------- IPC
 ipcMain.handle('demo:open', async () => {
-  const r = await dialog.showOpenDialog(dashboard, { title: 'Open CS2 demo', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile'] });
-  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
-  return loadDemo(r.filePaths[0]);
+  try {
+    const r = await dialog.showOpenDialog(dashboard, { title: 'Open CS2 demo', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+    return loadDemo(r.filePaths[0]);
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  }
 });
 ipcMain.handle('demo:openPath', (_e, file) => (typeof file === 'string' && file.toLowerCase().endsWith('.dem') ? loadDemo(file) : { ok: false, error: 'Not a .dem file' }));
 ipcMain.handle('demo:sample', async () => { const r = await ask({ type: 'sample' }); onLoaded(r.header); return { ok: true, header: r.header }; });
