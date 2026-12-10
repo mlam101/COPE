@@ -15,7 +15,7 @@ function header(raw) {
 }
 
 function timelineFor(steamid) {
-  if (current.buffer) return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, TIMELINE_EVERY, !!current.raw.meta.hasButtons);
+  if (current.buffer) return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, TIMELINE_EVERY, current.raw.meta.buttonsProp || null, current.raw.meta.tickrate || 64);
   // synthetic: sample the tick source
   const ticks = [];
   for (let t = 0; t <= current.raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);

@@ -93,7 +93,9 @@ scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a m
 
 ## Status and known limits
 
-- **Not yet run against a real `.dem` file or a live CS2 client.** The analysis is unit-tested on synthetic matches, and the GSI listener and console client are tested against local fakes. The prop and event names in `demo-loader.js` (`velocity_X`, `duck_amount`, `is_scoped`, `shots_fired`, …) were checked against demoparser2's binary, so a real demo is the next check.
+- **Tested on one real demo, not yet against a live CS2 client.** demoparser2's own test demo (de_mirage, 9 rounds) loads and analyzes in about 2.5 s, with key data detected. Run `DUELLENS_TEST_DEMO=path/to/match.dem npm test` to check any demo. The GSI listener and console client are tested against local fakes only.
+- Player speed is computed from the one-tick position change, not demoparser2's `velocity_X/Y`. The parser derives those from whichever ticks were requested, so they are empty or wrong for isolated ticks.
+- Key presses come from the demo's `buttons` field (or the `usercmd_*` fields). Demos without them fall back to keys inferred from movement.
 - The demo tickrate is assumed to be 64 (true for CS2 demos).
 - Whether GSI sends `phase_countdowns` during demo playback, and the `spec_player` / `demo_gototick` console behaviour, follow the documented commands. If sync never locks, the overlay chip shows "Waiting for CS2" and the dashboard still works on its own.
 - Only Windows is a realistic target for watching CS2 with the overlay. The dashboard runs anywhere Electron does.

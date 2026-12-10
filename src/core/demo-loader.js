@@ -79,9 +79,11 @@ function loadDemo(file) {
   };
 
   // sample a few live ticks to see whether this demo carries key presses
-  const probe = rounds.slice(0, 3).map((r) => r.freezeEndTick + 64 * 5);
-  raw.meta.hasButtons = probe.some((t) => hasButtons(buf, t));
-  const tickSource = makeTickSource(buf, raw.meta.hasButtons);
+  const firstLive = (rounds[0] && rounds[0].freezeEndTick) || 0, probeEnd = lastTick || firstLive;
+  const probe = Array.from({ length: 16 }, (_, i) => Math.round(firstLive + ((probeEnd - firstLive) * (i + 0.5)) / 16));
+  raw.meta.buttonsProp = findButtonsProp(buf, probe);
+  raw.meta.hasButtons = !!raw.meta.buttonsProp;
+  const tickSource = makeTickSource(buf, raw.meta.buttonsProp, raw.meta.tickrate || 64);
   return { raw, tickSource, buffer: buf };
 }
 
@@ -124,30 +126,61 @@ function normState(row) {
   };
 }
 
-// Key-press data ("buttons") is only present in some demos (e.g. POV recordings).
-function hasButtons(buf, tick) {
-  try {
-    const rows = dp().parseTicks(buf, ['buttons'], [tick]) || [];
-    return rows.some((r) => r.buttons != null && r.buttons !== 0);
-  } catch { return false; }
+// Key-press data ("buttons", a u64 bitmask that demoparser2 returns as a string) is in
+// most CS2 demos but not guaranteed. Probe ticks spread over the whole match, all players.
+// Returns the field that carries them in this demo, or null.
+const BUTTON_PROPS = ['buttons', 'usercmd_buttonstate_1', 'usercmd_buttons_held'];
+function findButtonsProp(buf, probeTicks) {
+  for (const prop of BUTTON_PROPS) {
+    try {
+      const rows = dp().parseTicks(buf, [prop], probeTicks) || [];
+      if (rows.some((r) => r[prop] != null && r[prop] !== '')) return prop;
+    } catch { /* not supported by this parser / demo */ }
+  }
+  return null;
 }
 
-function makeTickSource(buf, withButtons) {
-  const dense = withButtons ? [...TICK_PROPS, 'buttons'] : TICK_PROPS;
+/**
+ * demoparser2 derives velocity_X/Y/Z from the position change between the *requested* ticks,
+ * so a lone tick has no velocity and ticks a few apart get absurd speeds. Ask for tick t-1
+ * alongside every t and compute the one-tick velocity ourselves.
+ */
+const MAX_PLAUSIBLE_SPEED = 600; // u/s; more than this between two ticks is a teleport or respawn
+function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
+  const want = new Set(ticks);
+  const all = [...new Set(ticks.flatMap((t) => (t > 0 ? [t - 1, t] : [t])))].sort((a, b) => a - b);
+  const p = [...new Set([...props.filter((x) => !x.startsWith('velocity_')), 'X', 'Y', 'Z'])];
+  const byKey = new Map(), out = [];
+  const CHUNK = 20000; // keep each native call's result size bounded
+  for (let i = 0; i < all.length; i += CHUNK) {
+    for (const r of dp().parseTicks(buf, p, all.slice(i, i + CHUNK), steamids || null) || []) byKey.set(sid(r.steamid) + '|' + r.tick, r);
+  }
+  for (const [key, r] of byKey) {
+    if (!want.has(r.tick)) continue;
+    const prev = byKey.get(sid(r.steamid) + '|' + (r.tick - 1));
+    let vx = 0, vy = 0, vz = 0;
+    if (prev && prev.X != null && r.X != null) {
+      vx = (r.X - prev.X) * tickrate; vy = (r.Y - prev.Y) * tickrate; vz = ((r.Z ?? 0) - (prev.Z ?? 0)) * tickrate;
+      if (Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED) vx = vy = vz = 0;
+    }
+    r.velocity_X = vx; r.velocity_Y = vy; r.velocity_Z = vz;
+    out.push(r);
+  }
+  return out.sort((a, b) => a.tick - b.tick);
+}
+
+function makeTickSource(buf, buttonsProp, tickrate = 64) {
+  const dense = buttonsProp ? [...TICK_PROPS, buttonsProp] : TICK_PROPS;
   return function tickSource(ticks, steamids) {
     const out = new Map();
     if (!ticks.length) return out;
-    const CHUNK = 20000; // keep each native call's result size bounded
-    for (let i = 0; i < ticks.length; i += CHUNK) {
-      const part = ticks.slice(i, i + CHUNK);
-      const rows = dp().parseTicks(buf, steamids ? dense : POS_PROPS, part, steamids || null) || [];
-      for (const r of rows) {
-        const id = sid(r.steamid);
-        if (!id) continue;
-        let m = out.get(r.tick);
-        if (!m) out.set(r.tick, (m = new Map()));
-        m.set(id, normState(r));
-      }
+    for (const r of parseWithVelocity(buf, steamids ? dense : POS_PROPS, ticks, steamids, tickrate)) {
+      const id = sid(r.steamid);
+      if (!id) continue;
+      let m = out.get(r.tick);
+      if (!m) out.set(r.tick, (m = new Map()));
+      if (buttonsProp) r.buttons = r[buttonsProp];
+      m.set(id, normState(r));
     }
     return out;
   };
@@ -166,17 +199,11 @@ function timelineRow(t, s) {
   return [t, Math.round(Math.hypot(s.vx || 0, s.vy || 0)), s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
     Math.round(lat), (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
-function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, withButtons = false) {
+function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
   const ticks = [];
   for (let t = 0; t <= lastTick; t += every) ticks.push(t);
-  const props = ['velocity_X', 'velocity_Y', 'yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', ...(withButtons ? ['buttons'] : [])];
-  const out = [];
-  const CHUNK = 20000;
-  for (let i = 0; i < ticks.length; i += CHUNK) {
-    const rows = dp().parseTicks(buf, props, ticks.slice(i, i + CHUNK), [steamid]) || [];
-    for (const r of rows) out.push(timelineRow(r.tick, normState(r)));
-  }
-  return out;
+  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', ...(buttonsProp ? [buttonsProp] : [])];
+  return parseWithVelocity(buf, props, ticks, [steamid], tickrate).map((r) => { if (buttonsProp) r.buttons = r[buttonsProp]; return timelineRow(r.tick, normState(r)); });
 }
 
 module.exports = { loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };

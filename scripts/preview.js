@@ -13,16 +13,22 @@ const { sampleMatch } = require('../src/core/synthetic');
 const { analyzePlayer } = require('../src/core/analyze');
 const B = require('../src/core/batch');
 
-const out = path.join(__dirname, '..', 'docs');
+// DEMO=path/to/match.dem renders a real demo into a separate folder instead of docs/
+const demoFile = process.env.DEMO;
+const out = demoFile ? path.join(require('os').tmpdir(), 'duellens-preview') : path.join(__dirname, '..', 'docs');
 fs.mkdirSync(out, { recursive: true });
 
-const { raw, tickSource } = sampleMatch();
-const me = raw.players[0].steamid;
+const { timelineRow, TIMELINE_EVERY, loadDemo, speedTimeline } = require('../src/core/demo-loader');
+const loaded = demoFile ? loadDemo(demoFile) : sampleMatch();
+const { raw, tickSource } = loaded;
+const me = demoFile ? (raw.players.find((p) => p.name === process.env.PLAYER) || raw.players.find((p) => raw.fires.some((f) => f.steamid === p.steamid))).steamid : raw.players[0].steamid;
 const analysis = analyzePlayer(raw, me, tickSource);
-const { timelineRow, TIMELINE_EVERY } = require('../src/core/demo-loader');
-const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
-const m = tickSource(ticks, [me]);
-analysis.timeline = ticks.map((t) => timelineRow(t, m.get(t).get(me)));
+if (demoFile) analysis.timeline = speedTimeline(loaded.buffer, me, raw.meta.lastTick, TIMELINE_EVERY, raw.meta.buttonsProp, raw.meta.tickrate || 64);
+else {
+  const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
+  const m = tickSource(ticks, [me]);
+  analysis.timeline = ticks.map((t) => timelineRow(t, m.get(t).get(me)));
+}
 const header = { meta: raw.meta, players: raw.players, rounds: raw.rounds };
 const allRows = B.playerRows(B.analyzeAllPlayers(raw, tickSource), { demo: raw.meta.file });
 const batchItems = [];
@@ -115,5 +121,5 @@ function mockApi(state) {
 
   await browser.close();
   if (errors.length) { console.error('page errors:\n' + errors.join('\n')); process.exit(1); }
-  console.log('wrote docs/*.png');
+  console.log(`wrote ${out}/*.png`);
 })();
