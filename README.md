@@ -14,7 +14,7 @@ It has two surfaces:
 | | |
 |---|---|
 | **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, and a wide movement HUD at the bottom centre. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, large key indicators, the round timeline with a playhead, and playback controls. |
+| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD near the bottom centre (graph on the left, speed on the right), and a separate keys panel. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, the round timeline with a playhead, and playback controls. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)

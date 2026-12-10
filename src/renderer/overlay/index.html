@@ -20,26 +20,17 @@
     <section class="w" id="w-speed" data-key="speed">
       <div class="w-grip">Movement HUD</div>
       <div class="hud">
-        <div class="hud-left">
+        <div class="hud-graph">
+          <canvas id="spark"></canvas>
+          <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span class="dim">last 4 s · ticks</span></div>
+        </div>
+        <div class="hud-speed">
           <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
           <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
           <div class="spd-state" id="spdState">–</div>
           <div class="spd-over" id="spdOver"></div>
           <div class="gauge"><div class="g-zone" id="gZone"></div><div class="g-fill" id="gFill"></div><div class="g-limit" id="gLimit"></div></div>
           <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
-        </div>
-        <div class="hud-graph">
-          <canvas id="spark"></canvas>
-          <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span class="dim">last 4 s · ticks</span></div>
-        </div>
-        <div class="hud-keys">
-          <div class="keys" id="keys">
-            <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
-            <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
-            <kbd data-k="JUMP" class="space">JUMP</kbd>
-          </div>
-          <div class="hold" id="hudHold"></div>
-          <div class="keys-note" id="keysNote"></div>
         </div>
       </div>
       <div class="hud-bottom">
@@ -53,6 +44,17 @@
           <button data-seek="2">+2</button><button data-seek="5">+5</button><button data-seek="10">+10s</button>
         </div>
       </div>
+    </section>
+
+    <section class="w" id="w-keys" data-key="keys">
+      <div class="w-grip">Keys</div>
+      <div class="keys" id="keys">
+        <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
+        <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
+        <kbd data-k="JUMP" class="space">JUMP</kbd>
+      </div>
+      <div class="hold" id="hudHold"></div>
+      <div class="keys-note" id="keysNote"></div>
     </section>
 
     <section class="w" id="w-summary" data-key="summary">

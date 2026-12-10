@@ -37,7 +37,7 @@ const batchItems = [];
 });
 const batch = { ...B.aggregate(batchItems), demos: batchItems.map((i) => ({ file: i.file, group: i.group, ok: true })) };
 const settings = { followSpectated: true, preRollSec: 2, overlayScale: 1, overlayOpacity: 0.95,
-  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
+  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: null, y: null, visible: true }, keys: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
 
 function mockApi(state) {
   // runs in the page
@@ -116,7 +116,7 @@ function mockApi(state) {
   if (strafe) {
     await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, strafe.p.tick);
     await ov.waitForTimeout(300);
-    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 260, y: 660, width: 1400, height: 420 } });
+    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 300, y: 600, width: 1620, height: 420 } });
   }
 
   await browser.close();

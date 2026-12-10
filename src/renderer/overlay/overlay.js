@@ -30,8 +30,11 @@ function applySettings() {
     if (!el) continue;
     const w = el.offsetWidth || 300;
     const H = window.innerHeight / (s.overlayScale || 1);
+    // defaults: movement HUD centred, raised off the bottom edge; keys bottom-right, level with it
+    const hud = document.getElementById('w-speed');
+    const hudY = H - (hud.offsetHeight || 300) - 90;
     const x = pos.x ?? (key === 'speed' ? (W - w) / 2 : W - w - 24);
-    const y = pos.y ?? (key === 'speed' ? H - (el.offsetHeight || 300) - 24 : H - 170);
+    const y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 300) - (el.offsetHeight || 200) : H - 170);
     el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   applyDensity();
@@ -39,7 +42,7 @@ function applySettings() {
 
 function applyDensity() {
   // 0 = everything, 1 = duel + speed only, 2 = chip only
-  const vis = { duel: O.density < 2, speed: O.density < 2, summary: O.density === 0 };
+  const vis = { duel: O.density < 2, speed: O.density < 2, keys: O.density < 2, summary: O.density === 0 };
   for (const el of document.querySelectorAll('.w')) {
     const k = el.dataset.key;
     const userOn = !O.settings || !O.settings.widgets[k] || O.settings.widgets[k].visible !== false;

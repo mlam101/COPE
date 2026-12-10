@@ -11,10 +11,11 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
-  layout: 2, followSpectated: true, preRollSec: 2, overlayOpacity: 0.95, overlayScale: 1,
+  layout: 3, followSpectated: true, preRollSec: 2, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
-    speed: { x: null, y: null, visible: true }, // null = centred bottom (movement HUD, includes the timeline)
+    speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
+    keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: true },  // null = right edge
   },
 };
@@ -24,7 +25,10 @@ function loadSettings() {
   try {
     const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
     // layout 2 moved the movement HUD to the bottom centre and folded the timeline into it
-    if ((saved.layout || 1) < 2 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.timeline; saved.layout = 2; }
+    if ((saved.layout || 1) < 2 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.timeline; }
+    // layout 3 raised the HUD and moved the keys into their own panel
+    if ((saved.layout || 1) < 3 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.keys; }
+    saved.layout = 3;
     settings = deepMerge(DEFAULT_SETTINGS, saved);
   } catch { settings = structuredClone(DEFAULT_SETTINGS); }
 }
