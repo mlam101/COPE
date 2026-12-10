@@ -14,7 +14,7 @@ It has two surfaces:
 | | |
 |---|---|
 | **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), a COPE-style HUD (weapon limit, ACCURATE / MOVING with how far over or under, a 3-second tick graph with shot markers, the keys being pressed, and playback controls), match stats, and a duel timeline with a playhead. |
+| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, and a wide movement HUD at the bottom centre. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, large key indicators, the round timeline with a playhead, and playback controls. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
@@ -105,11 +105,11 @@ The reference video ("Everyone said CS:GO was better, so I checked") shows **COP
 | COPE capability in the video | Where it is in DuelLens |
 |---|---|
 | In-demo HUD: weapon and "limit N", ✔ ACCURATE / ✕ MOVING, "N over / under limit", big u/s number, bar with limit marker | Overlay **COPE HUD** panel |
-| Velocity graph over ticks with a dashed limit line and shot markers, "+42 ms" annotation | Overlay HUD graph (last 3 s, tick axis). The label shows how long the player had been at accurate speed when the last bullet left the gun, or how far over the limit they were. |
-| W A S D, mouse buttons, WALK / DUCK / JUMP keys; "HOLDING A" | Overlay HUD key panel, during duels. Uses the demo's button data when it has it. Otherwise A/D, duck and jump are **inferred from movement** (dashed keys) and the HUD says "no key data in this demo". |
+| Velocity graph over ticks with a dashed limit line and shot markers, "+42 ms" annotation | Overlay HUD graph (last 4 s, tick axis, every shot of the match on the speed line). The label shows how long the player had been at accurate speed when the last bullet left the gun, or how far over the limit they were. |
+| W A S D, mouse buttons, WALK / DUCK / JUMP keys; "HOLDING A" | Overlay HUD key panel, always on. Uses the demo's button data when it has it. Otherwise A/D, duck and jump are **inferred from movement** (dashed keys) and the HUD says "no key data in this demo". |
 | Playback controls: ±2 / 5 / 10 s, tick step, pause | Overlay HUD control bar (needs `-netconport`). The overlay takes the mouse only while the pointer is over the bar. |
 | Drop a `.dem`, progress bar, one tab per player plus "all players" | Dashboard: drag and drop or **Open demo**. Player picker plus the **All players** tab. |
-| Firing sequence: ● accurate, ✕ moving; colour = hit or miss; tick under each mark | Duel detail → **Firing sequence**. Blue = hit, grey = miss, outer ring = headshot, dashed ring = accurate only because the player was tagged. |
+| Firing sequence: ● accurate, ✕ moving; colour = hit or miss; tick under each mark | Duel detail → **Firing sequence**, drawn under the speed graph so each shot lines up with its moment. Blue = hit, grey = miss, outer ring = headshot, dashed ring = accurate only because the player was tagged. |
 | Velocity chart with a speed label at each shot | Duel detail → **Movement speed & shots** |
 | Shot table: tick, velocity, state, hitgroup, damage | Duel detail → **Shot log**, plus "still for" ms and notes (tagged, lucky, crouch, scoped, jumping, flashed, spray #) |
 | All-players table: duels, won, win %, shots fired / hit / missed, hit %, inaccurate % of shots, % of inaccurate shots that hit, first shot inaccurate %, first-shot speed avg, first shot stopped %, avg speed 2 s, APM avg | **All players** tab (sortable, filterable, CSV export). It adds median time still before the shot, AD-AD %, and tagged-accurate %. |

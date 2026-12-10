@@ -192,9 +192,8 @@ function selectDuel(id) {
         <div class="sub-head"><h3>Movement speed &amp; shots</h3>
           <div class="legend"><span><i class="line"></i>Speed</span><span><i class="zone"></i>Accurate (≤34%)</span></div></div>
         <div id="dChart" class="chart-box"></div>
-        <div class="sub-head"><h3>Firing sequence</h3>
-          <div class="legend"><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>accurate only because tagged</span></div></div>
-        <div id="dSeq" class="chart-box seq"></div>
+<div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
+        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>accurate only because tagged</span></div></div>
       </div>
       <div>
         <div class="sub-head"><h3>Positions</h3></div>
@@ -237,7 +236,7 @@ function selectDuel(id) {
       playhead: currentTick() != null && currentTick() >= d.startTick && currentTick() <= d.endTick ? currentTick() : null,
       onClick: (tick) => api.gotoTick(tick, false) });
     Charts.trails($('dTrails'), d, { height: 230, meName: S.analysis.player.name });
-    Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip });
+    Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(draw);
   $('watch').onclick = () => api.gotoTick(d.startTick); // main adds the pre-roll

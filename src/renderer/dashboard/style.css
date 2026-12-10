@@ -166,7 +166,9 @@ table.cope tbody tr { cursor: pointer; }
 table.cope tbody tr:hover { background: var(--surface-2); }
 
 /* duel detail additions */
-.seq { min-height: 46px; margin-bottom: 4px; }
+.seq { min-height: 46px; margin-top: -4px; }
+.seq-legend .legend { gap: 10px; font-size: 11px; }
+.seq-title { color: var(--ink-2); text-transform: uppercase; letter-spacing: .05em; font-size: 11px; }
 .state { font-size: 11px; font-weight: 800; letter-spacing: .03em; }
 .state.acc { color: var(--zone-edge); } .state.mov { color: var(--serious); }
 td.notes { color: var(--ink-3); font-size: 11px; }

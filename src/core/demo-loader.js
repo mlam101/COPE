@@ -154,11 +154,29 @@ function makeTickSource(buf, withButtons) {
 }
 
 /** Low-rate speed timeline of one player for the whole match (overlay gauge). */
-function speedTimeline(buf, steamid, lastTick, every = 4) {
+/**
+ * One compact row per sampled tick for the overlay's always-on HUD:
+ * [tick, speed, alive, weapon, scoped, lateral speed (+ = left/A), crouched, airborne, walking, buttons]
+ */
+const TIMELINE_EVERY = 2;
+function timelineRow(t, s) {
+  if (!s) return [t, 0, 0, null, 0, 0, 0, 0, 0, null];
+  const yr = ((s.yaw || 0) * Math.PI) / 180;
+  const lat = -(s.vx || 0) * Math.sin(yr) + (s.vy || 0) * Math.cos(yr);
+  return [t, Math.round(Math.hypot(s.vx || 0, s.vy || 0)), s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
+    Math.round(lat), (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
+}
+function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, withButtons = false) {
   const ticks = [];
   for (let t = 0; t <= lastTick; t += every) ticks.push(t);
-  const rows = dp().parseTicks(buf, ['velocity_X', 'velocity_Y', 'is_alive', 'active_weapon_name', 'is_scoped'], ticks, [steamid]) || [];
-  return rows.map((r) => [r.tick, Math.round(Math.hypot(r.velocity_X || 0, r.velocity_Y || 0)), r.is_alive === false ? 0 : 1, r.active_weapon_name || null, r.is_scoped ? 1 : 0]);
+  const props = ['velocity_X', 'velocity_Y', 'yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', ...(withButtons ? ['buttons'] : [])];
+  const out = [];
+  const CHUNK = 20000;
+  for (let i = 0; i < ticks.length; i += CHUNK) {
+    const rows = dp().parseTicks(buf, props, ticks.slice(i, i + CHUNK), [steamid]) || [];
+    for (const r of rows) out.push(timelineRow(r.tick, normState(r)));
+  }
+  return out;
 }
 
-module.exports = { loadDemo, buildRounds, speedTimeline, TICK_PROPS };
+module.exports = { loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };

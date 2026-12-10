@@ -2,7 +2,7 @@
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast.
 const { parentPort } = require('worker_threads');
-const { loadDemo, speedTimeline } = require('../core/demo-loader');
+const { loadDemo, speedTimeline, timelineRow, TIMELINE_EVERY } = require('../core/demo-loader');
 const { sampleMatch } = require('../core/synthetic');
 const { analyzePlayer } = require('../core/analyze');
 const B = require('../core/batch');
@@ -15,12 +15,12 @@ function header(raw) {
 }
 
 function timelineFor(steamid) {
-  if (current.buffer) return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, 4);
+  if (current.buffer) return speedTimeline(current.buffer, steamid, current.raw.meta.lastTick, TIMELINE_EVERY, !!current.raw.meta.hasButtons);
   // synthetic: sample the tick source
   const ticks = [];
-  for (let t = 0; t <= current.raw.meta.lastTick; t += 4) ticks.push(t);
+  for (let t = 0; t <= current.raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
   const m = current.tickSource(ticks, [steamid]);
-  return ticks.map((t) => { const s = m.get(t).get(steamid); return [t, Math.round(Math.hypot(s.vx, s.vy)), s.alive ? 1 : 0, s.weapon, s.scoped ? 1 : 0]; });
+  return ticks.map((t) => timelineRow(t, m.get(t) && m.get(t).get(steamid)));
 }
 
 parentPort.on('message', (msg) => {

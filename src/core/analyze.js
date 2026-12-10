@@ -412,13 +412,14 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   // COPE table columns: all guns, and the video's rule (rifles + Deagle only)
   summary.counters = { all: Stats.countersFromDuels(out, 'all', tr), cope: Stats.countersFromDuels(out, 'cope', tr) };
   summary.cope = { all: Stats.rates(summary.counters.all), cope: Stats.rates(summary.counters.cope) };
-  // light-weight list of all shots (for the "all shots" scatter)
   return {
     player: { steamid: me, name: nameOf.get(me) || me },
     tickrate: tr,
     hasButtons: !!raw.meta.hasButtons,
     summary,
     duels: out,
+    // every gun shot of the match, in or out of a duel (the overlay graph marks them all)
+    fireMarks: myShots.map((x) => ({ tick: x.tick, weapon: x.weapon, hit: x.hits.length > 0, headshot: x.hits.some((h) => isHead(h.hitgroup)) })),
   };
 }
 

@@ -19,9 +19,10 @@ fs.mkdirSync(out, { recursive: true });
 const { raw, tickSource } = sampleMatch();
 const me = raw.players[0].steamid;
 const analysis = analyzePlayer(raw, me, tickSource);
-const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += 4) ticks.push(t);
+const { timelineRow, TIMELINE_EVERY } = require('../src/core/demo-loader');
+const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
 const m = tickSource(ticks, [me]);
-analysis.timeline = ticks.map((t) => { const s = m.get(t).get(me); return [t, Math.round(Math.hypot(s.vx, s.vy)), s.alive ? 1 : 0, s.weapon, 0]; });
+analysis.timeline = ticks.map((t) => timelineRow(t, m.get(t).get(me)));
 const header = { meta: raw.meta, players: raw.players, rounds: raw.rounds };
 const allRows = B.playerRows(B.analyzeAllPlayers(raw, tickSource), { demo: raw.meta.file });
 const batchItems = [];
@@ -30,7 +31,7 @@ const batchItems = [];
 });
 const batch = { ...B.aggregate(batchItems), demos: batchItems.map((i) => ({ file: i.file, group: i.group, ok: true })) };
 const settings = { followSpectated: true, preRollSec: 2, overlayScale: 1, overlayOpacity: 0.95,
-  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: 24, y: 470, visible: true }, timeline: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
+  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
 
 function mockApi(state) {
   // runs in the page
@@ -96,13 +97,20 @@ function mockApi(state) {
   await ov.waitForTimeout(600);
   await ov.screenshot({ path: path.join(out, 'overlay.png') });
 
+  // between duels: the HUD keeps running
+  const gap = analysis.duels.find((d, i) => analysis.duels[i + 1] && analysis.duels[i + 1].startTick - d.endTick > 6 * 64);
+  if (gap) {
+    await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, gap.endTick + 2 * 64);
+    await ov.waitForTimeout(300);
+    await ov.screenshot({ path: path.join(out, 'overlay-between-duels.png') });
+  }
   // a moment where the player is strafing with A held (key panel + HOLDING annotation)
   const strafe = analysis.duels.flatMap((d) => d.speedTrace.map((p, i) => ({ d, p, i })))
     .find(({ d, p, i }) => i > 20 && (p.buttons & 512) && d.speedTrace.slice(i - 12, i).every((q) => q.buttons & 512));
   if (strafe) {
     await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, strafe.p.tick);
     await ov.waitForTimeout(300);
-    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 0, y: 100, width: 380, height: 760 } });
+    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 260, y: 660, width: 1400, height: 420 } });
   }
 
   await browser.close();

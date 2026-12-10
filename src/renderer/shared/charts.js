@@ -29,21 +29,29 @@
     if (s.taggedSlowdown) el('circle', { cx: x, cy: y, r: r + 4, fill: 'none', stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '2 2' }, g);
   }
 
-  /** COPE "firing sequence": one mark per shot, in order, with its tick. */
+  /**
+   * COPE "firing sequence": one mark per shot with its tick. With opts.x (the speed chart's
+   * x scale) each mark sits under its own moment on the chart; otherwise shots are spaced evenly.
+   */
   function firingSequence(container, shots, opts = {}) {
     container.innerHTML = '';
     const W = opts.width || container.clientWidth || 500, H = 46;
     const svg = el('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Firing sequence' }, container);
     if (!shots.length) { el('text', { x: 0, y: 24, class: 'axis-label' }, svg).textContent = 'No shots'; return svg; }
     const pad = 14, step = shots.length > 1 ? (W - pad * 2) / (shots.length - 1) : 0;
-    el('line', { x1: pad, x2: W - pad, y1: 16, y2: 16, stroke: C.grid, 'stroke-width': 2 }, svg);
+    const xs = shots.map((s, i) => (opts.x ? opts.x(s.tick) : shots.length > 1 ? pad + i * step : W / 2));
+    el('line', { x1: opts.x ? Math.min(...xs) - 8 : pad, x2: opts.x ? Math.max(...xs) + 8 : W - pad, y1: 16, y2: 16, stroke: C.grid, 'stroke-width': 2 }, svg);
+    let lastLabel = -Infinity;
     shots.forEach((s, i) => {
-      const x = shots.length > 1 ? pad + i * step : W / 2;
+      const x = xs[i];
       const g = el('g', { class: 'seq-shot' }, svg);
       shotMark(g, x, 16, s, 6);
-      if (shots.length <= 16 || i % Math.ceil(shots.length / 16) === 0) el('text', { x, y: 40, 'text-anchor': 'middle', class: 'axis-label' }, svg).textContent = s.tick;
+      // tick labels only where they fit
+      if (x - lastLabel >= 44) { el('text', { x, y: 40, 'text-anchor': 'middle', class: 'axis-label' }, svg).textContent = s.tick; lastLabel = x; }
       if (opts.tooltip) {
-        const hit = el('rect', { x: x - Math.max(8, step / 2), y: 0, width: Math.max(16, step), height: H, fill: 'transparent' }, svg);
+        const prev = i ? xs[i - 1] : x - 16, next = i < xs.length - 1 ? xs[i + 1] : x + 16;
+        const l = Math.max(x - 10, (prev + x) / 2), r = Math.min(x + 10, (x + next) / 2);
+        const hit = el('rect', { x: l, y: 0, width: Math.max(4, r - l), height: H, fill: 'transparent' }, svg);
         hit.addEventListener('mousemove', (e) => opts.tooltip.show(e, shotTip(s)));
         hit.addEventListener('mouseleave', () => opts.tooltip.hide());
       }
@@ -142,7 +150,7 @@
         opts.onClick(Math.round(t0 + ((e.clientX - r.left - m.l) / (W - m.l - m.r)) * (t1 - t0)));
       });
     }
-    return { svg, setPlayhead: (t) => { if (ph) { ph.setAttribute('x1', x(t)); ph.setAttribute('x2', x(t)); } } };
+    return { svg, x, width: W, setPlayhead: (t) => { if (ph) { ph.setAttribute('x1', x(t)); ph.setAttribute('x2', x(t)); } } };
   }
 
   function tooltipHtml(p, shot, sec) {

@@ -11,18 +11,22 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
-  followSpectated: true, preRollSec: 2, overlayOpacity: 0.95, overlayScale: 1,
+  layout: 2, followSpectated: true, preRollSec: 2, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
-    speed: { x: 24, y: 470, visible: true },
-    timeline: { x: null, y: null, visible: true }, // null = centred bottom
+    speed: { x: null, y: null, visible: true }, // null = centred bottom (movement HUD, includes the timeline)
     summary: { x: null, y: 120, visible: true },  // null = right edge
   },
 };
 let settings = DEFAULT_SETTINGS;
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 function loadSettings() {
-  try { settings = deepMerge(DEFAULT_SETTINGS, JSON.parse(fs.readFileSync(settingsFile(), 'utf8'))); } catch { settings = structuredClone(DEFAULT_SETTINGS); }
+  try {
+    const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    // layout 2 moved the movement HUD to the bottom centre and folded the timeline into it
+    if ((saved.layout || 1) < 2 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.timeline; saved.layout = 2; }
+    settings = deepMerge(DEFAULT_SETTINGS, saved);
+  } catch { settings = structuredClone(DEFAULT_SETTINGS); }
 }
 function saveSettings() { try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch { /* ignore */ } }
 function deepMerge(a, b) {
