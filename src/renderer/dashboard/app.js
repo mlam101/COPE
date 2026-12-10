@@ -10,7 +10,34 @@ const S = {
 };
 
 // ------------------------------------------------------------- top bar
-$('btnOpen').onclick = $('btnOpen2').onclick = () => api.openDemo();
+function showStatus(text, { busy = false, error = false } = {}) {
+  const el = $('status');
+  el.className = 'statusbar' + (busy ? ' busy' : '') + (error ? ' error' : '');
+  el.textContent = text;
+}
+
+async function openDemo() {
+  showStatus('Choose a CS2 demo…', { busy: true });
+  try {
+    const result = await api.openDemo();
+    if (result && result.error) showStatus(result.error, { error: true });
+    else if (result && result.canceled) showStatus('');
+  } catch (e) {
+    showStatus(e.message || String(e), { error: true });
+  }
+}
+
+async function openDemoFile(file) {
+  showStatus(`Opening ${file.name || 'demo'}…`, { busy: true });
+  try {
+    const result = await api.openDemoFile(file);
+    if (result && result.error) showStatus(result.error, { error: true });
+  } catch (e) {
+    showStatus(e.message || String(e), { error: true });
+  }
+}
+
+$('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
 $('btnSample').onclick = $('btnSample2').onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
@@ -21,7 +48,7 @@ function setOverlayBtn(on) { $('btnOverlay').textContent = on ? 'Hide overlay' :
 // drag & drop
 for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 for (const ev of ['dragleave', 'drop']) document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || e.target === document.documentElement) document.body.classList.remove('dragging'); });
-document.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) api.openDemoFile(f); });
+document.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if (f) openDemoFile(f); });
 
 // ------------------------------------------------------------- events from main
 api.on('status', (s) => {
