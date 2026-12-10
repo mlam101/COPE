@@ -1,6 +1,6 @@
-# DuelLens: CS2 duel analyzer and in-game overlay
+# COPE: CS2 duel analyzer and in-game overlay
 
-DuelLens reads a Counter-Strike 2 demo (`.dem`), finds **every duel** a chosen player took, and shows for each one:
+COPE reads a Counter-Strike 2 demo (`.dem`), finds **every duel** a chosen player took, and shows for each one:
 
 - **Movement speed** on every tick of the fight, against the weapon's accurate-speed limit (34% of max speed).
 - **Every shot**: hit, headshot or miss, damage, hitgroup, speed when fired, stance (crouch, scoped, airborne, flashed), spray index, and crosshair error to the enemy's head.
@@ -23,15 +23,28 @@ It has two surfaces:
 
 ## Quick start
 
+Make sure nodejs and npm is installed. If not, install it from [nodejs](https://nodejs.org/en/download).
+
+Extract files into any folder, for example C://Users/User/
+Open terminal in COPE folder.
+
+```bash
+cd C://Users/User/COPE
+```
+Then run:
+
 ```bash
 npm install
 npm start
 ```
 
-1. **Open demo**: drop a `.dem` file on the window, then pick a player.
-2. **⚙ → Install GSI config**: writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder. If your Steam library isn't found, copy `config/gamestate_integration_duellens.cfg` there yourself. Restart CS2 afterwards.
-3. Add **`-netconport 2121`** to CS2's launch options (optional). This lets DuelLens jump the demo to a duel.
-4. Set CS2 to **Fullscreen Windowed** (exclusive fullscreen hides overlays), play the demo, and press **Ctrl+Shift+O**.
+1. Open demo: drop a `.dem` file on the window, then pick a player.
+2. Click on ⚙ icon: Then click Install GSI config, which writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder. If your Steam library isn't found, copy `config/gamestate_integration_duellens.cfg` there yourself.
+3. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
+4. Set CS2 to Fullscreen Windowed.
+5. type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
+
+Press Ctrl+Shift+O to enable overlay
 
 | Hotkey (global) | |
 |---|---|
@@ -50,6 +63,7 @@ Headless use:
 node scripts/analyze-cli.js match.dem
 node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.json
 ```
+
 
 ## How the overlay stays in sync
 
