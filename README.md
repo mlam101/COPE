@@ -39,10 +39,9 @@ npm start
 ```
 
 1. Open demo: drop a `.dem` file on the window, then pick a player. Analyses are saved, so a demo you open again (also after restarting COPE) opens instantly; the start screen lists recent demos. Saved results are dropped automatically when the demo file or the analysis code changes, and ⚙ → Saved analyses → Clear removes them all.
-2. GSI is set up automatically: every time COPE starts it writes `gamestate_integration_duellens.cfg` into CS2's `game/csgo/cfg` folder (only if it is missing or out of date). Restart CS2 once after the first install. If your Steam library isn't found, the status bar says so; copy `config/gamestate_integration_duellens.cfg` there yourself, or use ⚙ → Reinstall GSI config.
-3. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
-4. Set CS2 to Fullscreen Windowed.
-5. type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
+2. Add `-netconport 2121` to CS2's launch options (optional). This lets COPE jump the demo to a duel.
+3. Set CS2 to Fullscreen Windowed.
+4. type playdemo "name" to launch demo in CS2, making sure it is in "C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo".
 
 Press Ctrl+Shift+O to enable overlay. It is only drawn while CS2 is the active window: minimize CS2 or switch to another app and it hides, select CS2 again and it comes back (⚙ → "Show the overlay only while CS2 is the active window" turns this off).
 
