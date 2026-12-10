@@ -18,15 +18,30 @@
     </section>
 
     <section class="w" id="w-speed" data-key="speed">
-      <div class="w-grip">Speed</div>
+      <div class="w-grip">COPE HUD</div>
+      <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
       <div class="spd-top">
         <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
-        <div class="spd-state" id="spdState">–</div>
+        <div class="spd-right"><div class="spd-state" id="spdState">–</div><div class="spd-over" id="spdOver"></div></div>
       </div>
       <div class="gauge"><div class="g-zone" id="gZone"></div><div class="g-fill" id="gFill"></div><div class="g-limit" id="gLimit"></div></div>
       <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
-      <canvas id="spark" width="300" height="70"></canvas>
-      <div class="spark-legend"><span><i class="zone"></i>accurate</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span class="dim">last 3 s</span></div>
+      <canvas id="spark" width="300" height="96"></canvas>
+      <div class="spark-legend"><span><i class="dot"></i>accurate</span><span><b class="xk">✕</b>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span class="dim">last 3 s · ticks</span></div>
+      <div class="keys-row">
+        <div class="keys" id="keys">
+          <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
+          <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
+          <span></span><span></span><span></span><kbd data-k="JUMP" class="w2 span2">JUMP</kbd>
+        </div>
+        <div class="hold" id="hudHold"></div>
+      </div>
+      <div class="keys-note" id="keysNote"></div>
+      <div class="pb" id="pb">
+        <button data-seek="-10">−10s</button><button data-seek="-5">−5</button><button data-seek="-2">−2</button>
+        <button data-step="-1" title="One tick back">◀</button><button data-toggle title="Pause / play">❚❚</button><button data-step="1" title="One tick forward">▶</button>
+        <button data-seek="2">+2</button><button data-seek="5">+5</button><button data-seek="10">+10s</button>
+      </div>
     </section>
 
     <section class="w" id="w-summary" data-key="summary">

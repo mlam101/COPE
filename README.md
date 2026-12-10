@@ -13,8 +13,8 @@ It has two surfaces:
 
 | | |
 |---|---|
-| **Dashboard** | KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), a speed gauge with an ACCURATE / MOVING / STOPPED state, a 3-second speed sparkline with shot markers, match stats, and a duel timeline with a playhead. |
+| **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
+| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), a COPE-style HUD (weapon limit, ACCURATE / MOVING with how far over or under, a 3-second tick graph with shot markers, the keys being pressed, and playback controls), match stats, and a duel timeline with a playhead. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
@@ -80,10 +80,12 @@ Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the pla
 
 ```
 src/core/        demo-loader (demoparser2 → normalized data), analyze (duels & metrics),
+                 stats (COPE counters, rules, CSV), batch (all players, many demos, groups),
                  sync (GSI → tick), weapons (speed table), synthetic (sample match)
 src/main/        Electron main: windows, hotkeys, IPC, analysis worker thread,
                  GSI HTTP listener, netcon (CS2 telnet console) client, GSI cfg installer
-src/renderer/    dashboard/ and overlay/ (plain HTML/CSS/JS, no build step), shared/ charts
+src/renderer/    dashboard/ (app.js player view, views.js COPE tabs) and overlay/ (plain HTML/CSS/JS,
+                 no build step), shared/ charts and the spread model
 test/            node:test suites (npm test)
 scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a mocked bridge)
 ```
@@ -97,4 +99,36 @@ scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a m
 
 ## COPE features from the reference video
 
-The reference video could not be fetched in the environment this was built in (YouTube blocked it). Its COPE-specific capabilities are therefore **not** yet mapped here. Add them to this section and to the analyzer once they are listed.
+The reference video ("Everyone said CS:GO was better, so I checked") shows **COPE**, a tool built to measure running-and-gunning. DuelLens implements each of its capabilities. Where DuelLens's numbers are approximations or work differently, the table says so.
+
+| COPE capability in the video | Where it is in DuelLens |
+|---|---|
+| In-demo HUD: weapon and "limit N", ✔ ACCURATE / ✕ MOVING, "N over / under limit", big u/s number, bar with limit marker | Overlay **COPE HUD** panel |
+| Velocity graph over ticks with a dashed limit line and shot markers, "+42 ms" annotation | Overlay HUD graph (last 3 s, tick axis). The label shows how long the player had been at accurate speed when the last bullet left the gun, or how far over the limit they were. |
+| W A S D, mouse buttons, WALK / DUCK / JUMP keys; "HOLDING A" | Overlay HUD key panel, during duels. Uses the demo's button data when it has it. Otherwise A/D, duck and jump are **inferred from movement** (dashed keys) and the HUD says "no key data in this demo". |
+| Playback controls: ±2 / 5 / 10 s, tick step, pause | Overlay HUD control bar (needs `-netconport`). The overlay takes the mouse only while the pointer is over the bar. |
+| Drop a `.dem`, progress bar, one tab per player plus "all players" | Dashboard: drag and drop or **Open demo**. Player picker plus the **All players** tab. |
+| Firing sequence: ● accurate, ✕ moving; colour = hit or miss; tick under each mark | Duel detail → **Firing sequence**. Blue = hit, grey = miss, outer ring = headshot, dashed ring = accurate only because the player was tagged. |
+| Velocity chart with a speed label at each shot | Duel detail → **Movement speed & shots** |
+| Shot table: tick, velocity, state, hitgroup, damage | Duel detail → **Shot log**, plus "still for" ms and notes (tagged, lucky, crouch, scoped, jumping, flashed, spray #) |
+| All-players table: duels, won, win %, shots fired / hit / missed, hit %, inaccurate % of shots, % of inaccurate shots that hit, first shot inaccurate %, first-shot speed avg, first shot stopped %, avg speed 2 s, APM avg | **All players** tab (sortable, filterable, CSV export). It adds median time still before the shot, AD-AD %, and tagged-accurate %. |
+| Many demos per skill group | **Many demos & groups** tab. Each demo's parent folder name is its group. |
+| Group charts: bullets fired while running; duels where the first bullet was fired while running; lucky shots; AD-AD usage; time standing still before the shot | Same tab, one bar chart per metric across groups |
+| Where on the speed graph bullets were fired | Same tab, a speed histogram per group with the accurate zone shaded |
+| "100 bullets: 12 fired while running, 2 did damage" | Same tab, **100 bullets** grid per group |
+| COPE's counting rules: rifles + Deagle only, only the 2 s before a kill | **COPE rules** switch in the tab bar. It applies to the KPI tiles, the all-players table and the group charts. Off = every duel, every gun. |
+| Getting shot slows you down and makes you accurate ("the T counter-strafed for him") | Each shot is flagged `taggedSlowdown` when the player was hit in the 250 ms before it and that slowed them under the limit. Counted as **Tagged-accurate %**. |
+| Spread visualizer: speed slider from standing to full sprint, crouch-walk 34% / shift-walk 52% presets, close / mid / long = 254 / 654 / 1142 units, first-bullet hit % and headshot %, red circle, simulated bullets | **Spread lab** tab |
+| Movement inaccuracy curve (no penalty up to 34%, then steep) | Spread lab → **Movement inaccuracy by speed** |
+
+What differs from the video:
+
+- **Spread numbers are approximations.** The spread lab's per-weapon base and running inaccuracy were tuned so that an AK-47 at shift-walk speed matches the video (circle about 33 / 85 / 149 units; about 30% hits and 13% headshots at close range). They are not Valve's values. They can be edited in the lab.
+- **CS:GO demos are not supported.** The video's COPE reads both games. DuelLens uses demoparser2, which reads CS2 demos only.
+- "Lucky shot" means a bullet fired above the limit that damaged the duel opponent. "AD-AD" means at least two left/right strafe reversals from 1 s before first contact to the end of the duel. APM counts newly pressed keys per minute, so it needs button data in the demo.
+- In the group screenshots, "groups" are synthetic matches generated with different movement habits, not real skill groups.
+
+![all players](docs/all-players.png)
+![groups](docs/groups.png)
+![spread lab](docs/spread-lab.png)
+![overlay HUD](docs/overlay-hud.png)

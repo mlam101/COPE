@@ -11,6 +11,7 @@ const fs = require('fs');
 const { chromium } = require('playwright');
 const { sampleMatch } = require('../src/core/synthetic');
 const { analyzePlayer } = require('../src/core/analyze');
+const B = require('../src/core/batch');
 
 const out = path.join(__dirname, '..', 'docs');
 fs.mkdirSync(out, { recursive: true });
@@ -22,6 +23,12 @@ const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += 4) ticks.push(t);
 const m = tickSource(ticks, [me]);
 analysis.timeline = ticks.map((t) => { const s = m.get(t).get(me); return [t, Math.round(Math.hypot(s.vx, s.vy)), s.alive ? 1 : 0, s.weapon, 0]; });
 const header = { meta: raw.meta, players: raw.players, rounds: raw.rounds };
+const allRows = B.playerRows(B.analyzeAllPlayers(raw, tickSource), { demo: raw.meta.file });
+const batchItems = [];
+[['faceit lvl 5', 3, 0.1], ['faceit lvl 10', 11, 0.5], ['pro', 29, 0.9]].forEach(([group, seed, skill]) => {
+  for (let k = 0; k < 2; k++) { const mm = sampleMatch(seed + k, skill); batchItems.push({ file: `${group}/m${k}.dem`, group, analyses: B.analyzeAllPlayers(mm.raw, mm.tickSource) }); }
+});
+const batch = { ...B.aggregate(batchItems), demos: batchItems.map((i) => ({ file: i.file, group: i.group, ok: true })) };
 const settings = { followSpectated: true, preRollSec: 2, overlayScale: 1, overlayOpacity: 0.95,
   widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: 24, y: 470, visible: true }, timeline: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
 
@@ -33,6 +40,9 @@ function mockApi(state) {
     getState: async () => state,
     on: (ch, fn) => { (listeners[ch] = listeners[ch] || []).push(fn); return () => {}; },
     selectPlayer: async () => ({ ok: true }),
+    analyzeAll: async () => ({ ok: true, rows: state.allRows }),
+    runBatch: async () => ({ ok: true, result: state.batch }),
+    pickBatch: async () => state.batchFiles || [],
   }, { get: (t, k) => t[k] || (async () => ({ ok: false })) });
 }
 
@@ -46,12 +56,25 @@ function mockApi(state) {
   // pick an interesting duel (won, several shots) for the detail panel
   const focus = analysis.duels.find((d) => d.outcome === 'won' && d.shots.length >= 4) || analysis.duels[0];
   const sync = { anchorTick: null, anchorTime: 0, rate: 1, offsetTicks: 0, gsiAge: 200, netcon: true };
-  await page.addInitScript(mockApi, { header, analysis, settings, sync, overlayVisible: false, overlayEdit: false });
+  await page.addInitScript(mockApi, { header, analysis, settings, sync, overlayVisible: false, overlayEdit: false, allRows, batch,
+    batchFiles: batchItems.map((i) => ({ file: i.file, group: i.group })) });
   await page.goto('file://' + path.join(__dirname, '../src/renderer/dashboard/index.html'));
   await page.waitForTimeout(300);
+  if (errors.length) console.error(errors.join('\n'));
   await page.evaluate((id) => document.querySelector(`#duelTable tr[data-id="${id}"]`).click(), focus.id);
   await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(out, 'dashboard.png'), fullPage: true });
+  const tab = async (name, file, prep) => {
+    await page.click(`#tabs button[data-tab="${name}"]`);
+    await page.waitForTimeout(200);
+    if (prep) await prep();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(out, file), fullPage: true });
+  };
+  await tab('all', 'all-players.png');
+  await tab('batch', 'groups.png', async () => { await page.click('#btnBatchAdd'); await page.waitForTimeout(100); await page.click('#btnBatchRun'); });
+  await tab('lab', 'spread-lab.png');
+  await tab('player', 'dashboard-cope-rules.png', async () => page.click('#copeRules'));
 
   // empty state
   const p2 = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 2 });
@@ -72,7 +95,16 @@ function mockApi(state) {
   await ov.waitForTimeout(600);
   await ov.screenshot({ path: path.join(out, 'overlay.png') });
 
+  // a moment where the player is strafing with A held (key panel + HOLDING annotation)
+  const strafe = analysis.duels.flatMap((d) => d.speedTrace.map((p, i) => ({ d, p, i })))
+    .find(({ d, p, i }) => i > 20 && (p.buttons & 512) && d.speedTrace.slice(i - 12, i).every((q) => q.buttons & 512));
+  if (strafe) {
+    await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, strafe.p.tick);
+    await ov.waitForTimeout(300);
+    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 0, y: 100, width: 380, height: 760 } });
+  }
+
   await browser.close();
   if (errors.length) { console.error('page errors:\n' + errors.join('\n')); process.exit(1); }
-  console.log('wrote docs/dashboard.png, docs/dashboard-empty.png, docs/overlay.png');
+  console.log('wrote docs/*.png');
 })();

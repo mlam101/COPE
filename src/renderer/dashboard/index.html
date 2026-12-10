@@ -25,8 +25,17 @@
     <button class="btn primary" id="btnOverlay" disabled>Show overlay</button>
     <button class="btn ghost icon" id="btnSettings" title="Setup & settings">⚙</button>
   </header>
+  <nav class="tabs" id="tabs">
+    <button data-tab="player" class="on">Player duels</button>
+    <button data-tab="all">All players</button>
+    <button data-tab="batch">Many demos &amp; groups</button>
+    <button data-tab="lab">Spread lab</button>
+    <span class="spacer"></span>
+    <label class="rule-toggle" title="COPE's counting rules from the video: rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules"> COPE rules</label>
+  </nav>
   <div class="statusbar" id="status"></div>
 
+  <section class="tab" id="tab-player">
   <main id="empty" class="empty">
     <div class="drop" id="drop">
       <div class="drop-icon">⤓</div>
@@ -81,6 +90,66 @@
       </div>
     </section>
   </main>
+  </section>
+
+  <section class="tab page" id="tab-all" hidden>
+    <div class="card">
+      <div class="card-head">
+        <h2>All players in this demo</h2>
+        <div class="filters"><input type="search" id="allSearch" placeholder="Filter players…"><button class="btn small" id="btnAllRun">Analyze all players</button><button class="btn small" id="btnAllCsv">Export CSV</button></div>
+      </div>
+      <p class="hint" id="allHint">Analyze every player of the loaded demo and compare their run-and-gun numbers. Click a row to open that player's duels.</p>
+      <div class="table-wrap tall"><table class="cope" id="allTable"></table></div>
+    </div>
+  </section>
+
+  <section class="tab page" id="tab-batch" hidden>
+    <div class="card">
+      <div class="card-head">
+        <h2>Many demos</h2>
+        <div class="filters"><button class="btn small" id="btnBatchAdd">Add demos or folders…</button><button class="btn small ghost" id="btnBatchSample">Use synthetic sample groups</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
+      </div>
+      <p class="hint">Each demo's <b>parent folder name is its group</b> (e.g. <code>faceit-lvl10/</code>, <code>pros/</code>). Every player of every demo is analyzed, then the groups are compared.</p>
+      <div id="batchFiles" class="batch-files"></div>
+    </div>
+    <div id="batchResults" hidden>
+      <section class="grid-groups" id="groupCharts"></section>
+      <div class="card" id="bulletsCard"></div>
+      <div class="card">
+        <div class="card-head"><h2>Players across demos</h2><input type="search" id="batchSearch" placeholder="Filter players…"></div>
+        <div class="table-wrap tall"><table class="cope" id="batchTable"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab page" id="tab-lab" hidden>
+    <div class="card lab">
+      <div class="lab-top">
+        <div class="lab-big" id="labPct">52%</div>
+        <div class="lab-ctl">
+          <div class="lab-title">Speed when the bullet leaves the gun</div>
+          <div class="lab-presets"><button class="btn small" data-pct="0">Standing</button><button class="btn small" data-pct="34">Crouch-walk</button><button class="btn small" data-pct="52">Shift-walk</button><button class="btn small" data-pct="100">Full sprint</button></div>
+          <input type="range" id="labSpeed" min="0" max="100" value="52" step="1">
+          <div class="lab-scale"><span>standing</span><span id="labSpeedText"></span><span>full sprint</span></div>
+        </div>
+        <div class="lab-weapon">
+          <label>Weapon <select id="labWeapon"></select></label>
+          <label class="chk"><input type="checkbox" id="labCrouch"> crouched</label>
+        </div>
+      </div>
+      <div class="lab-ranges" id="labRanges"></div>
+      <div class="lab-bottom">
+        <div><div class="sub-head"><h3>Movement inaccuracy by speed</h3></div><div id="labCurve" class="chart-box"></div></div>
+        <div class="lab-note">
+          <h3>How this is modelled</h3>
+          <p>Below 34% of the weapon's max speed there is no movement penalty. Above it, inaccuracy rises steeply: most of it is applied before shift-walk speed.</p>
+          <p>Bullets land at a random angle and a random distance inside the circle (so they cluster toward the centre). The crosshair is on the head. Hit chance is for the first bullet against a standing enemy.</p>
+          <p class="warn">The weapon numbers are <b>approximations</b>, not Valve's exact values. Edit them below to match current game files.</p>
+          <div id="labParams"></div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <dialog id="settings">
     <form method="dialog">
@@ -118,6 +187,9 @@
 
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
+  <script src="../shared/spread.js"></script>
+  <script src="../../core/stats.js"></script>
   <script src="app.js"></script>
+  <script src="views.js"></script>
 </body>
 </html>

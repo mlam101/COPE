@@ -15,7 +15,7 @@ function dp() {
 const TICK_PROPS = [
   'X', 'Y', 'Z', 'velocity_X', 'velocity_Y', 'velocity_Z', 'yaw', 'pitch',
   'team_num', 'is_alive', 'health', 'duck_amount', 'is_scoped', 'is_airborne',
-  'active_weapon_name', 'shots_fired', 'flash_duration',
+  'active_weapon_name', 'shots_fired', 'flash_duration', 'is_walking',
 ];
 const POS_PROPS = ['X', 'Y', 'Z', 'yaw', 'pitch', 'team_num', 'is_alive', 'duck_amount', 'velocity_X', 'velocity_Y', 'is_scoped', 'is_airborne', 'active_weapon_name', 'shots_fired', 'flash_duration', 'health'];
 
@@ -78,7 +78,10 @@ function loadDemo(file) {
     rounds, fires, hurts, deaths,
   };
 
-  const tickSource = makeTickSource(buf);
+  // sample a few live ticks to see whether this demo carries key presses
+  const probe = rounds.slice(0, 3).map((r) => r.freezeEndTick + 64 * 5);
+  raw.meta.hasButtons = probe.some((t) => hasButtons(buf, t));
+  const tickSource = makeTickSource(buf, raw.meta.hasButtons);
   return { raw, tickSource, buffer: buf };
 }
 
@@ -117,17 +120,27 @@ function normState(row) {
     team: row.team_num, alive: row.is_alive !== false, health: row.health,
     duck: row.duck_amount ?? 0, scoped: !!row.is_scoped, airborne: !!row.is_airborne,
     weapon: row.active_weapon_name, shotsFired: row.shots_fired ?? null, flash: row.flash_duration ?? 0,
+    walking: !!row.is_walking, buttons: row.buttons ?? null,
   };
 }
 
-function makeTickSource(buf) {
+// Key-press data ("buttons") is only present in some demos (e.g. POV recordings).
+function hasButtons(buf, tick) {
+  try {
+    const rows = dp().parseTicks(buf, ['buttons'], [tick]) || [];
+    return rows.some((r) => r.buttons != null && r.buttons !== 0);
+  } catch { return false; }
+}
+
+function makeTickSource(buf, withButtons) {
+  const dense = withButtons ? [...TICK_PROPS, 'buttons'] : TICK_PROPS;
   return function tickSource(ticks, steamids) {
     const out = new Map();
     if (!ticks.length) return out;
     const CHUNK = 20000; // keep each native call's result size bounded
     for (let i = 0; i < ticks.length; i += CHUNK) {
       const part = ticks.slice(i, i + CHUNK);
-      const rows = dp().parseTicks(buf, steamids ? TICK_PROPS : POS_PROPS, part, steamids || null) || [];
+      const rows = dp().parseTicks(buf, steamids ? dense : POS_PROPS, part, steamids || null) || [];
       for (const r of rows) {
         const id = sid(r.steamid);
         if (!id) continue;

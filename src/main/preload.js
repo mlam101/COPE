@@ -18,6 +18,13 @@ contextBridge.exposeInMainWorld('api', {
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),
   installGsi: () => ipcRenderer.invoke('gsi:install'),
   exportJson: () => ipcRenderer.invoke('export:json'),
+  analyzeAll: () => ipcRenderer.invoke('players:all'),
+  pickBatch: () => ipcRenderer.invoke('batch:pick'),
+  runBatch: (files, sample) => ipcRenderer.invoke('batch:run', files, sample),
+  exportCsv: (name, csv) => ipcRenderer.invoke('export:csv', name, csv),
+  setInteractive: (on) => ipcRenderer.invoke('overlay:interactive', on),
+  seek: (sec) => ipcRenderer.invoke('demo:seek', sec),
+  step: (ticks) => ipcRenderer.invoke('demo:step', ticks),
   on: (channel, fn) => {
     if (!CHANNELS.includes(channel)) throw new Error('bad channel ' + channel);
     const h = (_e, payload) => fn(payload);

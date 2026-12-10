@@ -72,7 +72,10 @@ function maxSpeedFor(raw, scoped) {
 
 function accurateSpeed(raw, scoped) { return maxSpeedFor(raw, scoped) * ACCURATE_RATIO; }
 
+// COPE counting rule: rifles + Deagle (weapons not designed to be fired on the move)
+function isCopeWeapon(raw) { const w = weaponInfo(raw); return w.cls === 'rifle' || w.key === 'deagle'; }
+
 const SHOTGUNS = new Set(['nova', 'xm1014', 'mag7', 'sawedoff']);
 function isShotgun(raw) { return SHOTGUNS.has(weaponKey(raw)); }
 
-module.exports = { WEAPONS, ACCURATE_RATIO, weaponKey, weaponInfo, isGun, maxSpeedFor, accurateSpeed, isShotgun };
+module.exports = { isCopeWeapon, WEAPONS, ACCURATE_RATIO, weaponKey, weaponInfo, isGun, maxSpeedFor, accurateSpeed, isShotgun };

@@ -1,0 +1,255 @@
+'use strict';
+/* global window, document, F, Charts, Spread, Stats, api, S, $, tip */
+// The COPE views: tabs, all-players table, many-demo groups, spread lab.
+// Loaded after app.js (shares its top-level api, S, $, tip).
+const V = {
+  tab: 'player', rules: 'all',
+  allRows: null, allSort: { k: 'duels', dir: -1 },
+  batchFiles: [], batchSample: false, batch: null, batchSort: { k: 'duels', dir: -1 },
+  lab: { pct: 52, weapon: 'ak47', crouch: false },
+};
+const svgEl = Charts.el;
+
+// ------------------------------------------------------------- tabs + rules toggle
+function showTab(name) {
+  V.tab = name;
+  document.querySelectorAll('#tabs button[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('section.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
+  if (name === 'all' && !V.allRows && S.header) runAll();
+  if (name === 'lab') renderLab();
+  if (name === 'batch' && V.batch) renderBatch();
+  if (name === 'player' && S.selectedDuel != null) selectDuel(S.selectedDuel);
+}
+document.querySelectorAll('#tabs button[data-tab]').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+$('copeRules').onchange = (e) => {
+  V.rules = e.target.checked ? 'cope' : 'all';
+  renderAll();
+  if (V.batch) renderBatch();
+  if (S.analysis) renderKpis();
+};
+api.on('demo:loaded', () => { V.allRows = null; renderAll(); });
+
+// ------------------------------------------------------------- shared COPE table
+function fmtCell(kind, v) {
+  if (v == null) return '<span class="dim">–</span>';
+  if (kind === 'p') return F.pct(v, 1);
+  if (kind === 'f') return v.toFixed(v >= 100 ? 0 : 1);
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}
+/** rows: [{ name, steamid?, group?, demos?, all:{..}, cope:{..} }] */
+function copeTable(table, rows, sort, opts = {}) {
+  const extra = opts.extra || [];
+  const cols = [['name', 'Player', 's', ''], ...extra, ...Stats.COLUMNS];
+  const q = (opts.search || '').toLowerCase();
+  const val = (r, k) => (k === 'name' || extra.some((e) => e[0] === k) ? r[k] : r[V.rules][k]);
+  const list = rows.filter((r) => !q || r.name.toLowerCase().includes(q) || (r.group || '').toLowerCase().includes(q))
+    .sort((a, b) => {
+      const x = val(a, sort.k), y = val(b, sort.k);
+      if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+      return (x > y ? 1 : x < y ? -1 : 0) * sort.dir;
+    });
+  table.innerHTML = `<thead><tr>${cols.map(([k, label, kind, title]) => `<th data-k="${k}" class="${kind === 's' ? '' : 'num'}${sort.k === k ? ' sorted' : ''}" title="${F.esc(title)}">${F.esc(label)}${sort.k === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+    <tbody>${list.map((r, i) => `<tr data-i="${rows.indexOf(r)}">${cols.map(([k, , kind]) => kind === 's'
+    ? `<td class="${k === 'name' ? 'name' : ''}">${F.esc(r[k] ?? '')}</td>`
+    : `<td class="num">${fmtCell(kind, val(r, k))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim center">No players</td></tr>`}</tbody>`;
+  table.querySelectorAll('th').forEach((th) => (th.onclick = () => {
+    const k = th.dataset.k;
+    Object.assign(sort, { k, dir: sort.k === k ? -sort.dir : k === 'name' || k === 'group' ? 1 : -1 });
+    copeTable(table, rows, sort, opts);
+  }));
+  if (opts.onRow) table.querySelectorAll('tbody tr[data-i]').forEach((tr) => (tr.onclick = () => opts.onRow(rows[+tr.dataset.i])));
+}
+const csvRows = (rows, extra) => rows.map((r) => ({ name: r.name, ...Object.fromEntries(extra.map((k) => [k, r[k]])), ...r[V.rules] }));
+const ruleSuffix = () => (V.rules === 'cope' ? '-cope-rules' : '');
+
+// ------------------------------------------------------------- all players (one demo)
+async function runAll() {
+  if (!S.header) { $('allHint').textContent = 'Load a demo first.'; return; }
+  $('btnAllRun').disabled = true;
+  $('allHint').textContent = 'Analyzing every player…';
+  const r = await api.analyzeAll();
+  $('btnAllRun').disabled = false;
+  if (!r.ok) { $('allHint').textContent = r.error; return; }
+  V.allRows = r.rows;
+  renderAll();
+}
+function renderAll() {
+  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = S.header ? 'Click "Analyze all players" to compare everyone in this demo.' : 'Load a demo first.'; return; }
+  $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b>: rifles + Deagle, bullets in the 2 s before each kill' : 'all duels, all guns'} · click a row to open that player's duels`;
+  copeTable($('allTable'), V.allRows, V.allSort, {
+    search: $('allSearch').value,
+    onRow: (row) => { api.selectPlayer(row.steamid); showTab('player'); },
+  });
+}
+$('btnAllRun').onclick = () => { V.allRows = null; runAll(); };
+$('allSearch').oninput = renderAll;
+$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`duellens-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
+
+// ------------------------------------------------------------- many demos / groups
+const base = (p) => String(p).split(/[\\/]/).pop();
+function renderBatchFiles() {
+  const groups = new Map();
+  for (const f of V.batchFiles) { if (!groups.has(f.group)) groups.set(f.group, []); groups.get(f.group).push(f); }
+  let h = [...groups].map(([g, fs]) => `<div class="bf-group"><div class="bf-head"><b>${F.esc(g)}</b><span class="dim">${fs.length} demo${fs.length > 1 ? 's' : ''}</span><button class="link" data-rm="${F.esc(g)}" title="Remove this group">✕</button></div>
+    <div class="bf-list">${fs.slice(0, 6).map((f) => `<span>${F.esc(base(f.file))}</span>`).join('')}${fs.length > 6 ? `<span class="dim">+${fs.length - 6} more</span>` : ''}</div></div>`).join('');
+  if (V.batchSample) h += '<div class="bf-group synthetic-group"><div class="bf-head"><b>Synthetic sample groups</b><span class="dim">lvl 5 · lvl 10 · pro, 2 demos each</span><button class="link" data-rm-sample title="Remove">✕</button></div></div>';
+  $('batchFiles').innerHTML = h || '<div class="dim">No demos added yet.</div>';
+  $('batchFiles').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { V.batchFiles = V.batchFiles.filter((f) => f.group !== b.dataset.rm); renderBatchFiles(); }));
+  const rs = $('batchFiles').querySelector('[data-rm-sample]'); if (rs) rs.onclick = () => { V.batchSample = false; renderBatchFiles(); };
+  $('btnBatchRun').disabled = !V.batchFiles.length && !V.batchSample;
+  $('btnBatchSample').disabled = V.batchSample;
+}
+$('btnBatchAdd').onclick = async () => {
+  const add = await api.pickBatch();
+  const seen = new Set(V.batchFiles.map((f) => f.file));
+  for (const f of add || []) if (!seen.has(f.file)) V.batchFiles.push(f);
+  renderBatchFiles();
+};
+$('btnBatchSample').onclick = () => { V.batchSample = true; renderBatchFiles(); };
+$('btnBatchRun').onclick = async () => {
+  $('btnBatchRun').disabled = true;
+  const r = await api.runBatch(V.batchFiles, V.batchSample);
+  $('btnBatchRun').disabled = false;
+  if (!r.ok) return;
+  V.batch = r.result;
+  $('btnBatchCsv').disabled = false;
+  renderBatch();
+};
+$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`duellens-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
+$('batchSearch').oninput = () => V.batch && renderBatchTable();
+
+const GROUP_METRICS = [
+  { k: 'inaccuratePct', title: 'Bullets fired while running', sub: 'share of all bullets fired above 34% of max speed', kind: 'p' },
+  { k: 'firstShotInaccuratePct', title: 'First bullet fired while running', sub: 'share of duels', kind: 'p' },
+  { k: 'inaccurateHitPct', title: 'Lucky shots', sub: 'running bullets that still did damage', kind: 'p' },
+  { k: 'adadPct', title: 'AD-AD strafing', sub: 'duels with 2+ left/right reversals', kind: 'p' },
+  { k: 'medianStillMs', title: 'Time standing still before the shot', sub: 'median ms at accurate speed before the first bullet', kind: 'ms' },
+  { k: 'hitPct', title: 'Bullets that hit', sub: 'share of all bullets', kind: 'p' },
+];
+function hbars(container, items, kind) {
+  const max = Math.max(...items.map((i) => i.value || 0), kind === 'p' ? 0.05 : 1);
+  container.innerHTML = items.map((it) => `<div class="hb" title="${F.esc(it.name)}: ${it.value == null ? 'no data' : kind === 'p' ? F.pct(it.value, 1) : Math.round(it.value) + ' ms'} · ${it.n} demos">
+    <span class="hb-name">${F.esc(it.name)}</span>
+    <span class="hb-track"><span class="hb-bar" style="width:${it.value == null ? 0 : Math.max(1.5, (it.value / max) * 100)}%"></span></span>
+    <span class="hb-val">${it.value == null ? '–' : kind === 'p' ? F.pct(it.value, 1) : Math.round(it.value) + ' ms'}</span></div>`).join('');
+}
+function speedHistChart(container, hist) {
+  container.innerHTML = '';
+  const W = container.clientWidth || 260, H = 120, m = { l: 4, r: 4, t: 14, b: 18 };
+  const svg = svgEl('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Where on the speed graph bullets were fired' }, container);
+  const total = hist.reduce((a, b) => a + b, 0) || 1;
+  const share = hist.map((n) => n / total);
+  const max = Math.max(...share, 0.01);
+  const bw = (W - m.l - m.r) / hist.length;
+  // accurate zone (0-34%)
+  svgEl('rect', { x: m.l, y: m.t, width: bw * 3.4, height: H - m.t - m.b, fill: 'var(--zone)' }, svg);
+  share.forEach((v, i) => {
+    const h = (v / max) * (H - m.t - m.b), x = m.l + i * bw + 1, y = H - m.b - h;
+    svgEl('rect', { x, y, width: bw - 2, height: h, rx: Math.min(3, h / 2), fill: i < 3 ? 'var(--zone-edge)' : i === 3 ? 'var(--ink-2)' : 'var(--series-2)' }, svg);
+    if (v >= 0.02) svgEl('text', { x: x + (bw - 2) / 2, y: y - 3, 'text-anchor': 'middle', class: 'axis-label' }, svg).textContent = Math.round(v * 100);
+  });
+  for (const p of [0, 34, 100]) svgEl('text', { x: m.l + (p / 100) * (W - m.l - m.r), y: H - 4, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
+}
+function bulletsGrid(r) {
+  // 100 bullets: how many were fired while running and how many of those did damage
+  const running = Math.round((r.inaccuratePct || 0) * 100);
+  const lucky = Math.round(running * (r.inaccurateHitPct || 0));
+  let cells = '';
+  for (let i = 0; i < 100; i++) cells += `<i class="${i < lucky ? 'b-lucky' : i < running ? 'b-run' : 'b-acc'}"></i>`;
+  return { cells, running, lucky };
+}
+function renderBatch() {
+  const B = V.batch;
+  $('batchResults').hidden = false;
+  const groups = [...B.groups].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const rk = V.rules;
+  const errs = B.demos.filter((d) => !d.ok);
+  $('groupCharts').innerHTML = GROUP_METRICS.map((m, i) => `<div class="card gm"><div class="gm-title">${m.title}</div><div class="gm-sub">${m.sub}</div><div class="gm-bars" id="gm${i}"></div></div>`).join('') +
+    `<div class="card gm wide"><div class="gm-title">Where on the speed graph bullets were fired</div><div class="gm-sub">% of bullets by speed (share of the weapon's max). <span class="zone-key">green = accurate zone</span>, orange = running</div><div class="hists">${groups.map((g, i) => `<div><div class="hist-name">${F.esc(g.name)}</div><div id="gh${i}"></div></div>`).join('')}</div></div>` +
+    (errs.length ? `<div class="card gm wide errs"><div class="gm-title">${errs.length} demo${errs.length > 1 ? 's' : ''} could not be read</div>${errs.map((d) => `<div class="dim">${F.esc(base(d.file))}: ${F.esc(d.error)}</div>`).join('')}</div>` : '');
+  GROUP_METRICS.forEach((m, i) => hbars($('gm' + i), groups.map((g) => ({ name: g.name, value: g[rk][m.k], n: g.demos })), m.kind === 'p' ? 'p' : 'ms'));
+  requestAnimationFrame(() => groups.forEach((g, i) => speedHistChart($('gh' + i), g[rk].speedHist || [])));
+  $('bulletsCard').innerHTML = `<div class="card-head"><h2>100 bullets</h2><div class="legend"><span><i class="b-acc"></i>fired at accurate speed</span><span><i class="b-run"></i>fired while running, no damage</span><span><i class="b-lucky"></i>fired while running, did damage</span></div></div>
+    <div class="bullets">${groups.map((g) => { const b = bulletsGrid(g[rk]); return `<div class="bgroup"><div class="hist-name">${F.esc(g.name)}</div><div class="bgrid">${b.cells}</div><div class="bcap"><b>${b.running}</b> fired while running · <b>${b.lucky}</b> did damage</div></div>`; }).join('')}</div>`;
+  renderBatchTable();
+}
+function renderBatchTable() {
+  copeTable($('batchTable'), V.batch.players, V.batchSort, { search: $('batchSearch').value, extra: [['group', 'Group', 's', 'Parent folder of the demo'], ['demos', 'Demos', 'n', 'Demos this player appears in']] });
+}
+renderBatchFiles();
+
+// ------------------------------------------------------------- spread lab
+const LAB_PRESETS = { 0: 'Standing', 34: 'Crouch-walk', 52: 'Shift-walk', 100: 'Full sprint' };
+$('labWeapon').innerHTML = Object.entries(Spread.WEAPONS).map(([k, w]) => `<option value="${k}">${F.esc(w.name)}</option>`).join('');
+$('labWeapon').value = V.lab.weapon;
+$('labWeapon').onchange = (e) => { V.lab.weapon = e.target.value; renderLab(); };
+$('labCrouch').onchange = (e) => { V.lab.crouch = e.target.checked; renderLab(); };
+$('labSpeed').oninput = (e) => { V.lab.pct = +e.target.value; renderLab(); };
+document.querySelectorAll('.lab-presets button').forEach((b) => (b.onclick = () => { V.lab.pct = +b.dataset.pct; $('labSpeed').value = V.lab.pct; renderLab(); }));
+
+function target(svg, scale) {
+  // silhouette in units, crosshair at (0,0) on the head, y up
+  const g = svgEl('g', { class: 'target' }, svg);
+  for (const [x0, y0, x1, y1] of Spread.RECTS) svgEl('rect', { x: x0 * scale, y: -y1 * scale, width: (x1 - x0) * scale, height: (y1 - y0) * scale, rx: 1.5 * scale }, g);
+  svgEl('circle', { cx: 0, cy: 0, r: Spread.HEAD_R * scale }, g);
+}
+function rangeCard(container, range, mrad) {
+  const radius = Spread.radiusAt(mrad, range.units);
+  const sim = Spread.simulate(radius, 4000, 7);
+  const half = Math.max(radius * 1.08, 80); // units visible either side of the crosshair
+  const W = 240, s = W / 2 / half;
+  container.innerHTML = `<div class="rc-head"><b>${range.name}</b><span class="dim">${range.units} units</span></div>`;
+  const svg = svgEl('svg', { width: W, height: W, viewBox: `${-W / 2} ${-W / 2} ${W} ${W}`, class: 'chart rc-svg', role: 'img', 'aria-label': `${range.name} range spread` }, container);
+  target(svg, s);
+  svgEl('circle', { cx: 0, cy: 0, r: radius * s, fill: 'none', stroke: 'var(--critical)', 'stroke-width': 1.5 }, svg);
+  for (const [x, y, h] of sim.pts) svgEl('circle', { cx: x * s, cy: -y * s, r: 2.2, class: h ? (h === 'head' ? 'b-head' : 'b-body') : 'b-miss' }, svg);
+  svgEl('path', { d: 'M-6,0H6M0,-6V6', stroke: 'var(--accent)', 'stroke-width': 1.5 }, svg);
+  const lbl = svgEl('text', { x: -W / 2 + 8, y: -W / 2 + 16, class: 'axis-label' }, svg);
+  lbl.textContent = `circle radius ${radius.toFixed(radius < 10 ? 1 : 0)} u`;
+  const stats = document.createElement('div');
+  stats.className = 'rc-stats';
+  stats.innerHTML = `<div><span>First bullet hits</span><b>${F.pct(sim.hit, sim.hit < 0.1 ? 1 : 0)}</b></div><div><span>Headshot</span><b>${F.pct(sim.head, sim.head < 0.1 ? 1 : 0)}</b><span class="dim">${Spread.oneIn(sim.head)}</span></div>`;
+  container.appendChild(stats);
+}
+function labCurve(container, w) {
+  container.innerHTML = '';
+  const W = container.clientWidth || 520, H = 210, m = { l: 44, r: 12, t: 24, b: 28 };
+  const svg = svgEl('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Movement inaccuracy by speed' }, container);
+  const maxI = Spread.inaccuracy(w, 100, false) * 1.05;
+  const x = (p) => m.l + (p / 100) * (W - m.l - m.r), y = (v) => H - m.b - (v / maxI) * (H - m.t - m.b);
+  svgEl('rect', { x: x(0), y: m.t, width: x(34) - x(0), height: H - m.t - m.b, fill: 'var(--zone)' }, svg);
+  for (let i = 0; i <= 4; i++) {
+    const v = (maxI / 4) * i;
+    svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)' }, svg);
+    svgEl('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = v.toFixed(0);
+  }
+  for (const p of [0, 34, 52, 100]) svgEl('text', { x: x(p), y: H - 8, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
+  svgEl('text', { x: m.l + 4, y: m.t + 12, class: 'axis-label zone-label' }, svg).textContent = 'no penalty';
+  let d = '';
+  for (let p = 0; p <= 100; p += 0.5) d += (p ? 'L' : 'M') + x(p).toFixed(1) + ',' + y(Spread.inaccuracy(w, p, V.lab.crouch)).toFixed(1);
+  svgEl('path', { d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2 }, svg);
+  const cur = Spread.inaccuracy(w, V.lab.pct, V.lab.crouch);
+  svgEl('line', { x1: x(V.lab.pct), x2: x(V.lab.pct), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-dasharray': '3 3' }, svg);
+  svgEl('circle', { cx: x(V.lab.pct), cy: y(cur), r: 5, fill: 'var(--accent)', stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
+  svgEl('text', { x: m.l - 6, y: 10, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = 'mrad';
+}
+function renderLab() {
+  const w = Spread.WEAPONS[V.lab.weapon];
+  const pct = V.lab.pct;
+  $('labPct').textContent = pct + '%';
+  $('labPct').className = 'lab-big ' + (pct <= 34 ? 'acc' : 'mov');
+  $('labSpeedText').textContent = `${Math.round((w.maxSpeed * pct) / 100)} u/s of ${w.maxSpeed}${LAB_PRESETS[pct] ? ' · ' + LAB_PRESETS[pct] : ''}`;
+  document.querySelectorAll('.lab-presets button').forEach((b) => b.classList.toggle('on', +b.dataset.pct === pct));
+  const mrad = Spread.inaccuracy(w, pct, V.lab.crouch);
+  const wrap = $('labRanges');
+  wrap.innerHTML = '';
+  for (const r of Spread.RANGES) { const c = document.createElement('div'); c.className = 'range-card'; wrap.appendChild(c); rangeCard(c, r, mrad); }
+  if (V.tab === 'lab') requestAnimationFrame(() => labCurve($('labCurve'), w));
+  $('labParams').innerHTML = `<div class="params"><b>${F.esc(w.name)}</b>
+    <label>max speed <input type="number" data-p="maxSpeed" value="${w.maxSpeed}" step="5" min="50"></label>
+    <label>base (mrad) <input type="number" data-p="base" value="${w.base}" step="0.5" min="0"></label>
+    <label>full-run penalty (mrad) <input type="number" data-p="move" value="${w.move}" step="5" min="0"></label></div>`;
+  $('labParams').querySelectorAll('input[data-p]').forEach((inp) => (inp.onchange = () => { w[inp.dataset.p] = Math.max(0, +inp.value || 0); renderLab(); }));
+}
+window.addEventListener('resize', () => { if (V.tab === 'lab') renderLab(); if (V.tab === 'batch' && V.batch) renderBatch(); });
+renderLab();

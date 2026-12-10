@@ -1,0 +1,92 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildMatch } = require('../src/core/synthetic');
+const { analyzePlayer } = require('../src/core/analyze');
+const Stats = require('../src/core/stats');
+
+const players = [{ steamid: 'me', name: 'Me', team: 2 }, { steamid: 'a', name: 'Alpha', team: 3 }];
+const match = (duel) => buildMatch({ players, me: 'me', rounds: 1, duels: [{ round: 0, enemy: 'a', at: 10, dist: 900, weapon: 'ak47', enemyWeapon: 'ak47', ...duel }] });
+
+test('tagging slowdown: running player becomes accurate only because he was hit', () => {
+  const { raw, tickSource } = match({ move: 'moving', shots: [{ dt: 0.15, hit: true }], enemyShots: [{ dt: 0.05, hit: true }] });
+  const [d] = analyzePlayer(raw, 'me', tickSource).duels;
+  const s = d.shots[0];
+  assert.equal(s.accurate, true);
+  assert.equal(s.taggedSlowdown, true);
+  assert.equal(d.taggedShots, 1);
+});
+
+test('accurate-for-ms and over-limit per shot', () => {
+  const { raw, tickSource } = match({ move: 'counter', shots: [{ dt: 0, hit: false }], enemyShots: [] });
+  const [d] = analyzePlayer(raw, 'me', tickSource).duels;
+  const s = d.shots[0];
+  assert.equal(s.accurate, true);
+  assert.ok(s.accurateForMs > 0 && s.accurateForMs < 150, `accurateFor ${s.accurateForMs}`);
+  assert.ok(s.overLimit < 0);
+  assert.equal(d.stillBeforeShotMs, s.accurateForMs);
+  assert.ok(d.avgSpeed2s > 150, 'was running before the shot');
+});
+
+test('AD-AD detection and running shots that hit are lucky', () => {
+  const { raw, tickSource } = match({ move: 'moving', adad: true, shots: [{ dt: 0, hit: true }, { dt: 0.1, hit: false }], enemyShots: [] });
+  const [d] = analyzePlayer(raw, 'me', tickSource).duels;
+  assert.ok(d.adadReversals >= 2, `reversals ${d.adadReversals}`);
+  assert.equal(d.adad, true);
+  assert.equal(d.luckyShots, 1);
+  assert.ok(d.apm > 0);
+});
+
+test('counters merge across demos and the COPE weapon filter excludes SMGs', () => {
+  const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }], enemyShots: [] });
+  const b = buildMatch({ players, me: 'me', rounds: 1, duels: [{ round: 0, enemy: 'a', at: 10, dist: 900, weapon: 'mp9', enemyWeapon: 'ak47', move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] }] });
+  const ra = analyzePlayer(a.raw, 'me', a.tickSource), rb = analyzePlayer(b.raw, 'me', b.tickSource);
+  const all = Stats.rates(Stats.mergeCounters(ra.summary.counters.all, rb.summary.counters.all));
+  assert.equal(all.duels, 2);
+  assert.equal(all.shotsFired, 2);
+  assert.equal(all.inaccuratePct, 0.5);
+  assert.equal(all.inaccurateHitPct, 1);
+  const cope = Stats.rates(Stats.mergeCounters(ra.summary.counters.cope, rb.summary.counters.cope));
+  assert.equal(cope.duels, 0, 'no kill happened, so COPE rules count nothing');
+  const csv = Stats.toCsv([{ player: 'Me', ...all }], ['player']);
+  assert.match(csv.split('\n')[0], /^player,Duels,Won/);
+});
+
+test('analyzeAllPlayers + aggregate by group', () => {
+  const { sampleMatch } = require('../src/core/synthetic');
+  const B = require('../src/core/batch');
+  const m = sampleMatch();
+  let calls = 0;
+  const counting = (t, s) => { calls++; return m.tickSource(t, s); };
+  const analyses = B.analyzeAllPlayers(m.raw, counting);
+  assert.ok(analyses.length >= 2);
+  const agg = B.aggregate([{ file: 'a.dem', group: 'lvl10', analyses }, { file: 'b.dem', group: 'lvl10', analyses }, { file: 'c.dem', group: 'pro', analyses }]);
+  const g10 = agg.groups.find((g) => g.group === 'lvl10'), gp = agg.groups.find((g) => g.group === 'pro');
+  assert.equal(g10.demos, 2);
+  assert.equal(g10.all.shotsFired, gp.all.shotsFired * 2);
+  assert.ok(Math.abs(g10.all.inaccuratePct - gp.all.inaccuratePct) < 1e-9);
+  const you = agg.players.find((p) => p.name === 'You' && p.group === 'lvl10');
+  assert.equal(you.demos, 2);
+});
+
+test('COPE rules: only bullets in the 2 s before a kill', () => {
+  const { raw, tickSource } = match({ move: 'still', shots: [{ dt: 0, hit: false }, { dt: 1.5, hit: false }, { dt: 2.2, hit: true, hs: true }], enemyShots: [] });
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.equal(a.duels.length, 1);
+  assert.equal(a.summary.cope.all.shotsFired, 3);
+  const c = a.summary.cope.cope;
+  assert.equal(c.duels, 1);
+  assert.equal(c.shotsFired, 2);
+});
+
+test('spread model reproduces the reference numbers (AK-47 at shift-walk speed)', () => {
+  const S = require('../src/renderer/shared/spread');
+  const ak = S.WEAPONS.ak47;
+  assert.equal(S.inaccuracy(ak, 30, false), ak.base, 'no penalty below 34%');
+  const mrad = S.inaccuracy(ak, 52, false);
+  const radii = S.RANGES.map((r) => S.radiusAt(mrad, r.units));
+  assert.ok(Math.abs(radii[0] - 33) < 3 && Math.abs(radii[1] - 85) < 6 && Math.abs(radii[2] - 149) < 10, radii.join(','));
+  const close = S.simulate(radii[0]);
+  assert.ok(Math.abs(close.head - 0.16) < 0.04, `head ${close.head}`);
+  assert.ok(S.penaltyFraction(35) > 0.2, 'penalty is front-loaded');
+});

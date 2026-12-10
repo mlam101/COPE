@@ -13,16 +13,53 @@
 
   function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v || 1))); for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p; return 10 * p; }
 
-  /** shot pip: hit = filled dot, miss = hollow ring, headshot = filled + outer ring */
+  /**
+   * Shot mark, COPE encoding: shape = movement state (● accurate, ✕ moving),
+   * colour = outcome (blue = hit, light grey = miss), outer ring = headshot.
+   */
   function shotMark(g, x, y, s, r = 5) {
-    if (s.hit) {
-      el('circle', { cx: x, cy: y, r: r + 2, fill: 'var(--surface)' }, g); // surface ring
-      el('circle', { cx: x, cy: y, r, fill: C.hit }, g);
-      if (s.headshot) el('circle', { cx: x, cy: y, r: r + 3.5, fill: 'none', stroke: C.hit, 'stroke-width': 1.5 }, g);
-    } else {
-      el('circle', { cx: x, cy: y, r: r + 1.5, fill: 'var(--surface)' }, g);
-      el('circle', { cx: x, cy: y, r: r - 0.75, fill: 'none', stroke: C.miss, 'stroke-width': 2 }, g);
+    const col = s.hit ? C.hit : C.miss;
+    el('circle', { cx: x, cy: y, r: r + 2.5, fill: 'var(--surface)' }, g); // surface halo
+    if (s.accurate !== false) el('circle', { cx: x, cy: y, r, fill: col }, g);
+    else {
+      const k = r * 0.95;
+      el('path', { d: `M${x - k},${y - k}L${x + k},${y + k}M${x + k},${y - k}L${x - k},${y + k}`, stroke: col, 'stroke-width': 2.6, 'stroke-linecap': 'round' }, g);
     }
+    if (s.headshot) el('circle', { cx: x, cy: y, r: r + 4, fill: 'none', stroke: C.hit, 'stroke-width': 1.5 }, g);
+    if (s.taggedSlowdown) el('circle', { cx: x, cy: y, r: r + 4, fill: 'none', stroke: 'var(--warning)', 'stroke-width': 1.5, 'stroke-dasharray': '2 2' }, g);
+  }
+
+  /** COPE "firing sequence": one mark per shot, in order, with its tick. */
+  function firingSequence(container, shots, opts = {}) {
+    container.innerHTML = '';
+    const W = opts.width || container.clientWidth || 500, H = 46;
+    const svg = el('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Firing sequence' }, container);
+    if (!shots.length) { el('text', { x: 0, y: 24, class: 'axis-label' }, svg).textContent = 'No shots'; return svg; }
+    const pad = 14, step = shots.length > 1 ? (W - pad * 2) / (shots.length - 1) : 0;
+    el('line', { x1: pad, x2: W - pad, y1: 16, y2: 16, stroke: C.grid, 'stroke-width': 2 }, svg);
+    shots.forEach((s, i) => {
+      const x = shots.length > 1 ? pad + i * step : W / 2;
+      const g = el('g', { class: 'seq-shot' }, svg);
+      shotMark(g, x, 16, s, 6);
+      if (shots.length <= 16 || i % Math.ceil(shots.length / 16) === 0) el('text', { x, y: 40, 'text-anchor': 'middle', class: 'axis-label' }, svg).textContent = s.tick;
+      if (opts.tooltip) {
+        const hit = el('rect', { x: x - Math.max(8, step / 2), y: 0, width: Math.max(16, step), height: H, fill: 'transparent' }, svg);
+        hit.addEventListener('mousemove', (e) => opts.tooltip.show(e, shotTip(s)));
+        hit.addEventListener('mouseleave', () => opts.tooltip.hide());
+      }
+    });
+    return svg;
+  }
+
+  function shotTip(s) {
+    const F = window.F;
+    return `<div class="tt-title">Tick ${s.tick} · ${s.hit ? (s.headshot ? 'Headshot' : 'Hit') : 'Miss'}</div>
+      <div class="tt-row"><span>State</span><b>${s.accurate ? 'Accurate' : 'Moving'}</b></div>
+      <div class="tt-row"><span>Speed</span><b>${Math.round(s.speed)} u/s (${s.overLimit > 0 ? s.overLimit + ' over' : -s.overLimit + ' under'} limit)</b></div>
+      ${s.accurateForMs != null ? `<div class="tt-row"><span>Accurate for</span><b>+${s.accurateForMs} ms</b></div>` : ''}
+      ${s.hit ? `<div class="tt-row"><span>Damage</span><b>${s.damage} · ${F.esc(s.hitgroups.join(', '))}</b></div>` : ''}
+      ${s.taggedSlowdown ? '<div class="tt-row"><span>Note</span><b>accurate only because you were tagged</b></div>' : ''}
+      ${s.lucky ? '<div class="tt-row"><span>Note</span><b>running shot that hit (lucky)</b></div>' : ''}`;
   }
 
   /**
@@ -75,7 +112,14 @@
     el('path', { d, fill: 'none', stroke: C.line, 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
     // shots
     const sg = el('g', {}, svg);
-    for (const s of opts.shots || []) shotMark(sg, x(s.tick), y(s.speed), s, 5);
+    let lastLabelX = -99;
+    for (const s of opts.shots || []) {
+      shotMark(sg, x(s.tick), y(s.speed), s, 5);
+      if (x(s.tick) - lastLabelX > 22) { // COPE-style value labels, thinned when shots are dense
+        el('text', { x: x(s.tick), y: y(s.speed) - 10, 'text-anchor': 'middle', class: 'value-label ' + (s.accurate ? 'v-acc' : 'v-mov') }, sg).textContent = Math.round(s.speed);
+        lastLabelX = x(s.tick);
+      }
+    }
     // playhead
     let ph = null;
     if (opts.playhead != null) ph = el('line', { x1: x(opts.playhead), x2: x(opts.playhead), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-width': 2 }, svg);
@@ -108,11 +152,7 @@
     h += `<div class="tt-row"><span>Accurate limit</span><b>${Math.round(p.limit)}</b></div>`;
     if (p.crouch) h += `<div class="tt-row"><span>Crouching</span><b>yes</b></div>`;
     if (p.air) h += `<div class="tt-row"><span>Airborne</span><b>yes</b></div>`;
-    if (shot) {
-      h += `<div class="tt-sep"></div><div class="tt-row"><span>Shot</span><b>${shot.hit ? (shot.headshot ? 'Headshot' : 'Hit') : 'Miss'}</b></div>`;
-      if (shot.hit) h += `<div class="tt-row"><span>Damage</span><b>${shot.damage} (${F.esc(shot.hitgroups.join(', '))})</b></div>`;
-      if (shot.aimErrorDeg != null) h += `<div class="tt-row"><span>Off head</span><b>${shot.aimErrorDeg}°</b></div>`;
-    }
+    if (shot) h += `<div class="tt-sep"></div>` + shotTip(shot).replace('tt-title', 'tt-row tt-sub');
     return h;
   }
 
@@ -196,5 +236,5 @@
     };
   }
 
-  window.Charts = { speedChart, bars, trails, shotMark, makeTooltip, el };
+  window.Charts = { speedChart, bars, trails, shotMark, firingSequence, shotTip, makeTooltip, el };
 })();

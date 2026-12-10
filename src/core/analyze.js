@@ -16,16 +16,21 @@
  *             airborne, weapon, shotsFired, flash }
  */
 const W = require('./weapons');
+const Stats = require('./stats');
 
 const DEFAULTS = {
   aimConeDeg: 12,          // a shot counts as "at" an enemy when crosshair is within this cone
   maxAimDistance: 4000,
   duelGapSec: 2.5,         // contacts further apart than this start a new duel
   hitWindowTicks: 4,       // player_hurt within N ticks after weapon_fire = that shot hit
-  prePadSec: 1.0,          // speed trace padding before first contact
+  prePadSec: 2.0,          // speed trace padding before first contact
   postPadSec: 0.5,
   counterStrafeLookbackSec: 0.35,
   tradeWindowSec: 3.0,
+  preShotWindowSec: 2.0,   // COPE "avg speed 2s": window before the first shot
+  stoppedRatio: 0.1,       // "stopped" = speed <= 10% of the weapon's max speed
+  tagWindowSec: 0.25,      // got hit this recently and slowed below the limit => tagging slowdown
+  adadMinSpeed: 40,        // lateral speed (u/s) that counts as moving left / right
 };
 
 const HITGROUPS = { 0: 'generic', 1: 'head', 2: 'chest', 3: 'stomach', 4: 'left arm', 5: 'right arm', 6: 'left leg', 7: 'right leg', 8: 'neck', 10: 'gear' };
@@ -265,7 +270,10 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       const m = f.get(me), e = f.get(enemy);
       if (m && m.alive !== false) {
         const wk = W.weaponKey(m.weapon);
-        speedTrace.push({ tick: t, speed: round1(speed2d(m)), limit: round1(W.accurateSpeed(wk, m.scoped)), crouch: (m.duck || 0) > 0.5, air: !!m.airborne });
+        const yr = (m.yaw * Math.PI) / 180;
+        speedTrace.push({ tick: t, speed: round1(speed2d(m)), limit: round1(W.accurateSpeed(wk, m.scoped)), crouch: (m.duck || 0) > 0.5, air: !!m.airborne,
+          lat: round1(-(m.vx || 0) * Math.sin(yr) + (m.vy || 0) * Math.cos(yr)), // + = moving left (A), - = right (D)
+          walk: !!m.walking, buttons: m.buttons ?? null });
         if ((t - d.startTick) % 4 === 0) meTrail.push([round1(m.x), round1(m.y), round1(m.yaw)]);
       }
       if (e && e.alive !== false && (t - d.startTick) % 4 === 0) enTrail.push([round1(e.x), round1(e.y), round1(e.yaw)]);
@@ -286,6 +294,49 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
         const lastFast = [...before].reverse().find((p) => p.speed > p.limit);
         s0.stopTimeMs = lastFast ? Math.round(((s0.tick - lastFast.tick) / tr) * 1000) : null;
       }
+    }
+
+    // --- COPE-style metrics ---------------------------------------------------
+    const traceAt = new Map(speedTrace.map((p) => [p.tick, p]));
+    const enemyHitTicks = enemyHits.map((c) => c.tick);
+    for (const s of shots) {
+      // how long the player had been continuously at accurate speed when the bullet left the gun ("+42 ms")
+      if (s.accurate) {
+        let t = s.tick - 1;
+        while (traceAt.has(t) && traceAt.get(t).speed <= traceAt.get(t).limit) t--;
+        s.accurateForMs = traceAt.has(t) ? Math.round(((s.tick - 1 - t) / tr) * 1000) : null; // null = accurate for the whole window
+      } else s.accurateForMs = null;
+      s.overLimit = Math.round(s.speed - s.limit);
+      // accurate only because an enemy bullet slowed the player down ("the T counter-strafed for him")
+      const tagged = enemyHitTicks.filter((t) => t <= s.tick && t >= s.tick - opts.tagWindowSec * tr);
+      if (s.accurate && tagged.length) {
+        const pre = traceAt.get(Math.min(...tagged) - 1);
+        s.taggedSlowdown = !!(pre && pre.speed > pre.limit);
+      } else s.taggedSlowdown = false;
+      s.lucky = !s.accurate && s.hit; // inaccurate (running) shot that still did damage
+    }
+    let avgSpeed2s = null, firstShotStopped = null, stillBeforeShotMs = null;
+    if (s0) {
+      const w2 = speedTrace.filter((p) => p.tick >= s0.tick - opts.preShotWindowSec * tr && p.tick < s0.tick);
+      avgSpeed2s = w2.length ? round1(mean(w2.map((p) => p.speed))) : null;
+      firstShotStopped = s0.speed <= W.maxSpeedFor(s0.weapon, s0.scoped) * opts.stoppedRatio;
+      stillBeforeShotMs = s0.accurate ? s0.accurateForMs : 0;
+    }
+    // AD-AD: lateral direction reversals while engaging (from 1 s before first contact to the end)
+    let adadReversals = 0, lastDir = 0;
+    for (const p of speedTrace) {
+      if (p.tick < d.firstTick - tr || p.tick > d.lastTick) continue;
+      const dir = p.lat > opts.adadMinSpeed ? 1 : p.lat < -opts.adadMinSpeed ? -1 : 0;
+      if (dir && lastDir && dir !== lastDir) adadReversals++;
+      if (dir) lastDir = dir;
+    }
+    // APM from recorded key presses (only demos that carry button data)
+    let apm = null;
+    const withButtons = speedTrace.filter((p) => p.buttons != null);
+    if (withButtons.length > tr / 2) {
+      let presses = 0;
+      for (let i = 1; i < withButtons.length; i++) presses += popcount(withButtons[i].buttons & ~withButtons[i - 1].buttons);
+      apm = Math.round(presses / ((withButtons.length / tr) / 60));
     }
 
     const rd = raw.rounds.find((r) => r.index === d.roundIndex);
@@ -324,6 +375,11 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       killHeadshot: killC ? !!killC.ev.headshot : null,
       killTick: killC ? killC.tick : null, deathTick: deathC ? deathC.tick : null,
       killFlags: killC ? flags(killC.ev) : deathC ? flags(deathC.ev) : [],
+      avgSpeed2s, firstShotStopped, stillBeforeShotMs, adadReversals, adad: adadReversals >= 2, apm,
+      luckyShots: shots.filter((x) => x.lucky).length, taggedShots: shots.filter((x) => x.taggedSlowdown).length,
+      inaccurateShots: shots.filter((x) => !x.accurate).length,
+      copeWeapon: s0 ? W.isCopeWeapon(s0.weapon) : false,
+      killWindowShots: killC ? shots.filter((x) => x.tick >= killC.tick - 2 * tr).length : null,
       speedTrace, meTrail, enTrail,
     };
   }
@@ -353,14 +409,20 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   }
 
   const summary = summarize(out, myShots);
+  // COPE table columns: all guns, and the video's rule (rifles + Deagle only)
+  summary.counters = { all: Stats.countersFromDuels(out, 'all', tr), cope: Stats.countersFromDuels(out, 'cope', tr) };
+  summary.cope = { all: Stats.rates(summary.counters.all), cope: Stats.rates(summary.counters.cope) };
   // light-weight list of all shots (for the "all shots" scatter)
   return {
     player: { steamid: me, name: nameOf.get(me) || me },
     tickrate: tr,
+    hasButtons: !!raw.meta.hasButtons,
     summary,
     duels: out,
   };
 }
+
+function popcount(n) { n >>>= 0; let c = 0; while (n) { n &= n - 1; c++; } return c; }
 
 function flags(ev) {
   const f = [];

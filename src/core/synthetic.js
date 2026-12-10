@@ -64,7 +64,9 @@ function buildMatch(spec) {
     }
     const firstShot = t0 + Math.round((d.shots[0] ? d.shots[0].dt : 0) * tr);
     const aimErrs = new Map(d.shots.map((s) => [t0 + Math.round(s.dt * tr), s.aimErr || 0.6]));
-    const from = t0 - 2 * tr, to = t0 + 6 * tr;
+    const from = t0 - 3 * tr, to = t0 + 6 * tr;
+    const myTagTicks = hurts.filter((h) => h.victim === me && h.tick >= t0 - tr && h.tick <= t0 + 6 * tr).map((h) => h.tick);
+    const shotTicks = new Set(d.shots.map((s) => t0 + Math.round(s.dt * tr)));
     addMotion(me, { from, to, fn: (t) => {
       let v;
       if (d.move === 'moving') v = W.maxSpeedFor(wk) * 0.92;
@@ -74,9 +76,15 @@ function buildMatch(spec) {
         v = t < stop ? W.maxSpeedFor(wk) * 0.95 : Math.max(0, lim * 0.6 - (t - stop) * 4);
         if (t > firstShot + 20) v = 40 + 60 * Math.abs(Math.sin(t / 9)); // re-peek / jiggle
       }
+      // CS2 tagging: getting hit slows you down for a moment
+      if (myTagTicks.some((h) => t >= h && t < h + 16)) v = Math.min(v, 25);
+      // AD-AD spam: lateral direction flips every ~0.2 s
+      const dir = d.adad ? (Math.sin((t - from) / 12) >= 0 ? 1 : -1) : 1;
+      v *= dir;
+      const buttons = (v > 30 ? 512 : v < -30 ? 1024 : 0) | (shotTicks.has(t) ? 1 : 0) | (d.move === 'still' ? 65536 : 0);
       const err = aimErrs.get(t) ?? 3;
       return { x: myPos.x, y: myPos.y + (t - from) * 0.5, z: 0, vx: 0, vy: v, vz: 0, yaw: yawToEnemy + err * 0.5, pitch: err * 0.3 - 3,
-        team: teamOf(me), alive: deadAt == null || t < deadAt, health: deadAt != null && t >= deadAt ? 0 : 100, duck: 0, scoped: false, airborne: false, weapon: wk, shotsFired: 0, flash: 0 };
+        team: teamOf(me), alive: deadAt == null || t < deadAt, health: deadAt != null && t >= deadAt ? 0 : 100, duck: 0, scoped: false, airborne: false, weapon: wk, shotsFired: 0, flash: 0, walking: d.move === 'still', buttons };
     } });
     addMotion(d.enemy, { from, to, fn: (t) => ({ x: enPos.x, y: enPos.y, z: 0, vx: 30, vy: 0, vz: 0, yaw: yawToMe, pitch: -3,
       team: teamOf(d.enemy), alive: enDeadAt == null || t < enDeadAt, health: enDeadAt != null && t >= enDeadAt ? 0 : 100, duck: 0, scoped: false, airborne: false, weapon: d.enemyWeapon, shotsFired: 0, flash: 0 }) });
@@ -84,7 +92,7 @@ function buildMatch(spec) {
   // round ends 20 s after the last duel of each round (or 60 s in)
   for (const r of rounds) r.endTick = r.freezeEndTick + 60 * tr;
 
-  const raw = { meta: { file: 'synthetic-sample.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, synthetic: true },
+  const raw = { meta: { file: 'synthetic-sample.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, synthetic: true, hasButtons: true },
     players: players.map((p) => ({ steamid: p.steamid, name: p.name, team: p.team })), rounds, fires, hurts, deaths };
 
   function tickSource(ticks, steamids) {
@@ -105,8 +113,12 @@ function buildMatch(spec) {
 }
 
 /** A believable 24-round sample for the UI. */
-function sampleMatch(seed = 7) {
+/** skill (0..1, optional) shifts how often duels are taken while moving, for the batch demo groups. */
+function sampleMatch(seed = 7, skill = null) {
   const r = rng(seed);
+  const pCounter = skill == null ? 0.55 : 0.3 + 0.5 * skill;
+  const pMoving = skill == null ? 0.6 : 0.8 - 0.5 * skill;
+  const pAdad = skill == null ? 0.4 : 0.15 + 0.5 * skill;
   const players = [
     { steamid: '76561198000000001', name: 'You', team: 2 },
     { steamid: '76561198000000002', name: 'mate_one', team: 2 },
@@ -121,7 +133,7 @@ function sampleMatch(seed = 7) {
     const n = 1 + Math.floor(r() * 2.4);
     let at = 8 + r() * 20;
     for (let k = 0; k < n; k++) {
-      const move = r() < 0.55 ? 'counter' : r() < 0.6 ? 'moving' : 'still';
+      const move = r() < pCounter ? 'counter' : r() < pMoving ? 'moving' : 'still';
       const pistol = round === 0 || round === 12;
       const weapon = pistol ? 'usp_silencer' : r() < 0.15 ? 'awp' : 'm4a1_silencer';
       const hitP = move === 'moving' ? 0.18 : 0.42;
@@ -134,7 +146,7 @@ function sampleMatch(seed = 7) {
       const enDelay = (r() - 0.35) * 0.5;
       for (let i = 0; i < nEn; i++) enemyShots.push({ dt: enDelay + i * 0.1, hit: r() < 0.3, hs: r() < 0.15 });
       if (round % 5 === 3 && k === 0) shots.forEach((s) => (s.hit = false)); // a few full whiffs
-      duels.push({ round, enemy: enemies[Math.floor(r() * enemies.length)], at, dist: 600 + r() * 1800, weapon, enemyWeapon: r() < 0.5 ? 'ak47' : 'galilar', move, shots, enemyShots });
+      duels.push({ round, enemy: enemies[Math.floor(r() * enemies.length)], at, dist: 600 + r() * 1800, weapon, enemyWeapon: r() < 0.5 ? 'ak47' : 'galilar', move, shots, enemyShots, adad: r() < pAdad });
       at += 6 + r() * 15;
     }
   }

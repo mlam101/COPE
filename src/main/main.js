@@ -43,7 +43,9 @@ let gsi = null, netcon = null;
 const worker = new Worker(path.join(__dirname, 'analysis-worker.js'));
 let reqId = 0;
 const pending = new Map();
-worker.on('message', (m) => { const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
+worker.on('message', (m) => {
+  if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
+  const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
 const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
 
 function broadcast(channel, payload) {
@@ -200,6 +202,46 @@ ipcMain.handle('demo:open', async () => {
 ipcMain.handle('demo:openPath', (_e, file) => (typeof file === 'string' && file.toLowerCase().endsWith('.dem') ? loadDemo(file) : { ok: false, error: 'Not a .dem file' }));
 ipcMain.handle('demo:sample', async () => { const r = await ask({ type: 'sample' }); onLoaded(r.header); return { ok: true, header: r.header }; });
 ipcMain.handle('player:select', (_e, steamid) => selectPlayer(String(steamid)));
+ipcMain.handle('players:all', async () => {
+  try { const r = await ask({ type: 'analyzeAll' }); broadcast('status', { busy: false, text: `Analyzed ${r.rows.length} players` }); return { ok: true, rows: r.rows }; }
+  catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
+});
+ipcMain.handle('batch:pick', async () => {
+  const r = await dialog.showOpenDialog(dashboard, { title: 'Add demos (sub-folder name = group)', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile', 'openDirectory', 'multiSelections'] });
+  if (r.canceled) return [];
+  const { groupOf } = require('../core/batch');
+  const out = [];
+  const walk = (p, root) => {
+    const st = fs.statSync(p);
+    if (st.isDirectory()) for (const f of fs.readdirSync(p)) walk(path.join(p, f), root);
+    else if (p.toLowerCase().endsWith('.dem')) out.push({ file: p, group: groupOf(p, root) });
+  };
+  for (const p of r.filePaths) walk(p, fs.statSync(p).isDirectory() ? p : path.dirname(p));
+  return out;
+});
+ipcMain.handle('batch:run', async (_e, files, sample) => {
+  try { const r = await ask({ type: 'batch', files: files || [], sample: !!sample }); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
+  catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
+});
+ipcMain.handle('export:csv', async (_e, name, csv) => {
+  const r = await dialog.showSaveDialog(dashboard, { defaultPath: name, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  if (r.canceled) return { ok: false };
+  fs.writeFileSync(r.filePath, csv);
+  return { ok: true, file: r.filePath };
+});
+ipcMain.handle('overlay:interactive', (_e, on) => { if (overlay && !overlayEdit) overlay.setIgnoreMouseEvents(!on, { forward: true }); });
+ipcMain.handle('demo:seek', (_e, deltaSec) => {
+  const now = clock.tick(Date.now()); if (now == null) return { ok: false };
+  return jumpTo(now + Number(deltaSec) * clock.tr, { preRoll: false });
+});
+ipcMain.handle('demo:step', (_e, ticks) => {
+  const now = clock.tick(Date.now()); if (now == null) return { ok: false };
+  netcon && netcon.pause();
+  const t = Math.max(0, now + Number(ticks));
+  const sent = netcon && netcon.gotoTick(t);
+  clock.set(t, Date.now(), 0); pushSync();
+  return { ok: !!sent, tick: t };
+});
 ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: !!(overlay && overlay.isVisible()), overlayEdit }));
 ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
