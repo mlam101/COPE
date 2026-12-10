@@ -239,7 +239,7 @@ function selectDuel(id) {
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(draw);
-  $('watch').onclick = () => api.gotoTick(d.startTick); // main adds the pre-roll
+  $('watch').onclick = () => api.gotoTick(d.firstContactTick); // main adds the pre-roll
   const list = filteredDuels();
   const idx = list.findIndex((x) => x.id === d.id);
   $('prevDuel').onclick = () => list[idx - 1] && selectDuel(list[idx - 1].id);
@@ -252,7 +252,7 @@ document.addEventListener('keydown', (e) => {
   const list = filteredDuels(), idx = list.findIndex((x) => x.id === S.selectedDuel);
   if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && selectDuel(list[idx + 1].id); }
   if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && selectDuel(list[idx - 1].id); }
-  if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.startTick); }
+  if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.firstContactTick); }
 });
 
 // ------------------------------------------------------------- bottom row

@@ -30,9 +30,9 @@ function applySettings() {
     if (!el) continue;
     const w = el.offsetWidth || 300;
     const H = window.innerHeight / (s.overlayScale || 1);
-    // defaults: movement HUD centred, raised off the bottom edge; keys bottom-right, level with it
+    // defaults: movement HUD centred, 170 px above the bottom edge; keys bottom-right, level with it
     const hud = document.getElementById('w-speed');
-    const hudY = H - (hud.offsetHeight || 300) - 90;
+    const hudY = H - (hud.offsetHeight || 300) - 170;
     const x = pos.x ?? (key === 'speed' ? (W - w) / 2 : W - w - 24);
     const y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 300) - (el.offsetHeight || 200) : H - 170);
     el.style.left = x + 'px'; el.style.top = y + 'px';
@@ -106,7 +106,7 @@ function speedAt(tick, duel) {
   return { speed, limit: limitFor(row[3], row[4]), weapon: row[3],
     point: { lat: row[5] || 0, crouch: !!row[6], air: !!row[7], walk: !!row[8], buttons: row[9] ?? null } };
 }
-const speedNow = (t) => { const st = duelState(t); return speedAt(t, st.active); };
+const speedNow = (t) => speedAt(t, traceDuelAt(t));
 
 const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
   deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
@@ -120,15 +120,23 @@ function limitFor(weapon, scoped) {
   return (scoped && s[1] ? s[1] : s[0]) * 0.34;
 }
 
+// The duel card goes live CARD_LEAD_SEC before first contact; the duel's per-tick data
+// (startTick, several seconds earlier) feeds the graph and keys from further back.
+const CARD_LEAD_SEC = 2;
 function duelState(tick) {
   const ds = (O.analysis && O.analysis.duels) || [];
   let active = null, recent = null, next = null;
   for (const d of ds) {
-    if (tick >= d.startTick && tick <= d.endTick) active = d;
+    const cardStart = Math.max(d.startTick, d.firstContactTick - CARD_LEAD_SEC * tr());
+    if (tick >= cardStart && tick <= d.endTick) active = d;
     else if (tick > d.endTick && tick <= d.endTick + AFTERGLOW_SEC * tr()) recent = d;
-    else if (d.startTick > tick && !next) next = d;
+    else if (cardStart > tick && !next) next = d;
   }
   return { active, recent, next };
+}
+function traceDuelAt(tick) {
+  for (const d of (O.analysis && O.analysis.duels) || []) if (tick >= d.startTick && tick <= d.endTick) return d;
+  return null;
 }
 
 // ------------------------------------------------------------------ render
@@ -206,7 +214,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const COL = {};
 function renderSpeed(tick, st) {
   const d = st.active;
-  const cur = speedAt(tick, d);
+  const cur = speedNow(tick);
   const max = 260;
   if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = '–'; $('spdState').className = 'spd-state'; return; }
   const sp = Math.round(cur.speed);

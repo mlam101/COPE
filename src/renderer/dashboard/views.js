@@ -15,7 +15,7 @@ function showTab(name) {
   V.tab = name;
   document.querySelectorAll('#tabs button[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   document.querySelectorAll('section.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
-  if (name === 'all' && !V.allRows && S.header) runAll();
+  if (name === 'all' && !V.allRows && S.header && !V.allRunning) runAll();
   if (name === 'lab') renderLab();
   if (name === 'batch' && V.batch) renderBatch();
   if (name === 'player' && S.selectedDuel != null) selectDuel(S.selectedDuel);
@@ -27,7 +27,9 @@ $('copeRules').onchange = (e) => {
   if (V.batch) renderBatch();
   if (S.analysis) renderKpis();
 };
-api.on('demo:loaded', () => { V.allRows = null; renderAll(); });
+// every player of a new demo is analyzed straight away, in the background
+api.on('demo:loaded', () => { V.allRows = null; V.allToken = (V.allToken || 0) + 1; renderAll(); runAll(); });
+api.getState().then((st) => { if (st.header && !V.allRows) runAll(); });
 
 // ------------------------------------------------------------- shared COPE table
 function fmtCell(kind, v) {
@@ -64,24 +66,28 @@ const ruleSuffix = () => (V.rules === 'cope' ? '-cope-rules' : '');
 
 // ------------------------------------------------------------- all players (one demo)
 async function runAll() {
-  if (!S.header) { $('allHint').textContent = 'Load a demo first.'; return; }
+  if (V.allRunning) return;
+  const token = V.allToken;
+  V.allRunning = true;
   $('btnAllRun').disabled = true;
   $('allHint').textContent = 'Analyzing every player…';
   const r = await api.analyzeAll();
+  V.allRunning = false;
   $('btnAllRun').disabled = false;
-  if (!r.ok) { $('allHint').textContent = r.error; return; }
+  if (token !== V.allToken) { runAll(); return; } // a newer demo was loaded meanwhile
+  if (!r.ok) { $('allHint').textContent = r.error === 'No demo loaded' ? 'Load a demo first.' : r.error; return; }
   V.allRows = r.rows;
   renderAll();
 }
 function renderAll() {
-  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = S.header ? 'Click "Analyze all players" to compare everyone in this demo.' : 'Load a demo first.'; return; }
+  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? 'Analyzing every player…' : S.header ? 'Analyzing every player…' : 'Load a demo first.'; return; }
   $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b>: rifles + Deagle, bullets in the 2 s before each kill' : 'all duels, all guns'} · click a row to open that player's duels`;
   copeTable($('allTable'), V.allRows, V.allSort, {
     search: $('allSearch').value,
     onRow: (row) => { api.selectPlayer(row.steamid); showTab('player'); },
   });
 }
-$('btnAllRun').onclick = () => { V.allRows = null; runAll(); };
+$('btnAllRun').onclick = () => { if (!V.allRunning) { V.allRows = null; runAll(); } };
 $('allSearch').oninput = renderAll;
 $('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`duellens-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
 

@@ -23,7 +23,7 @@ const DEFAULTS = {
   maxAimDistance: 4000,
   duelGapSec: 2.5,         // contacts further apart than this start a new duel
   hitWindowTicks: 4,       // player_hurt within N ticks after weapon_fire = that shot hit
-  prePadSec: 2.0,          // speed trace padding before first contact
+  prePadSec: 5.0,          // speed trace padding before first contact (how far back each duel's data goes)
   postPadSec: 0.5,
   counterStrafeLookbackSec: 0.35,
   tradeWindowSec: 3.0,

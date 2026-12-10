@@ -14,7 +14,7 @@ It has two surfaces:
 | | |
 |---|---|
 | **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD near the bottom centre (graph on the left, speed on the right), and a separate keys panel. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, the round timeline with a playhead, and playback controls. |
+| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD in the lower part of the screen (graph on the left, speed on the right), and a separate, see-through keys panel. Each duel's data starts 5 s before first contact, and jumping to a duel lands 4 s before contact so you see the run-up. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, the round timeline with a playhead, and playback controls. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
@@ -110,7 +110,7 @@ The reference video ("Everyone said CS:GO was better, so I checked") shows **COP
 | Velocity graph over ticks with a dashed limit line and shot markers, "+42 ms" annotation | Overlay HUD graph (last 4 s, tick axis, every shot of the match on the speed line). The label shows how long the player had been at accurate speed when the last bullet left the gun, or how far over the limit they were. |
 | W A S D, mouse buttons, WALK / DUCK / JUMP keys; "HOLDING A" | Overlay HUD key panel, always on. Uses the demo's button data when it has it. Otherwise A/D, duck and jump are **inferred from movement** (dashed keys) and the HUD says "no key data in this demo". |
 | Playback controls: ±2 / 5 / 10 s, tick step, pause | Overlay HUD control bar (needs `-netconport`). The overlay takes the mouse only while the pointer is over the bar. |
-| Drop a `.dem`, progress bar, one tab per player plus "all players" | Dashboard: drag and drop or **Open demo**. Player picker plus the **All players** tab. |
+| Drop a `.dem`, progress bar, one tab per player plus "all players" | Dashboard: drag and drop or **Open demo**. Player picker plus the **All players** tab, which fills in by itself in the background as soon as a demo loads. |
 | Firing sequence: ● accurate, ✕ moving; colour = hit or miss; tick under each mark | Duel detail → **Firing sequence**, drawn under the speed graph so each shot lines up with its moment. Blue = hit, grey = miss, outer ring = headshot, dashed ring = accurate only because the player was tagged. |
 | Velocity chart with a speed label at each shot | Duel detail → **Movement speed & shots** |
 | Shot table: tick, velocity, state, hitgroup, damage | Duel detail → **Shot log**, plus "still for" ms and notes (tagged, lucky, crouch, scoped, jumping, flashed, spray #) |

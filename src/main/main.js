@@ -11,7 +11,7 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
-  layout: 3, followSpectated: true, preRollSec: 2, overlayOpacity: 0.95, overlayScale: 1,
+  layout: 4, followSpectated: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
@@ -28,7 +28,12 @@ function loadSettings() {
     if ((saved.layout || 1) < 2 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.timeline; }
     // layout 3 raised the HUD and moved the keys into their own panel
     if ((saved.layout || 1) < 3 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.keys; }
-    saved.layout = 3;
+    // layout 4 raised the HUD further; jumps now aim at first contact, so the pre-roll default went 2 -> 4 s
+    if ((saved.layout || 1) < 4) {
+      if (saved.widgets) { delete saved.widgets.speed; delete saved.widgets.keys; }
+      if (saved.preRollSec === 2) saved.preRollSec = 4;
+    }
+    saved.layout = 4;
     settings = deepMerge(DEFAULT_SETTINGS, saved);
   } catch { settings = structuredClone(DEFAULT_SETTINGS); }
 }
@@ -136,9 +141,10 @@ function stepDuel(dir) {
   const now = clock.tick(Date.now()) ?? 0;
   const ds = state.analysis.duels;
   let target;
-  if (dir > 0) target = ds.find((d) => d.startTick > now + 8);
-  else target = [...ds].reverse().find((d) => d.startTick < now - settings.preRollSec * clock.tr - 64);
-  if (target) jumpTo(target.startTick);
+  // jump targets are first contact; jumpTo adds the pre-roll
+  if (dir > 0) target = ds.find((d) => d.firstContactTick - settings.preRollSec * clock.tr > now + 8);
+  else target = [...ds].reverse().find((d) => d.firstContactTick < now - settings.preRollSec * clock.tr - 64);
+  if (target) jumpTo(target.firstContactTick);
 }
 
 // ----------------------------------------------------------------- windows
@@ -194,7 +200,7 @@ function registerShortcuts() {
     'CommandOrControl+Shift+R': () => {
       if (!state.analysis) return;
       const { active } = duelAt(state.analysis.duels, clock.tick(Date.now()) ?? -1);
-      if (active) jumpTo(active.startTick);
+      if (active) jumpTo(active.firstContactTick);
     },
     'CommandOrControl+Shift+H': () => broadcast('overlay:cycle', null),
   };
