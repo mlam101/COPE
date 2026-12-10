@@ -36,7 +36,7 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
-$('btnSample').onclick = $('btnSample2').onclick = () => api.loadSample();
+for (const id of ['btnSample', 'btnSample2']) if ($(id)) $(id).onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = (e) => api.selectPlayer(e.target.value);

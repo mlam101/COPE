@@ -189,7 +189,8 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     let cur = null;
     for (const c of list) {
       const rd = roundForTick(raw.rounds, c.tick);
-      const ri = rd ? rd.index : -1;
+      if (!rd) continue; // warmup / before the first real round ("round 0"): not a duel
+      const ri = rd.index;
       if (!cur || c.tick - cur.lastTick > gap || ri !== cur.roundIndex || cur.ended) {
         cur = { enemy, contacts: [], firstTick: c.tick, lastTick: c.tick, roundIndex: ri, ended: false };
         duels.push(cur);
