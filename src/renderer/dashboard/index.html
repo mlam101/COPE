@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-  <title>DuelLens</title>
+  <title>COPE</title>
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -43,7 +43,7 @@
       <div class="recent" id="recent" hidden><h3>Recent demos <span class="dim">· analysis saved, opens instantly</span></h3><ul id="recentList"></ul></div>
       <ol class="steps">
         <li><b>Load a demo</b> and pick a player.</li>
-        <li>Add <code>-netconport 2121</code> to CS2's launch options. The GSI config is installed for you (status under ⚙).</li>
+        <li>Add <code>-netconport 2121</code> to CS2's launch options.</li>
         <li>Set CS2 to <b>Fullscreen Windowed</b>, play the demo, press <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd>.</li>
       </ol>
     </div>
@@ -158,13 +158,13 @@
       <h2>Overlay setup</h2>
       <div class="setup-step">
         <h3>1 · Game State Integration</h3>
-        <p>CS2 sends the round clock to DuelLens. That is how the overlay follows the demo. The config is installed automatically every time DuelLens starts; restart CS2 once after the first install.</p>
+        <p>CS2 sends the round clock to COPE.</p>
         <p id="gsiAuto" class="hint"></p>
         <button type="button" class="btn" id="btnInstallGsi">Reinstall GSI config</button> <span id="gsiResult" class="hint"></span>
       </div>
       <div class="setup-step">
         <h3>2 · Console link (optional, recommended)</h3>
-        <p>Add <code>-netconport 2121</code> to CS2's launch options in Steam. DuelLens can then jump the demo to any duel ("Watch" buttons, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd>).</p>
+        <p>Add <code>-netconport 2121</code> to CS2's launch options in Steam. COPE can then jump the demo to any duel ("Watch" buttons, <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd>).</p>
       </div>
       <div class="setup-step">
         <h3>3 · Display mode</h3>
