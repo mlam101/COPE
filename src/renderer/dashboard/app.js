@@ -100,9 +100,13 @@ function onAnalysis(a) {
   $('playerSelect').value = a.player.steamid;
   const weapons = [...new Set(a.duels.map((d) => d.weapon).filter(Boolean))];
   $('fWeapon').innerHTML = '<option value="">All weapons</option>' + weapons.map((w) => `<option value="${w}">${F.weapon(w)}</option>`).join('');
-  S.filters.weapon = '';
+  // a restored session brings back its weapon filter and chosen duel (session.js)
+  const back = window.Session ? window.Session.forPlayer(a.player.steamid) : null;
+  S.filters.weapon = back && weapons.includes(back.weapon) ? back.weapon : '';
+  $('fWeapon').value = S.filters.weapon;
   renderKpis(); renderDuelTable(); renderBuckets(); renderRounds(); renderWeapons();
-  selectDuel(a.duels[0] ? a.duels[0].id : null);
+  const keep = back && a.duels.some((d) => d.id === back.duel) ? back.duel : null;
+  selectDuel(keep ?? (a.duels[0] ? a.duels[0].id : null));
 }
 
 // ------------------------------------------------------------- KPIs

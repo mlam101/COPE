@@ -102,6 +102,7 @@ function renderBatchFiles() {
   $('batchFiles').innerHTML = h || '<div class="dim">No demos added yet.</div>';
   $('batchFiles').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { V.batchFiles = V.batchFiles.filter((f) => f.group !== b.dataset.rm); renderBatchFiles(); }));
   $('btnBatchRun').disabled = !V.batchFiles.length;
+  if (window.Session && window.Session.ready) api.saveBatchFiles(V.batchFiles); // remembered for next start
 }
 $('btnBatchAdd').onclick = async () => {
   const add = await api.pickBatch();
