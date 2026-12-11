@@ -108,7 +108,7 @@ function onAnalysis(a) {
 // ------------------------------------------------------------- KPIs
 function renderKpis() {
   const s = S.analysis.summary;
-  const rules = typeof V !== 'undefined' ? V.rules : 'all';
+  const rules = typeof V !== 'undefined' ? V.rules : 'cope';
   const c = (s.cope && s.cope[rules]) || {};
   const tiles = [
     { label: 'Duel win rate', value: F.pct(s.winRate), sub: `${s.won}W · ${s.lost}L · ${s.traded}T · ${s.unresolved} no kill`, hero: true },

@@ -3,7 +3,7 @@
 // The COPE views: tabs, all-players table, many-demo groups, spread lab.
 // Loaded after app.js (shares its top-level api, S, $, tip).
 const V = {
-  tab: 'player', rules: 'all',
+  tab: 'player', rules: 'cope', // COPE rules on by default
   allRows: null, allSort: { k: 'duels', dir: -1 },
   batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
   lab: { pct: 52, weapon: 'ak47', crouch: false },
