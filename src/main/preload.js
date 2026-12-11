@@ -1,13 +1,14 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
+const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
 
 contextBridge.exposeInMainWorld('api', {
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   playerReady: (generation) => ipcRenderer.send('player:ready', generation),
+  playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),
   getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),

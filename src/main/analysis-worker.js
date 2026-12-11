@@ -141,6 +141,17 @@ function movementPlayers(demo) {
 // in the current group join the same native read.
 function stopPreparation(demo) {
   demo?.preparation?.abort();
+  demo?.chooseFirstPlayer?.(null);
+}
+
+function cameraTarget(demo) {
+  if (!demo.importCamera) return demo.firstPlayer;
+  const index = Atomics.load(demo.importCamera, 0) - 1;
+  return demo.header.players[index]?.steamid;
+}
+
+function cameraFirst(ids, target) {
+  return ids.includes(target) ? [target, ...ids.filter(id => id !== target)] : ids;
 }
 
 // Two independent limits bound the retained columns and a single native result.
@@ -167,28 +178,34 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
     let unread = scanOrder;
     while (unread.length) {
       const firstGroup = unread.length === scanOrder.length;
-      const ordered = unread;
+      const ordered = cameraFirst(unread, cameraTarget(demo));
       const size = firstGroup ? firstGroupSize : groupSize;
       const group = ordered.slice(0, size);
       unread = ordered.slice(size);
       await decode(group, end, firstGroup);
       if (signal.aborted) return;
-      // Checkpoint the first player as soon as its samples arrive.
-      const id = firstGroup ? group[0] : null;
+      // Keep finished reads. Recheck the live slot before doing more work for
+      // a viewer who may already have skipped several eliminations.
+      const target = cameraTarget(demo);
+      const id = pending.includes(target) ? target : firstGroup ? group[0] : null;
       if (id && demo.samples.has(id) && !demo.cache.get(id)?.timeline) {
         const analysis = playerAnalysis(demo, id);
-        analysis.timeline = timelineFor(demo, id);
-        checkpoint();
+        if (target === cameraTarget(demo)) {
+          analysis.timeline = timelineFor(demo, id);
+          checkpoint();
+        }
       }
       await new Promise(resolve => setImmediate(resolve));
       if (signal.aborted) return;
     }
-    // Preserve all duel details for crash recovery, then checkpoint three curves at a time.
-    for (const id of pending) playerAnalysis(demo, id);
+    // Preserve all duel details for crash recovery. Once the samples are in
+    // memory, pick each remaining checkpoint group using the current camera.
+    for (const id of cameraFirst(pending, cameraTarget(demo))) playerAnalysis(demo, id);
     let remaining = pending.filter(id => !demo.cache.get(id)?.timeline);
     while (remaining.length) {
       await new Promise(resolve => setImmediate(resolve));
       if (signal.aborted) return;
+      remaining = cameraFirst(remaining, cameraTarget(demo));
       for (const id of remaining.slice(0, 3)) {
         demo.cache.get(id).timeline ??= timelineFor(demo, id);
       }
@@ -198,20 +215,20 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
   } finally { demo.samples = null; }
 }
 
-async function prepareTimelines(demo, loadId) {
+async function prepareTimelines(demo, loadId, priority) {
   const controller = new AbortController();
   demo.preparation = controller;
   const { signal } = controller;
-  await Promise.resolve();
+  const first = await priority;
   if (signal.aborted) return;
   const roster = movementPlayers(demo);
-
-  const players = roster;
+  demo.firstPlayer = first;
+  const players = cameraFirst(roster, cameraTarget(demo));
   const failures = new Set();
   const published = new Set();
   const report = () => {
     // Warm the actual overlay before advertising these curves as ready.
-    if (workerData.selection) for (const id of players) {
+    if (workerData.selection) for (const id of cameraFirst(players, cameraTarget(demo))) {
       const analysis = demo.cache.get(id);
       if (!analysis?.timeline || published.has(id)) continue;
       parentPort.postMessage({ loadId, preparedCurve: MovementPages.pack(analysis.timeline), details: detailsOf(analysis) });
@@ -278,6 +295,7 @@ async function prepareTimelines(demo, loadId) {
     while (remaining.length) {
       await new Promise(resolve => setImmediate(resolve));
       if (signal.aborted) return;
+      remaining = cameraFirst(remaining, cameraTarget(demo));
       const group = remaining.slice(0, size);
       remaining = remaining.slice(size);
       size = 3;
@@ -339,8 +357,15 @@ parentPort.on('message', async (msg) => {
       reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
       if (workerData?.prepareTimelines) {
         next.loadId = msg.id;
-        next.preparationTask = prepareTimelines(next, msg.id).catch(error =>
+        next.importCamera = msg.importCamera;
+        const priority = msg.waitForCamera ? new Promise(resolve => { next.chooseFirstPlayer = resolve; }) : null;
+        next.preparationTask = prepareTimelines(next, msg.id, priority).catch(error =>
           parentPort.postMessage({ preparation: { loadId: msg.id, error: error.message } }));
+      }
+    } else if (msg.type === 'firstPlayer') {
+      if (current?.loadId === msg.loadId) {
+        current.chooseFirstPlayer?.(msg.steamid);
+        current.chooseFirstPlayer = null;
       }
     } else if (['playerDetails', 'timeline', 'analyze'].includes(msg.type)) {
       if (!current) throw new Error('No demo loaded');
