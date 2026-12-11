@@ -46,6 +46,31 @@ function deepMerge(a, b) {
   return o;
 }
 
+// ---------------------------------------------------------------- session
+// Where the user left off, restored on the next start: the open demo and its player
+// (their analyses come back from analysis-cache, so nothing is re-analyzed), and the
+// Many demos list with its last results. UI state (tab, sorts, scroll) lives in the
+// renderer (dashboard/session.js).
+const zlib = require('zlib');
+let session = {};
+const sessionFile = () => path.join(app.getPath('userData'), 'session.json');
+const batchResultFile = () => path.join(app.getPath('userData'), 'batch-session.json.gz');
+function loadSession() { try { session = JSON.parse(fs.readFileSync(sessionFile(), 'utf8')) || {}; } catch { session = {}; } }
+function saveSession(patch) {
+  session = { ...session, ...patch };
+  try { fs.mkdirSync(path.dirname(sessionFile()), { recursive: true }); fs.writeFileSync(sessionFile(), JSON.stringify(session)); } catch { /* ignore */ }
+}
+function saveBatchResult(result) {
+  try { const tmp = batchResultFile() + '.tmp'; fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(result))); fs.renameSync(tmp, batchResultFile()); } catch { /* ignore */ }
+}
+function readBatchResult() { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(batchResultFile())).toString('utf8')); } catch { return null; } }
+async function restoreSession() {
+  const { demo, player } = session;
+  if (!demo || !fs.existsSync(demo)) return;
+  const r = await loadDemo(demo);
+  if (r.ok && player && state.header && state.header.players.some((p) => p.steamid === player)) await selectPlayer(player);
+}
+
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
 let overlayEdit = false;
@@ -73,6 +98,7 @@ async function loadDemo(file) {
   try {
     const r = await ask({ type: 'load', file });
     onLoaded(r.header, r.fromDisk);
+    saveSession({ demo: path.resolve(file), player: null });
     return { ok: true, header: r.header };
   } catch (e) {
     broadcast('status', { busy: false, error: e.message });
@@ -96,6 +122,7 @@ async function selectPlayer(steamid) {
     const r = await ask({ type: 'analyze', steamid });
     if (state.selected !== steamid) return { ok: true, stale: true };
     state.analysis = r.analysis;
+    saveSession({ player: steamid });
     broadcast('analysis', r.analysis);
     broadcast('status', { busy: false, text: `${r.analysis.duels.length} duels for ${r.analysis.player.name}` });
     return { ok: true };
@@ -253,7 +280,7 @@ ipcMain.handle('batch:pick', async () => {
   return out;
 });
 ipcMain.handle('batch:run', async (_e, files) => {
-  try { const r = await ask({ type: 'batch', files: files || [] }); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
+  try { const r = await ask({ type: 'batch', files: files || [] }); saveSession({ batchFiles: files || [] }); saveBatchResult(r.result); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
   catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
 });
 ipcMain.handle('export:csv', async (_e, name, csv) => {
@@ -295,7 +322,9 @@ ipcMain.handle('sync:nudge', (_e, sec) => { clock.nudge(Number(sec) || 0); pushS
 ipcMain.handle('sync:manual', (_e, tick, rate = 1) => { clock.set(Number(tick), Date.now(), rate); pushSync(); });
 ipcMain.handle('gsi:install', () => { state.gsiCfg = installCfg({ port: settings.gsiPort, token: settings.gsiToken }); return state.gsiCfg; });
 ipcMain.handle('recent:list', async () => { try { return (await ask({ type: 'recent', limit: 8 })).recent; } catch { return []; } });
-ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); return true; });
+ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); try { fs.unlinkSync(batchResultFile()); } catch { /* none */ } return true; });
+ipcMain.handle('session:get', () => ({ batchFiles: session.batchFiles || [], batch: readBatchResult() }));
+ipcMain.handle('session:batchFiles', (_e, files) => { saveSession({ batchFiles: Array.isArray(files) ? files : [] }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
 ipcMain.handle('export:json', async () => {
   if (!state.analysis) return { ok: false };
@@ -310,6 +339,7 @@ ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shel
 // --------------------------------------------------------------- lifecycle
 app.whenReady().then(() => {
   loadSettings();
+  loadSession();
   createDashboard();
   createOverlay();
   registerShortcuts();
@@ -332,6 +362,7 @@ app.whenReady().then(() => {
   syncTimer = setInterval(pushSync, 1000);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
+  else dashboard.webContents.once('did-finish-load', () => restoreSession());
 });
 // write any pending saved analysis before the worker goes away
 let flushed = false;
