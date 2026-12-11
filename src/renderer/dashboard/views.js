@@ -29,7 +29,7 @@ $('copeRules').onchange = (e) => {
 };
 // every player of a new demo is analyzed straight away, in the background
 api.on('demo:loaded', () => { V.allRows = null; V.allToken = (V.allToken || 0) + 1; renderAll(); runAll(); });
-api.getState().then((st) => { if (st.header && !V.allRows) runAll(); });
+api.getState(true).then((st) => { if (st.header && !V.allRows) runAll(); });
 
 // ------------------------------------------------------------- shared COPE table
 function fmtCell(kind, v) {

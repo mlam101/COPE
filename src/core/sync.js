@@ -107,4 +107,16 @@ function duelAt(duels, tick) {
   return { active, next };
 }
 
-module.exports = { estimateTickFromGsi, DemoClock, duelAt };
+function duelCardAt(duels, tick, tickrate) {
+  let active = null, recent = null, next = null;
+  for (const d of duels) {
+    const start = Math.max(d.startTick, d.firstContactTick - 2 * tickrate);
+    if (tick >= start && tick <= d.endTick) active = d;
+    else if (tick > d.endTick && tick <= d.endTick + 3 * tickrate) recent = d;
+    else if (start > tick && !next) next = d;
+  }
+  return { active, recent, next };
+}
+
+if (typeof module !== 'undefined') module.exports = { estimateTickFromGsi, DemoClock, duelAt, duelCardAt };
+if (typeof window !== 'undefined') window.DemoSync = { duelCardAt };
