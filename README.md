@@ -63,6 +63,10 @@ node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.js
 ```
 
 
+### Overlay frame pacing reference
+
+For a repeatable live check on the Spirit–Nemiga Cache recording, use donk at tick 18413 (4:47), 1× speed, the detailed overlay and the same CS2 video settings. Compare overlay animation-frame intervals over ticks 18420–19040 with those over 19360–19680 after the smoke. Keep CS2 in the foreground and compare the same COPE rendering setting across runs. On the reference machine, software rendering previously sustained about 60 frames/s through both intervals.
+
 ## How the overlay stays in sync
 
 CS2's Game State Integration does not report the demo tick. While a demo plays, it does report the round number and the phase countdown (for example `live, 83.4 s left`). COPE knows from the demo when every phase ends (freeze end + round time limit, bomb plant + 40 s, next round start), so:
