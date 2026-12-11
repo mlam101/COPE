@@ -65,13 +65,15 @@ node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.js
 
 ## How the overlay stays in sync
 
-CS2's Game State Integration does not report the demo tick. While a demo plays, it does report the round number and the phase countdown (for example `live, 83.4 s left`). COPE knows from the demo when every phase ends (freeze end + round time limit, bomb plant + 40 s, next round start), so:
+With the CS2 console connection enabled, COPE reads the active demo filename and tick four times per second. Use the same demo filename in COPE and CS2. During a seek the overlay waits for the destination tick, or for CS2 to finish the requested jump and report its new position. A missing reply, a different file or closed playback clears the playhead. If the console uses a password, set `COPE_NETCON_PASSWORD` in the environment before launching COPE.
+
+Without the console connection, CS2's Game State Integration does not report the demo tick. While a demo plays, it does report the round number and the phase countdown (for example `live, 83.4 s left`). COPE knows from the demo when every phase ends (freeze end + round time limit, bomb plant + 40 s, next round start), so:
 
 ```
 tick = phaseEndTick − phase_ends_in × 64
 ```
 
-Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the playback rate it measures, so `demo_timescale` and pausing are picked up automatically. Seeking re-anchors the clock immediately. If the overlay is off by a fraction of a second, nudge it with Ctrl+Shift+↑/↓.
+Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the playback rate it measures, so `demo_timescale` and pausing are picked up automatically. If the overlay is off by a fraction of a second, nudge it with Ctrl+Shift+↑/↓.
 
 ## How a duel is defined
 

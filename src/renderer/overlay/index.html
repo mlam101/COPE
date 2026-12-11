@@ -22,6 +22,9 @@
       <div class="hud">
         <div class="hud-graph">
           <canvas id="spark"></canvas>
+          <div id="shotHover" hidden>
+            <div class="shot-tip" role="tooltip"><strong id="shotTitle"></strong><span id="shotResult"></span><span id="shotSpeed"></span></div>
+          </div>
           <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span><b class="hk">▼</b>you got hit</span><span><i class="tagz"></i>slowed by the hit</span><span class="dim">last 4 s · ticks</span></div>
         </div>
         <div class="hud-speed">

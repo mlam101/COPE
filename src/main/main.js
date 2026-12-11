@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
 const { GsiServer } = require('./gsi-server');
+const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
@@ -111,6 +112,8 @@ async function loadDemo(file) {
 
 function onLoaded(header, fromDisk) {
   state.header = header; state.analysis = null; state.selected = null;
+  playback?.reset();
+  clock.offsetTicks = 0;
   clock.tr = header.meta.tickrate || 64;
   broadcast('demo:loaded', header);
   broadcast('status', { busy: false, text: `${header.meta.map} · ${header.rounds.length} rounds · ${header.players.length} players${fromDisk ? ' · saved analysis' : ''}` });
@@ -138,15 +141,20 @@ async function selectPlayer(steamid) {
 // ------------------------------------------------------------------- sync
 function syncPayload() {
   return {
-    anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
+    generation: playback?.generation, awaitingSeek: !!playback?.pending, anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
     gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
-let syncTimer = null;
-function pushSync() { broadcast('sync', syncPayload()); }
+let syncTimer = null, playback = null;
+function pushSync() {
+  broadcast('sync', syncPayload());
+}
 
 function onGsi(data, at) {
   state.gsiSeen = at;
+  state.gameMenu = !data.map && data.player?.activity === 'menu';
+  state.cameraMap = data.map?.name;
+  if (!data.player?.steamid) state.spectating = null;
   if (data.player && data.player.steamid) {
     const sid = String(data.player.steamid);
     if (sid !== state.spectating) {
@@ -157,16 +165,13 @@ function onGsi(data, at) {
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
   const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  if (est) clock.update(est.tick, at);
+  if (est && state.cameraMap === state.header.meta.map && !state.netcon) clock.update(est.tick, at);
   pushSync();
 }
 
-function jumpTo(tick, { preRoll = true } = {}) {
+function jumpTo(tick, { preRoll = true, pauseAtTarget = false } = {}) {
   const t = Math.max(0, tick - (preRoll ? settings.preRollSec * clock.tr : 0));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), clock.rate || 1);
-  pushSync();
-  return { ok: !!sent, tick: t, netcon: !!sent };
+  return playback ? playback.seek(Math.round(t), { pauseAtTarget }) : { ok: false, tick: null };
 }
 
 function stepDuel(dir) {
@@ -299,11 +304,8 @@ ipcMain.handle('demo:seek', (_e, deltaSec) => {
 });
 ipcMain.handle('demo:step', (_e, ticks) => {
   const now = clock.tick(Date.now()); if (now == null) return { ok: false };
-  netcon && netcon.pause();
   const t = Math.max(0, now + Number(ticks));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), 0); pushSync();
-  return { ok: !!sent, tick: t };
+  return jumpTo(t, { preRoll: false, pauseAtTarget: true });
 });
 ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
 // every overlay box back to its default spot (or just one: key)
@@ -317,7 +319,7 @@ ipcMain.handle('overlay:resetLayout', (_e, key) => {
 ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
-ipcMain.handle('demo:goto', (_e, tick, preRoll = true) => jumpTo(Number(tick), { preRoll }));
+ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {
@@ -368,9 +370,13 @@ app.whenReady().then(() => {
   gsi.on('state', onGsi);
   gsi.on('error', (e) => broadcast('status', { error: `GSI listener: ${e.message}` }));
   netcon = new Netcon({ port: settings.netconPort });
-  netcon.on('status', (on) => { state.netcon = on; pushSync(); });
+  playback = new PlaybackMonitor(netcon, clock, pushSync);
+  netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
   netcon.connect();
-  syncTimer = setInterval(pushSync, 1000);
+  syncTimer = setInterval(() => {
+    if (netcon.connected && state.header) playback.poll(state.header.meta.file);
+    else pushSync();
+  }, 250);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
   else dashboard.webContents.once('did-finish-load', () => restoreSession());

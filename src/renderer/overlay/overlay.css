@@ -86,6 +86,14 @@ kbd { font-family: var(--mono); font-size: 11px; background: #0003; border-radiu
 .spark-legend .hk { color: var(--critical); margin-right: 3px; font-size: 9px; }
 .spark-legend i.tagz { border-radius: 2px; width: 12px; background: rgba(229,72,77,.35); border-top: 2px solid var(--critical); }
 
+.hud-graph { position: relative; }
+#shotHover { position: absolute; z-index: 1; pointer-events: none; }
+#shotHover::before { content: ''; position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #121216, inset 0 0 0 1px #121216; }
+.shot-tip { position: absolute; top: 11px; left: 12px; display: grid; gap: 2px; width: max-content; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 4px; background: #171719; color: #ecece8; font: 600 12px/1.35 var(--font); font-variant-numeric: tabular-nums; }
+.shot-tip strong { color: #fff; }
+.shot-tip span:last-child { color: #c8c8c6; }
+#shotHover.to-left .shot-tip { left: auto; right: 12px; }
+#shotHover.above .shot-tip { top: auto; bottom: 11px; }
 /* summary */
 #w-summary { width: 230px; }
 .s-name { font-weight: 800; font-size: 15px; }
