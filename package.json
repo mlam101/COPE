@@ -17,7 +17,8 @@
   },
   "devDependencies": {
     "electron": "^45.0.0",
-    "electron-builder": "^27.0.0-alpha.17"
+    "electron-builder": "^27.0.0-alpha.17",
+    "playwright": "^1.66.0"
   },
   "build": {
     "appId": "dev.duellens.app",
@@ -33,6 +34,11 @@
         "config/**/*",
         "package.json"
       ]
+    }
+  },
+  "overrides": {
+    "node-gyp": {
+      "tar": "8.1.6"
     }
   }
 }
