@@ -20,6 +20,7 @@
       <span class="pill" id="pillGsi" title="Game State Integration: keeps the overlay in sync with the demo you are watching">GSI</span>
       <span class="pill" id="pillNetcon" title="CS2 console link (launch option -netconport 2121): lets COPE jump the demo to a duel">Console</span>
     </div>
+    <button class="btn" id="btnBookmarks">Bookmarks</button>
     <button class="btn" id="btnOpen">Open demo</button>
     <button class="btn primary" id="btnOverlay" disabled>Show overlay</button>
     <button class="btn ghost icon" id="btnSettings" title="Setup & settings">⚙</button>
@@ -153,6 +154,20 @@
     </div>
   </section>
 
+  <dialog id="bookmarks" aria-labelledby="bookmarksTitle">
+    <h2 id="bookmarksTitle">Bookmarks</h2>
+    <form id="bookmarkForm" class="bookmark-form">
+      <input id="bookmarkName" aria-label="Bookmark name" maxlength="100" placeholder="Name (optional)">
+      <select id="bookmarkRate" aria-label="Playback speed">
+        <option value="">Observed speed</option><option>0.1</option><option>0.125</option><option>0.25</option>
+        <option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>4</option><option>8</option>
+      </select>
+      <button class="btn primary">Save current moment</button>
+    </form>
+    <div id="bookmarkNotice" role="status"></div>
+    <ul id="bookmarkList"></ul>
+    <form method="dialog" class="dialog-actions"><button class="btn">Close</button></form>
+  </dialog>
   <dialog id="settings">
     <form method="dialog">
       <h2>Overlay setup</h2>
@@ -198,6 +213,7 @@
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
   <script src="app.js"></script>
+  <script src="bookmarks.js"></script>
   <script src="views.js"></script>
   <script src="session.js"></script>
 </body>

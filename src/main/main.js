@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
 const { GsiServer } = require('./gsi-server');
+const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
@@ -60,8 +61,14 @@ const sessionFile = () => path.join(app.getPath('userData'), 'session.json');
 const batchResultFile = () => path.join(app.getPath('userData'), 'batch-session.json.gz');
 function loadSession() { try { session = JSON.parse(fs.readFileSync(sessionFile(), 'utf8')) || {}; } catch { session = {}; } }
 function saveSession(patch) {
-  session = { ...session, ...patch };
-  try { fs.mkdirSync(path.dirname(sessionFile()), { recursive: true }); fs.writeFileSync(sessionFile(), JSON.stringify(session)); } catch { /* ignore */ }
+  const next = { ...session, ...patch }, target = sessionFile();
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target + '.tmp', JSON.stringify(next));
+    fs.renameSync(target + '.tmp', target);
+    session = next;
+    return true;
+  } catch { return false; }
 }
 function saveBatchResult(result) {
   try { const tmp = batchResultFile() + '.tmp'; fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(result))); fs.renameSync(tmp, batchResultFile()); } catch { /* ignore */ }
@@ -76,7 +83,7 @@ async function restoreSession() {
 
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
-let overlayEdit = false;
+let overlayEdit = false, restoringBookmark = false;
 const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
@@ -100,6 +107,8 @@ async function loadDemo(file) {
   broadcast('status', { busy: true, text: `Parsing ${path.basename(file)}…` });
   try {
     const r = await ask({ type: 'load', file });
+    if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
+    state.loadId = (state.loadId || 0) + 1;
     onLoaded(r.header, r.fromDisk);
     saveSession({ demo: path.resolve(file), player: null });
     return { ok: true, header: r.header };
@@ -111,6 +120,8 @@ async function loadDemo(file) {
 
 function onLoaded(header, fromDisk) {
   state.header = header; state.analysis = null; state.selected = null;
+  playback?.reset();
+  clock.offsetTicks = 0;
   clock.tr = header.meta.tickrate || 64;
   broadcast('demo:loaded', header);
   broadcast('status', { busy: false, text: `${header.meta.map} · ${header.rounds.length} rounds · ${header.players.length} players${fromDisk ? ' · saved analysis' : ''}` });
@@ -138,35 +149,37 @@ async function selectPlayer(steamid) {
 // ------------------------------------------------------------------- sync
 function syncPayload() {
   return {
-    anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
+    generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
     gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
-let syncTimer = null;
-function pushSync() { broadcast('sync', syncPayload()); }
+let syncTimer = null, playback = null;
+function pushSync() {
+  broadcast('sync', syncPayload());
+}
 
 function onGsi(data, at) {
   state.gsiSeen = at;
+  state.gameMenu = !data.map && data.player?.activity === 'menu';
+  state.cameraMap = data.map?.name;
+  if (!data.player?.steamid) state.spectating = null;
   if (data.player && data.player.steamid) {
     const sid = String(data.player.steamid);
     if (sid !== state.spectating) {
       state.spectating = sid;
-      if (settings.followSpectated && state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
+      if (!restoringBookmark && settings.followSpectated && state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
     }
   }
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
   const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  if (est) clock.update(est.tick, at);
+  if (est && state.cameraMap === state.header.meta.map && !state.netcon) clock.update(est.tick, at);
   pushSync();
 }
 
-function jumpTo(tick, { preRoll = true } = {}) {
+function jumpTo(tick, { preRoll = true, pauseAtTarget = false } = {}) {
   const t = Math.max(0, tick - (preRoll ? settings.preRollSec * clock.tr : 0));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), clock.rate || 1);
-  pushSync();
-  return { ok: !!sent, tick: t, netcon: !!sent };
+  return playback ? playback.seek(Math.round(t), { pauseAtTarget }) : { ok: false, tick: null };
 }
 
 function stepDuel(dir) {
@@ -299,11 +312,8 @@ ipcMain.handle('demo:seek', (_e, deltaSec) => {
 });
 ipcMain.handle('demo:step', (_e, ticks) => {
   const now = clock.tick(Date.now()); if (now == null) return { ok: false };
-  netcon && netcon.pause();
   const t = Math.max(0, now + Number(ticks));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), 0); pushSync();
-  return { ok: !!sent, tick: t };
+  return jumpTo(t, { preRoll: false, pauseAtTarget: true });
 });
 ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
 // every overlay box back to its default spot (or just one: key)
@@ -317,14 +327,94 @@ ipcMain.handle('overlay:resetLayout', (_e, key) => {
 ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
-ipcMain.handle('demo:goto', (_e, tick, preRoll = true) => jumpTo(Number(tick), { preRoll }));
+// Bookmarks keep CS2's recording name as well as the local analysis path:
+// the game and COPE can open copies in different directories.
+const bookmarks = () => session.bookmarks || [];
+ipcMain.handle('bookmarks:list', () => bookmarks());
+function writeBookmarks(list) {
+  if (!saveSession({ bookmarks: list })) return { ok: false, error: 'Could not save bookmarks on disk.' };
+  return { ok: true };
+}
+ipcMain.handle('bookmarks:remove', (_e, id) => writeBookmarks(bookmarks().filter(b => b.id !== id)));
+ipcMain.handle('bookmarks:add', async (_e, name, chosenRate) => {
+  const loadId = state.loadId, file = session.demo, steamid = state.spectating;
+  if (!netcon.connected || !file || !steamid || restoringBookmark || playback.pending)
+    return { ok: false, error: 'Wait for CS2 to show a player in the loaded demo.' };
+  const pos = currentRecording(await netcon.readDemoPosition());
+  const player = state.header?.players.find(p => p.steamid === steamid);
+  if (!pos || !player || loadId !== state.loadId || path.basename(file).toLowerCase() !== path.win32.basename(pos.file).toLowerCase() ||
+      state.spectating !== steamid || state.cameraMap !== state.header.meta.map || Date.now() - state.gsiSeen > 3000)
+    return { ok: false, error: 'The current demo and player must match CS2.' };
+  const rate = chosenRate ?? playback.lastSpeed ?? null;
+  if (rate !== null && (!Number.isFinite(rate) || rate <= 0 || rate > 10)) return { ok: false, error: 'Invalid playback speed.' };
+  const mark = { id: require('node:crypto').randomUUID(), name: String(name || '').trim().slice(0, 100),
+    file, recording: pos.file, total: pos.total, map: state.cameraMap, steamid, player: player.name,
+    tick: pos.tick, tickrate: clock.tr, rate };
+  return { ...writeBookmarks([mark, ...bookmarks()]), mark };
+});
+ipcMain.handle('bookmarks:open', async (_e, id) => {
+  const mark = bookmarks().find(b => b.id === id);
+  if (!mark || !fs.existsSync(mark.file)) return { ok: false, error: 'The bookmarked demo file is unavailable.' };
+  if (restoringBookmark) return { ok: false, error: 'A bookmark is already opening.' };
+  restoringBookmark = true;
+  pushSync();
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    const current = currentRecording(await netcon.readDemoPosition());
+    if (!current && !(netcon.connected && state.gameMenu && Date.now() - state.gsiSeen < 3000))
+      throw Error('Open CS2 at its main menu or start demo playback to restore a bookmark.');
+    const matches = pos => pos && pos.file.toLowerCase() === mark.recording.toLowerCase() && pos.total === mark.total;
+    if (!matches(current)) {
+      const start = Math.max(0, mark.tick - 2 * mark.tickrate);
+      if (!netcon.playDemo(mark.recording, start)) throw Error('Could not open the recording in CS2.');
+      const end = Date.now() + 20000;
+      // demo_goto can already report the new filename at tick zero while CS2
+      // is still loading its entity classes. A free camera has no player ID.
+      // Wait for playback to advance from the engine's requested start position.
+      let firstTick = null, ready = false;
+      while (!ready && Date.now() < end) {
+        await delay(250);
+        const pos = currentRecording(await netcon.readDemoPosition());
+        if (!matches(pos) || pos.tick < start || pos.tick === 0) continue;
+        if (firstTick == null) firstTick = pos.tick;
+        else ready = pos.tick > firstTick;
+      }
+      if (!ready) throw Error('CS2 did not start playing the bookmarked recording.');
+    }
+    netcon.pause();
+    if (session.demo !== mark.file || !state.header) {
+      const loaded = await loadDemo(mark.file);
+      if (!loaded.ok) throw Error(loaded.error);
+    }
+    const seek = await jumpTo(mark.tick, { preRoll: false, pauseAtTarget: true });
+    if (!seek.ok || seek.tick !== mark.tick) throw Error('CS2 did not confirm the bookmarked tick.');
+    const requestedAt = Date.now(), end = requestedAt + 5000;
+    const confirmedCamera = () => state.spectating === mark.steamid && state.cameraMap === mark.map &&
+      state.gsiSeen >= requestedAt && Date.now() - state.gsiSeen < 3000;
+    if (!netcon.spectate(mark.player)) throw Error('Could not select the bookmarked player.');
+    while (!confirmedCamera() && Date.now() < end) await delay(60);
+    if (!confirmedCamera()) throw Error('CS2 did not confirm the bookmarked player.');
+    if (mark.rate != null) { netcon.timescale(mark.rate); playback.lastSpeed = mark.rate; }
+    if (!state.analysis || state.analysis.player.steamid !== mark.steamid || state.selected !== mark.steamid || state.loading) {
+      const selected = await selectPlayer(mark.steamid, true);
+      if (!selected.ok || selected.stale) throw Error('Player selection changed.');
+    }
+    const final = currentRecording(await netcon.readDemoPosition());
+    if (!matches(final) || final.tick !== mark.tick || !confirmedCamera() || session.demo !== mark.file)
+      throw Error('Playback changed while the bookmark was opening.');
+    clock.offsetTicks = 0;
+    return { ok: true, tick: mark.tick };
+  } catch (e) { return { ok: false, error: e.message }; }
+  finally { restoringBookmark = false; pushSync(); }
+});
+ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {
     case 'pause': return netcon.pause();
     case 'resume': return netcon.resume();
     case 'toggle': return netcon.togglePause();
-    case 'timescale': return netcon.timescale(Number(cmd.value) || 1);
+    case 'timescale': { const speed = Number(cmd.value) || 1; if (!netcon.timescale(speed)) return false; playback.lastSpeed = speed; return true; }
     case 'spectate': return netcon.spectate(cmd.name);
     default: return false;
   }
@@ -368,9 +458,13 @@ app.whenReady().then(() => {
   gsi.on('state', onGsi);
   gsi.on('error', (e) => broadcast('status', { error: `GSI listener: ${e.message}` }));
   netcon = new Netcon({ port: settings.netconPort });
-  netcon.on('status', (on) => { state.netcon = on; pushSync(); });
+  playback = new PlaybackMonitor(netcon, clock, pushSync);
+  netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
   netcon.connect();
-  syncTimer = setInterval(pushSync, 1000);
+  syncTimer = setInterval(() => {
+    if (netcon.connected && state.header) playback.poll(state.header.meta.file);
+    else pushSync();
+  }, 250);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
   else dashboard.webContents.once('did-finish-load', () => restoreSession());
