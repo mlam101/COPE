@@ -198,6 +198,9 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 .speed-dist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
 .sd-title { font-weight: 800; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 4px; }
 .speed-dist .legend { margin-bottom: 6px; }
+#speedDistCard > .legend { margin: 4px 0 10px; }
+.sd-chip { background: var(--surface-3); border-radius: 999px; padding: 2px 4px 2px 8px; }
+.sd-rm { color: var(--ink-3); padding: 0 4px; } .sd-rm:hover { color: var(--ink); }
 .hists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
 .hist-name { font-weight: 700; font-size: 12px; margin-bottom: 4px; }
 .errs .dim { font-size: 12px; }
