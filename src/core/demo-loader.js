@@ -117,7 +117,7 @@ function buildRounds(starts, freezeEnds, ends, plants) {
 function normState(row) {
   return {
     x: row.X, y: row.Y, z: row.Z,
-    vx: row.velocity_X ?? 0, vy: row.velocity_Y ?? 0, vz: row.velocity_Z ?? 0,
+    vx: row.velocity_X, vy: row.velocity_Y, vz: row.velocity_Z,
     yaw: row.yaw ?? 0, pitch: row.pitch ?? 0,
     team: row.team_num, alive: row.is_alive !== false, health: row.health,
     duck: row.duck_amount ?? 0, scoped: !!row.is_scoped, airborne: !!row.is_airborne,
@@ -146,6 +146,16 @@ function findButtonsProp(buf, probeTicks) {
  * alongside every t and compute the one-tick velocity ourselves.
  */
 const MAX_PLAUSIBLE_SPEED = 600; // u/s; more than this between two ticks is a teleport or respawn
+function velocityBetween(previous, current, tickrate) {
+  if (!previous || ![previous.X, previous.Y, previous.Z, current.X, current.Y, current.Z].every(Number.isFinite)) {
+    return [null, null, null];
+  }
+  const vx = (current.X - previous.X) * tickrate;
+  const vy = (current.Y - previous.Y) * tickrate;
+  const vz = (current.Z - previous.Z) * tickrate;
+  return Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED ? [null, null, null] : [vx, vy, vz];
+}
+
 function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   const want = new Set(ticks);
   const all = [...new Set(ticks.flatMap((t) => (t > 0 ? [t - 1, t] : [t])))].sort((a, b) => a - b);
@@ -158,11 +168,7 @@ function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   for (const [key, r] of byKey) {
     if (!want.has(r.tick)) continue;
     const prev = byKey.get(sid(r.steamid) + '|' + (r.tick - 1));
-    let vx = 0, vy = 0, vz = 0;
-    if (prev && prev.X != null && r.X != null) {
-      vx = (r.X - prev.X) * tickrate; vy = (r.Y - prev.Y) * tickrate; vz = ((r.Z ?? 0) - (prev.Z ?? 0)) * tickrate;
-      if (Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED) vx = vy = vz = 0;
-    }
+    const [vx, vy, vz] = velocityBetween(prev, r, tickrate);
     r.velocity_X = vx; r.velocity_Y = vy; r.velocity_Z = vz;
     out.push(r);
   }
@@ -193,11 +199,12 @@ function makeTickSource(buf, buttonsProp, tickrate = 64) {
  */
 const TIMELINE_EVERY = 2;
 function timelineRow(t, s) {
-  if (!s) return [t, 0, 0, null, 0, 0, 0, 0, 0, null];
+  if (!s) return [t, null, 0, null, 0, null, 0, 0, 0, null];
   const yr = ((s.yaw || 0) * Math.PI) / 180;
-  const lat = -(s.vx || 0) * Math.sin(yr) + (s.vy || 0) * Math.cos(yr);
-  return [t, Math.round(Math.hypot(s.vx || 0, s.vy || 0)), s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
-    Math.round(lat), (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
+  const known = Number.isFinite(s.vx) && Number.isFinite(s.vy);
+  const lat = known ? Math.round(-s.vx * Math.sin(yr) + s.vy * Math.cos(yr)) : null;
+  return [t, known ? Math.round(Math.hypot(s.vx, s.vy)) : null, s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
+    lat, (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
 function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
   const ticks = [];
@@ -206,4 +213,4 @@ function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, buttonsPr
   return parseWithVelocity(buf, props, ticks, [steamid], tickrate).map((r) => { if (buttonsProp) r.buttons = r[buttonsProp]; return timelineRow(r.tick, normState(r)); });
 }
 
-module.exports = { loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };
+module.exports = { velocityBetween, loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };

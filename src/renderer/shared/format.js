@@ -23,7 +23,7 @@
   const weapon = (k) => WEAPON_NAMES[k] || (k ? String(k).replace(/^weapon_/, '') : '–');
   const outcome = (o) => OUTCOME[o] || OUTCOME.unresolved;
   const clock = (sec) => { if (sec == null) return '–'; const s = Math.max(0, sec); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
-  const csLabel = { 'counter-strafed': 'Counter-strafed', stationary: 'Stationary', moving: 'Shot while moving' };
-  const csShort = { 'counter-strafed': 'Strafe stop', stationary: 'Still', moving: 'Moving' };
+  const csLabel = { 'counter-strafed': 'Opposite key detected', 'braked-mixed': 'Opposite key + hit during braking', 'braked-hit': 'Slowed after a hit', braked: 'Braked without an observed opposite press', 'braked-no-input': 'Braked · inputs unavailable', stationary: 'Within the movement limit', moving: 'Shot while moving' };
+  const csShort = { 'counter-strafed': 'Opposite key', 'braked-mixed': 'Key + hit', 'braked-hit': 'After hit', braked: 'Braked', 'braked-no-input': 'No inputs', stationary: 'In limit', moving: 'Moving' };
   window.F = { esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
 })();

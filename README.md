@@ -1,6 +1,6 @@
 # COPE: CS2 duel analyzer and in-game overlay
 
-COPE reads a Counter-Strike 2 demo (`.dem`), finds **every duel** a chosen player took, and shows for each one:
+COPE reads a Counter-Strike 2 demo (`.dem`), identifies likely duels for a chosen player, and shows for each one:
 
 - **Movement speed** on every tick of the fight, against the weapon's accurate-speed limit (34% of max speed).
 - **Every shot**: hit, headshot or miss, damage, hitgroup, speed when fired, stance (crouch, scoped, airborne, flashed), spray index, and crosshair error to the enemy's head.
@@ -8,6 +8,10 @@ COPE reads a Counter-Strike 2 demo (`.dem`), finds **every duel** a chosen playe
 - **Kills and outcome**: won, lost, traded, or no kill (enemy killed by a teammate, or player died to someone else), with headshot / wallbang / through-smoke / blind / noscope flags, opening duels and trades.
 - **Counter-strafing**: whether the first shot came after a counter-strafe, from standing still, or on the move, plus the stop time.
 - **Duel timing**: who shot first, time to damage, time to kill.
+
+Speed is estimated from consecutive demo ticks. A missing position or a discontinuity yields **unknown speed**. Such shots still count toward shots, hits and damage, and are excluded from movement percentages and averages. The movement limit describes horizontal speed only. Recoil, airborne spread and the exact subtick of the shot can affect where the bullet lands.
+
+The shot log labels targets inferred from aim direction. That inference uses a cone and distance, so map geometry and visibility can affect its reliability. The match timeline also retains shots outside the detected duels.
 
 It has two surfaces:
 
@@ -86,7 +90,7 @@ Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the pla
 3. A duel needs the player to have shot or been hit. An enemy shooting near you alone does not count.
 4. **Shot → hit**: `player_hurt` events are matched to the `weapon_fire` of the same weapon within 4 ticks. Shotgun pellets and wallbangs through several players can share one shot.
 5. **Accurate speed**: horizontal speed ≤ 34% of the weapon's max speed. Scoped AWP / SCAR-20 / G3SG1 use their scoped max speed.
-6. **Counter-strafe**: the first shot was at accurate speed, and the player was moving faster than 1.5× the limit in the 350 ms before it.
+6. **First-shot braking** uses the 350 ms before the shot. COPE looks for a transition from above 1.5 times the movement limit to within the limit. It labels an opposite key only when a recorded press opposes measured ground movement around the deceleration. A bullet hit around the slowdown is shown separately, including when both signals occur. Missing button data is shown explicitly. These labels describe evidence available at demo-tick resolution.
 
 ## Project layout
 

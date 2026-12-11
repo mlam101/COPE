@@ -15,6 +15,20 @@ test('tagging slowdown: running player becomes accurate only because he was hit'
   assert.equal(s.accurate, true);
   assert.equal(s.taggedSlowdown, true);
   assert.equal(d.taggedShots, 1);
+  assert.equal(d.counterStrafe, 'braked-hit');
+});
+
+test('braking with released or missing inputs does not count as a confirmed counter-strafe', () => {
+  const { raw, tickSource } = match({ move: 'counter', shots: [{ dt: 0, hit: true }], enemyShots: [] });
+  for (const [buttons, label] of [[0, 'braked'], [null, 'braked-no-input']]) {
+    const result = analyzePlayer(raw, 'me', (ticks, ids) => {
+      const frames = tickSource(ticks, ids);
+      for (const frame of frames.values()) if (frame.has('me')) frame.get('me').buttons = buttons;
+      return frames;
+    });
+    assert.equal(result.duels[0].counterStrafe, label);
+    assert.equal(result.summary.counterStrafeRate, buttons == null ? null : 0);
+  }
 });
 
 test('accurate-for-ms and over-limit per shot', () => {
@@ -128,4 +142,46 @@ test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging
   assert.equal(h.attacker, raw.players.find((p) => p.steamid === 'a').name);
   assert.ok(h.dmg > 0);
   assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
+});
+
+test('unknown movement is distinct from a measured stop, including group statistics', () => {
+  const { velocityBetween, timelineRow } = require('../src/core/demo-loader');
+  const pos = { X: 0, Y: 2, Z: 4 };
+  assert.deepEqual(velocityBetween(pos, pos, 64), [0, 0, 0]);
+  for (const previous of [undefined, { ...pos, Y: null }, { ...pos, X: 1000 }]) {
+    const [vx, vy] = velocityBetween(previous, pos, 64);
+    assert.equal(timelineRow(1, { vx, vy })[1], null);
+  }
+
+  const { raw, tickSource } = match({ move: 'still', shots: [{ dt: 0, hit: true }, { dt: 0.15, hit: true }] });
+  const firstTick = raw.fires[0].tick;
+  const analysis = analyzePlayer(raw, 'me', (ticks, players) => {
+    const frames = tickSource(ticks, players);
+    for (const [tick, frame] of frames) {
+      const me = frame.get('me');
+      if (me) frame.set('me', { ...me, vx: tick === firstTick ? null : 0, vy: 0 });
+    }
+    return frames;
+  });
+  const duel = analysis.duels[0];
+  const [unknown, stopped] = duel.shots;
+  assert.equal(unknown.speed, null);
+  assert.equal(unknown.accurate, null);
+  assert.equal(unknown.speedRatio, null);
+  assert.equal(unknown.hit, true);
+  assert.equal(unknown.damage, 34);
+  assert.equal(duel.firstShotStopped, null);
+  assert.equal(duel.counterStrafe, null);
+  assert.equal(stopped.speed, 0);
+  assert.equal(stopped.accurate, true);
+  const c = analysis.summary.counters.all;
+  assert.equal(c.shotsFired, 2);
+  assert.equal(c.shotsHit, 2);
+  assert.equal(c.firstShots, 0);
+  assert.equal(c.speedHist[0], 1);
+  assert.equal(analysis.summary.cope.all.unknownSpeedShots, 1);
+  assert.equal(analysis.summary.accurateShotPct, 1);
+  assert.equal(analysis.summary.byWeapon[0].accurateShotPct, 1);
+  assert.equal(analysis.summary.speedBuckets[0].shots, 1);
+  assert.equal(analysis.fireMarks[0].speed, null);
 });
