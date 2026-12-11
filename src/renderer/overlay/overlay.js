@@ -3,7 +3,7 @@
 // `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
-const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const O = { header: null, analysis: null, sync: null, settings: null, edit: false, lastKey: null };
 const AFTERGLOW_SEC = 3;
 const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
@@ -16,11 +16,19 @@ api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; renderSummary(); }
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
-api.on('overlay:cycle', () => { O.density = (O.density + 1) % 3; applyDensity(); });
+api.on('overlay:cycle', () => {
+  if (!O.settings) return;
+  const keys = ['duel', 'summary', 'speed', 'keys'];
+  const visible = k => O.settings.widgets[k].visible !== false;
+  const all = keys.every(visible), none = keys.every(k => !visible(k));
+  const widgets = Object.fromEntries(keys.map(k => [k, { visible: !all && (!none || k === 'speed' || k === 'keys') }]));
+  api.setSettings({ widgets });
+});
 
 // ------------------------------------------------------------------ layout
 function applySettings() {
   const s = O.settings; if (!s) return;
+  applyDensity();
   const root = $('root');
   root.style.transform = `scale(${s.overlayScale || 1})`;
   root.style.width = 100 / (s.overlayScale || 1) + 'vw'; root.style.height = 100 / (s.overlayScale || 1) + 'vh';
@@ -44,14 +52,19 @@ function applySettings() {
 }
 
 function applyDensity() {
-  // 0 = everything, 1 = duel + speed only, 2 = chip only
-  const vis = { duel: O.density < 2, speed: O.density < 2, keys: O.density < 2, summary: O.density === 0 };
+  lastFrameTick = undefined;
   for (const el of document.querySelectorAll('.w')) {
-    const k = el.dataset.key;
-    const userOn = !O.settings || !O.settings.widgets[k] || O.settings.widgets[k].visible !== false;
-    el.classList.toggle('hidden', !O.edit && !(vis[k] && userOn));
+    el.classList.toggle('hidden', !O.edit && O.settings?.widgets[el.dataset.key]?.visible === false);
   }
-  $('w-duel').classList.toggle('compact', O.density === 1);
+  // Keep the menu accessible when the graph is off or the camera has no samples.
+  positionMenu();
+}
+function positionMenu() {
+  const panel = $('w-speed');
+  const onGraph = !panel.classList.contains('hidden') && panel.style.visibility !== 'hidden';
+  const host = onGraph ? $('graphMenuSlot') : $('chip');
+  const options = $('hudOptions');
+  if (options.parentNode !== host) host.appendChild(options);
 }
 
 // Moving boxes: every box (and the status chip) has a ⠿ handle, so it can be dragged at
@@ -94,7 +107,7 @@ function endDrag(e) {
   if (moved) api.setSettings({ widgets: { [w.dataset.key]: { x: w.offsetLeft, y: w.offsetTop } } });
   // give the mouse back to CS2 unless it is still on a handle
   const over = e && document.elementFromPoint(e.clientX, e.clientY);
-  if (!O.edit && !(over && over.closest('.w-handle'))) api.setInteractive(false);
+  if (!O.edit && !over?.closest('.w-handle, #pb, #hudOptions')) api.setInteractive(false);
 }
 document.addEventListener('pointerup', endDrag);
 document.addEventListener('pointercancel', endDrag);
@@ -394,7 +407,52 @@ pb.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.seek) api.seek(+b.dataset.seek);
   else if (b.dataset.step) api.step(+b.dataset.step);
-  else if ('toggle' in b.dataset) api.demoCmd({ type: 'toggle' });
+    else if ('toggle' in b.dataset) api.demoCmd({ type: 'toggle' });
+});
+
+const options = $('hudOptions');
+const optionsButton = $('optionsButton');
+if (typeof api.addBookmark === 'function') {
+  const button = document.createElement('button');
+  button.id = 'menuBookmark';
+  button.textContent = 'Bookmark this moment';
+  const notice = document.createElement('span');
+  notice.id = 'menuNotice';
+  notice.setAttribute('role', 'status');
+  $('menuLayout').before(button, notice);
+  button.onclick = async event => {
+    event.stopPropagation();
+    const result = await api.addBookmark();
+    notice.textContent = result.ok ? 'Bookmark saved' : result.error;
+  };
+}
+function showOptions(open) {
+  $('optionsPanel').hidden = !open;
+  optionsButton.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  $('menuLayout').textContent = O.edit ? 'Finish moving panels' : 'Move panels';
+  $('menuPlayback').textContent = O.sync?.rate === 0 ? 'Resume playback' : 'Pause playback';
+  for (const button of $('optionsPanel').querySelectorAll('[data-panel]')) {
+    button.setAttribute('aria-checked', String(O.settings?.widgets[button.dataset.panel]?.visible !== false));
+  }
+}
+options.addEventListener('mouseenter', () => api.setInteractive(true));
+options.addEventListener('mouseleave', () => { showOptions(false); api.setInteractive(false); });
+optionsButton.addEventListener('click', () => showOptions($('optionsPanel').hidden));
+options.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { showOptions(false); optionsButton.focus(); }
+});
+$('optionsPanel').addEventListener('click', async (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  showOptions(false);
+  if (button.id === 'menuLayout') api.setOverlayEdit(!O.edit);
+  else if (button.id === 'menuReset') api.resetOverlayLayout();
+  else if (button.id === 'menuPlayback') api.demoCmd({ type: 'toggle' });
+  else if (button.dataset.panel) {
+    const key = button.dataset.panel;
+    api.setSettings({ widgets: { [key]: { visible: O.settings.widgets[key].visible === false } } });
+    }
 });
 
 function renderSummary() {
@@ -416,19 +474,28 @@ function renderSummary() {
     <div class="s-row"><span>Median TTK</span><b>${F.ms(s.medianTimeToKillMs)}</b></div>`;
 }
 
-function frame() {
+let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
+function renderFrame() {
   const tick = nowTick();
-  renderChip(tick);
-  if (tick != null && O.analysis) {
+  if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
+  lastFrameSync = O.sync;
+  if (tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
+  lastNoTarget = O.sync?.noCameraTarget;
+  lastLoading = O.loading;
+  lastFrameTick = tick; lastFrameAnalysis = O.analysis;
+  if (tick != null && O.analysis && !O.loading && !O.sync?.noCameraTarget) {
     const st = duelState(tick);
     renderDuel(tick, st);
     renderSpeed(tick, st);
-  } else if (!O.analysis) {
-    $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {
-    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+    O.lastKey = null;
+    $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
-  setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
+  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
+  positionMenu();
 }
-window.addEventListener('resize', applySettings);
-frame();
+window.addEventListener('resize', () => { lastFrameTick = undefined; applySettings(); });
+requestAnimationFrame(function frame() {
+  renderFrame();
+  requestAnimationFrame(frame);
+});

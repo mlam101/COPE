@@ -51,7 +51,7 @@ Press Ctrl+Shift+O to enable overlay. It is only drawn while CS2 is the active w
 | Ctrl+Shift+→ / ← | next / previous duel (seeks the demo through the console link) |
 | Ctrl+Shift+R | replay current duel |
 | Ctrl+Shift+↑ / ↓ | nudge sync ±0.25 s |
-| Ctrl+Shift+H | cycle overlay detail: full → duel + speed → off |
+| Ctrl+Shift+H | cycle overlay detail: movement and inputs → match details → status only |
 | Ctrl+Shift+E | edit overlay layout (drag whole panels, reset to default; positions are saved) |
 
 
@@ -62,6 +62,8 @@ node scripts/analyze-cli.js match.dem
 node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.json
 ```
 
+
+Use the overlay menu to toggle **Duel**, **Stats**, **Keys**, and **Graph** independently. These choices survive a restart. When the graph is hidden, the menu moves to the status chip. The movement, detailed, and status-only presets remain available with **Ctrl+Shift+H**.
 
 ## How the overlay stays in sync
 
