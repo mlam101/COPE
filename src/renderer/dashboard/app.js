@@ -162,7 +162,7 @@ function renderDuelTable() {
   document.querySelectorAll('#duelTable th').forEach((th) => th.classList.toggle('sorted', th.dataset.k === k));
   $('duelTable').querySelector('tbody').innerHTML = rows.map((d) => {
     const o = F.outcome(d.outcome);
-    const pips = d.shots.slice(0, 12).map((s) => s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
+    const pips = d.shots.slice(0, 12).map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
     return `<tr data-id="${d.id}" class="${S.selectedDuel === d.id ? 'sel' : ''}">
       <td class="dim">${d.id}</td><td>${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
       <td class="name">${F.esc(d.enemyName)}</td><td>${F.weapon(d.weapon)}</td>
@@ -232,12 +232,12 @@ function selectDuel(id) {
       <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>State</th><th>Hitgroup</th><th class="num">Dmg</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Still for</th><th>Notes</th><th></th></tr></thead>
       <tbody>${d.shots.map((s, i) => `<tr>
         <td class="dim">${i + 1}</td><td>${s.tick} <span class="dim">+${s.t.toFixed(2)}s</span></td>
-        <td class="num">${Math.round(s.speed)} <span class="dim">${s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
-        <td><span class="state ${s.accurate ? 'acc' : 'mov'}">${s.accurate ? '● ACCURATE' : '✕ MOVING'}</span></td>
+        <td class="num">${F.num(s.speed)} <span class="dim">${s.overLimit == null ? '' : s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
+        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? 'UNKNOWN SPEED' : s.accurate ? '● WITHIN LIMIT' : '✕ ABOVE LIMIT'}</span></td>
         <td><span class="res ${s.hit ? 'hit' : 'miss'}">${s.hit ? F.esc((s.hitgroups || []).join(', ') || 'hit') : 'miss'}</span>${s.otherHit ? ' <span class="dim" title="also hit another player">+other</span>' : ''}</td>
         <td class="num">${s.damage || ''}</td>
         <td class="num">${s.accurate && s.accurateForMs != null ? '+' + s.accurateForMs + ' ms' : '<span class="dim">–</span>'}</td>
-        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Only accurate because an enemy hit slowed the player down">tagged</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
+        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
         <td><button class="link" data-tick="${s.tick}" title="Jump CS2 to this shot">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">No shots by this player in the duel</td></tr>'}</tbody>
     </table></div>`;
 
