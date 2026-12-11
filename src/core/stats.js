@@ -115,7 +115,13 @@ function rates(c) {
 function toCsv(rows, extraCols = []) {
   const cols = [...extraCols, ...COLUMNS.map((c) => c[0])];
   const head = [...extraCols, ...COLUMNS.map((c) => c[1])];
-  const esc = (v) => (v == null ? '' : typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  const esc = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'number') return String(Math.round(value * 10000) / 10000);
+    let text = String(value);
+    if (/^\s*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
+    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  };
   return [head.map(esc).join(','), ...rows.map((row) => cols.map((k) => esc(row[k])).join(','))].join('\n');
 }
 
