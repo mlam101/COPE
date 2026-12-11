@@ -25,7 +25,21 @@
           <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span><b class="hk">▼</b>you got hit</span><span><i class="tagz"></i>slowed by the hit</span><span class="dim">last 4 s · ticks</span></div>
         </div>
         <div class="hud-speed">
-          <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
+          <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span>
+            <span id="graphMenuSlot"></span><div class="hud-options" id="hudOptions">
+              <button id="optionsButton" aria-label="Overlay options" aria-expanded="false" aria-controls="optionsPanel" title="Overlay options">☰</button>
+              <div id="optionsPanel" hidden>
+                <button id="menuPlayback">Pause / resume</button>
+                <div role="group" aria-label="Visible panels">
+                  <button role="checkbox" data-panel="duel">Duel</button>
+                  <button role="checkbox" data-panel="summary">Stats</button>
+                  <button role="checkbox" data-panel="keys">Keys</button>
+                  <button role="checkbox" data-panel="speed">Graph</button>
+                </div>
+                <button id="menuLayout">Move panels</button>
+                <button id="menuReset">Reset positions</button>
+              </div>
+            </div></div>
           <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
           <div class="spd-state" id="spdState">–</div>
           <div class="spd-over" id="spdOver"></div>

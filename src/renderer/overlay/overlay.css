@@ -86,6 +86,11 @@ kbd { font-family: var(--mono); font-size: 11px; background: #0003; border-radiu
 .spark-legend .hk { color: var(--critical); margin-right: 3px; font-size: 9px; }
 .spark-legend i.tagz { border-radius: 2px; width: 12px; background: rgba(229,72,77,.35); border-top: 2px solid var(--critical); }
 
+.hud-options { display: inline-flex; width: max-content; position: relative; z-index: 4; }
+#optionsButton { font-size: 15px; width: 24px; height: 22px; }
+#optionsPanel { position: absolute; top: 100%; right: 0; width: max-content; min-width: 154px; padding: 4px; background: #171719; border: 1px solid #ffffff50; }
+#optionsPanel button { display: block; width: 100%; padding: 5px 8px; border: 0; text-align: left; font: 600 12px var(--font); color: #eeede6; background: transparent; cursor: pointer; }
+#optionsPanel [aria-checked="true"]::after { content: '✓'; float: right; color: #b6ef67; }
 /* summary */
 #w-summary { width: 230px; }
 .s-name { font-weight: 800; font-size: 15px; }
@@ -119,3 +124,6 @@ kbd { font-family: var(--mono); font-size: 11px; background: #0003; border-radiu
 .pb { display: flex; gap: 3px; }
 .pb button { min-width: 38px; background: rgba(255,255,255,.06); color: var(--ink-2); border: 1px solid rgba(255,255,255,.1); border-radius: 5px; font: 700 11px var(--font); padding: 5px 6px; cursor: pointer; }
 .pb button:hover { color: var(--ink); background: rgba(255,255,255,.14); }
+#chip #optionsPanel { left: 0; right: auto; }
+#w-speed:has(#optionsPanel:not([hidden])), #chip:has(#hudOptions) { z-index: 4; }
+#menuNotice:not(:empty) { display: block; max-width: 220px; padding: 4px 8px; }
