@@ -160,6 +160,19 @@ function bulletsGrid(r) {
   for (let i = 0; i < 100; i++) cells += `<i class="${i < lucky ? 'b-lucky' : i < running ? 'b-run' : 'b-acc'}"></i>`;
   return { cells, running, lucky };
 }
+// one colour per group, in the order the groups are listed
+const GROUP_COLORS = ['#f2c94c', '#5b8def', '#1fb89a', '#e76624', '#c06bd8', '#e85d75', '#9bd14b', '#98a2b3'];
+function renderSpeedDist(groups, rk) {
+  const series = groups.map((g, i) => ({ name: g.name, color: GROUP_COLORS[i % GROUP_COLORS.length], first: g[rk].firstSpeedDist, every: g[rk].shotSpeedDist }));
+  const legend = `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${F.esc(s.name)}</span>`).join('')}</div>`;
+  $('speedDistCard').innerHTML = `<div class="card-head"><h2>Speed when the bullet left the gun</h2><span class="hint">share of bullets per 5% of the weapon's top speed · shaded = running</span></div>
+    <div class="speed-dist"><div><div class="sd-title">First bullet</div>${legend}<div id="sdFirst" class="chart-box"></div></div>
+    <div><div class="sd-title">Every bullet</div>${legend}<div id="sdEvery" class="chart-box"></div></div></div>`;
+  requestAnimationFrame(() => {
+    Charts.speedDistribution($('sdFirst'), { series: series.map((s) => ({ name: s.name, color: s.color, values: s.first })), tooltip: tip, label: 'Speed when the first bullet of a duel left the gun, by group' });
+    Charts.speedDistribution($('sdEvery'), { series: series.map((s) => ({ name: s.name, color: s.color, values: s.every })), tooltip: tip, label: 'Speed when each bullet left the gun, by group' });
+  });
+}
 function renderBatch() {
   const B = V.batch;
   $('batchResults').hidden = false;
@@ -171,6 +184,7 @@ function renderBatch() {
     (errs.length ? `<div class="card gm wide errs"><div class="gm-title">${errs.length} demo${errs.length > 1 ? 's' : ''} could not be read</div>${errs.map((d) => `<div class="dim">${F.esc(base(d.file))}: ${F.esc(d.error)}</div>`).join('')}</div>` : '');
   GROUP_METRICS.forEach((m, i) => hbars($('gm' + i), groups.map((g) => ({ name: g.name, value: g[rk][m.k], n: g.demos })), m.kind === 'p' ? 'p' : 'ms'));
   requestAnimationFrame(() => groups.forEach((g, i) => speedHistChart($('gh' + i), g[rk].speedHist || [])));
+  renderSpeedDist(groups, rk);
   $('bulletsCard').innerHTML = `<div class="card-head"><h2>100 bullets</h2><div class="legend"><span><i class="b-acc"></i>fired at accurate speed</span><span><i class="b-run"></i>fired while running, no damage</span><span><i class="b-lucky"></i>fired while running, did damage</span></div></div>
     <div class="bullets">${groups.map((g) => { const b = bulletsGrid(g[rk]); return `<div class="bgroup"><div class="hist-name">${F.esc(g.name)}</div><div class="bgrid">${b.cells}</div><div class="bcap"><b>${b.running}</b> fired while running · <b>${b.lucky}</b> did damage</div></div>`; }).join('')}</div>`;
   renderBatchTable();
