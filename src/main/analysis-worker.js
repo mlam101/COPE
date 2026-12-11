@@ -2,7 +2,8 @@
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
-const { parentPort, workerData } = require('worker_threads');
+const { parentPort, workerData, Worker } = require('worker_threads');
+const { once } = require('node:events');
 const path = require('path');
 const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
 const { analyzePlayer } = require('../core/analyze');
@@ -90,25 +91,54 @@ function openDemo(file) {
   return demo;
 }
 
-// Batch: per demo, reuse a saved complete analysis; otherwise analyze and save it.
+// Keep cold parsing and one-time migration of older cache files off the
+// interactive worker. Only this worker writes the cache or its recent index.
+let cacheEpoch = 0;
+let batchQueue = Promise.resolve();
 function batchDemo(file) {
-  const saved = disk && disk.read(file);
-  if (saved && saved.all && saved.header) {
-    const analyses = Object.values(saved.players || {});
-    const shooters = new Set(saved.all.map((r) => r.steamid));
-    if (shooters.size && [...shooters].every((sid) => saved.players[sid])) return { map: saved.header.meta.map, analyses: analyses.filter((a) => shooters.has(a.player.steamid)), cached: true };
-  }
-  const d = loadDemo(file);
-  const analyses = B.analyzeAllPlayers(d.raw, d.tickSource);
-  if (disk) {
-    const keep = (saved && saved.players) || {};
-    const players = { ...Object.fromEntries(analyses.map((a) => [a.player.steamid, { ...a, timeline: null }])), ...keep };
-    disk.write(file, { header: header(d.raw), players, all: B.playerRows(analyses, { demo: d.raw.meta.file }) });
-  }
-  return { map: d.raw.meta.map, analyses, cached: false };
+  // Overlapping batch requests share one CPU-intensive job at a time.
+  const next = batchQueue.then(() => readBatchDemo(file));
+  batchQueue = next.catch(() => {});
+  return next;
 }
 
-parentPort.on('message', (msg) => {
+async function readBatchDemo(file) {
+  const quick = disk?.readSummary(file);
+  if (quick) return { ...quick, cached: true };
+  const id = disk?.keyFor(file), epoch = cacheEpoch;
+  const worker = new Worker(path.join(__dirname, 'batch-worker.js'), {
+    workerData: { file, cacheDir: disk?.dir },
+  });
+  let result;
+  try {
+    const [message] = await once(worker, 'message');
+    if (message.error) throw new Error(message.error);
+    result = message;
+  } finally { await worker.terminate(); }
+  if (disk && epoch === cacheEpoch && disk.keyFor(file).key === id.key) {
+    if (result.cached) {
+      // A legacy full cache was already complete. Backfill its small index.
+      try { disk.writeSummary(id.key, result.summary); } catch { /* read-only */ }
+    } else if (current?.file === file) {
+      for (const [sid, analysis] of Object.entries(result.entry.players)) {
+        if (!current.cache.has(sid)) current.cache.set(sid, analysis);
+      }
+      current.all ??= result.entry.all;
+      scheduleSave(current);
+    } else {
+      // A foreground request may have prepared curves during the batch parse.
+      const previous = disk.read(file);
+      if (previous) {
+        Object.assign(result.entry.players, previous.players);
+        result.entry.header = previous.header;
+      }
+      disk.write(file, result.entry);
+    }
+  }
+  return { ...result.summary, cached: result.cached };
+}
+
+parentPort.on('message', async (msg) => {
   const reply = (data) => parentPort.postMessage({ id: msg.id, ...data });
   try {
     if (msg.type === 'load') {
@@ -136,6 +166,7 @@ parentPort.on('message', (msg) => {
     } else if (msg.type === 'recent') {
       reply({ ok: true, recent: disk ? disk.recent(msg.limit || 8) : [] });
     } else if (msg.type === 'clearCache') {
+      cacheEpoch++;
       if (disk) disk.clear();
       reply({ ok: true });
     } else if (msg.type === 'flush') {
@@ -144,16 +175,17 @@ parentPort.on('message', (msg) => {
     } else if (msg.type === 'batch') {
       // msg.files: [{ file, group }] - processed one by one, kept out of the interactive demo
       const items = [], demos = [];
-      msg.files.forEach(({ file, group }, i) => {
+      for (const [i, { file, group }] of msg.files.entries()) {
+        await new Promise(resolve => setImmediate(resolve));
         progress(`Batch ${i + 1}/${msg.files.length}: ${path.basename(file)}`, i, msg.files.length);
         try {
-          const r = batchDemo(file);
-          items.push({ file, group, analyses: r.analyses.map((a) => ({ player: a.player, summary: { counters: a.summary.counters } })) });
+          const r = await batchDemo(file);
+          items.push({ file, group, analyses: r.analyses });
           demos.push({ file, group, map: r.map, ok: true, players: r.analyses.length, cached: r.cached });
         } catch (e) {
           demos.push({ file, group, ok: false, error: String(e.message || e) });
         }
-      });
+      }
       reply({ ok: true, result: { ...B.aggregate(items), demos } });
     }
   } catch (e) {

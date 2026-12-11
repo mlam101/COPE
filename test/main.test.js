@@ -30,6 +30,31 @@ test('saved analysis: round trip, and invalidated when the demo file changes', (
   assert.equal(c.recent().length, 0);
 });
 
+test('batch summary uses the same demo identity and tracks complete analyses only', t => {
+  const dir = tmp('batch'), demo = path.join(dir, 'match.dem');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(demo, 'demo');
+  const cache = new AnalysisCache(dir);
+  const counters = { all: { duels: 4 }, cope: { duels: 2 } };
+  const entry = {
+    header: { meta: { map: 'de_cache' } }, players: { '7': { timeline: [[1, 200]] } },
+    all: [{ steamid: '7', name: 'player', counters }],
+  };
+  assert.ok(cache.write(demo, entry));
+  const summary = { map: 'de_cache', analyses: [{ player: { steamid: '7', name: 'player' }, summary: { counters } }] };
+  assert.deepEqual(new AnalysisCache(dir).readSummary(demo), summary);
+  assert.ok(cache.write(demo, { ...entry, all: null }));
+  assert.equal(cache.readSummary(demo), null);
+  assert.ok(cache.write(demo, entry));
+  const old = cache.summaryFile(cache.keyFor(demo).key);
+  fs.writeFileSync(demo, 'replacement');
+  assert.equal(cache.readSummary(demo), null);
+  assert.ok(cache.write(demo, entry));
+  assert.equal(fs.existsSync(old), false);
+  cache.clear();
+  assert.equal(cache.readSummary(demo), null);
+});
+
 test('saved analysis: a change to the analysis code invalidates old results', () => {
   const dir = tmp('cache'), demoDir = tmp('demo'), core1 = tmp('core'), core2 = tmp('core');
   const demo = path.join(demoDir, 'm.dem'); fs.writeFileSync(demo, 'x');

@@ -11,6 +11,17 @@ const crypto = require('crypto');
 const CORE = ['analyze.js', 'demo-loader.js', 'batch.js', 'weapons.js', 'stats.js'];
 const MAX_DEMOS = 60;
 
+// all is set only after every shooter has been analyzed.
+function batchSummary(entry) {
+  if (!entry?.header || !Array.isArray(entry.all)) return null;
+  const analyses = [];
+  for (const { steamid, name, counters } of entry.all) {
+    if (!entry.players?.[steamid] || !counters?.all || !counters?.cope) return null;
+    analyses.push({ player: { steamid, name }, summary: { counters } });
+  }
+  return { map: entry.header.meta.map, analyses };
+}
+
 class AnalysisCache {
   constructor(dir, coreDir = path.join(__dirname, '..', 'core')) {
     this.dir = dir;
@@ -27,6 +38,26 @@ class AnalysisCache {
   }
 
   fileOf(key) { return path.join(this.dir, key + '.json.gz'); }
+
+  summaryFile(key) { return path.join(this.dir, key + '.batch.json'); }
+
+  readSummary(file) {
+    try {
+      const { key } = this.keyFor(file);
+      const data = JSON.parse(fs.readFileSync(this.summaryFile(key), 'utf8'));
+      if (data.key === key && Array.isArray(data.summary?.analyses) &&
+          data.summary.analyses.every(a => a?.player?.steamid && a.summary?.counters?.all && a.summary.counters.cope))
+        return data.summary;
+    } catch { /* missing, obsolete or incomplete */ }
+    return null;
+  }
+
+  writeSummary(key, summary) {
+    const target = this.summaryFile(key);
+    if (!summary) { fs.rmSync(target, { force: true }); return; }
+    fs.writeFileSync(target + '.tmp', JSON.stringify({ key, summary }));
+    fs.renameSync(target + '.tmp', target);
+  }
 
   read(file) {
     let id;
@@ -47,6 +78,7 @@ class AnalysisCache {
       const tmp = this.fileOf(id.key) + '.tmp';
       fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: 6 }));
       fs.renameSync(tmp, this.fileOf(id.key));
+      this.writeSummary(id.key, batchSummary(data));
       this.updateIndex(id.key, data);
       return true;
     } catch { return false; }
@@ -57,10 +89,16 @@ class AnalysisCache {
 
   updateIndex(key, data) {
     const h = data.header || {};
-    let idx = this.readIndex().filter((e) => e.key !== key && e.file !== data.file);
+    const existing = this.readIndex();
+    const replaced = existing.filter(e => e.file === data.file && e.key !== key);
+    let idx = existing.filter((e) => e.key !== key && e.file !== data.file);
     idx.unshift({ key, file: data.file, map: h.meta && h.meta.map, rounds: (h.rounds || []).length, players: Object.keys(data.players || {}).length, savedAt: data.savedAt });
     const drop = idx.slice(MAX_DEMOS); idx = idx.slice(0, MAX_DEMOS);
-    for (const e of drop) { try { fs.unlinkSync(this.fileOf(e.key)); } catch { /* gone */ } }
+    for (const e of [...replaced, ...drop]) {
+      for (const file of [this.fileOf(e.key), this.summaryFile(e.key)]) {
+        try { fs.unlinkSync(file); } catch { /* gone */ }
+      }
+    }
     fs.writeFileSync(this.indexFile(), JSON.stringify(idx));
   }
 
@@ -75,8 +113,8 @@ class AnalysisCache {
   }
 
   clear() {
-    for (const f of fs.readdirSync(this.dir)) if (f.endsWith('.json.gz') || f === 'index.json') { try { fs.unlinkSync(path.join(this.dir, f)); } catch { /* ignore */ } }
+    for (const f of fs.readdirSync(this.dir)) if (f.endsWith('.json.gz') || f.endsWith('.batch.json') || f === 'index.json') { try { fs.unlinkSync(path.join(this.dir, f)); } catch { /* ignore */ } }
   }
 }
 
-module.exports = { AnalysisCache };
+module.exports = { AnalysisCache, batchSummary };
