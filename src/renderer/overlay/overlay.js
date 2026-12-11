@@ -4,15 +4,19 @@
 const $ = (id) => document.getElementById(id);
 
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
-const AFTERGLOW_SEC = 3;
 const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
 api.getState().then((st) => {
-  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis; O.sync = st.sync;
+  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
   applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; renderSummary(); });
-api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; renderSummary(); });
+api.on('player:loading', p => { O.loading = p; renderFrame(); });
+onPlayerSelection((analysis, sync) => {
+  O.sync = sync; O.analysis = analysis; O.loading = null; O.lastKey = null;
+  renderSummary();
+  renderFrame();
+});
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
@@ -46,6 +50,7 @@ function applySettings() {
 function applyDensity() {
   // 0 = everything, 1 = duel + speed only, 2 = chip only
   const vis = { duel: O.density < 2, speed: O.density < 2, keys: O.density < 2, summary: O.density === 0 };
+  lastFrameTick = undefined;
   for (const el of document.querySelectorAll('.w')) {
     const k = el.dataset.key;
     const userOn = !O.settings || !O.settings.widgets[k] || O.settings.widgets[k].visible !== false;
@@ -101,10 +106,31 @@ document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
+// Ease sub-tick corrections over successive display frames. A pause or seek
+// always takes effect at its confirmed position.
+let presentation = null;
+function projectedTick(view, now) {
+  const age = Math.max(0, now - view.start);
+  const remaining = Math.max(0, 1 - age / view.duration);
+  return view.tick + age * view.ticksPerMs + remaining * view.correction;
+}
 function nowTick() {
   const s = O.sync;
-  if (!s || s.anchorTick == null) return null;
-  return s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr() + (s.offsetTicks || 0);
+  if (s?.anchorTick == null) { presentation = null; return null; }
+  const now = performance.timeOrigin + performance.now();
+  if (presentation?.sync !== s) {
+    const ticksPerMs = s.rate * tr() / 1000;
+    const tick = s.anchorTick + (now - s.anchorTime) * ticksPerMs + (s.offsetTicks || 0);
+    let correction = 0;
+    if (ticksPerMs > 0 && presentation?.ticksPerMs > 0 &&
+        presentation.sync.generation === s.generation && presentation.sync.offsetTicks === s.offsetTicks) {
+      const error = projectedTick(presentation, now) - tick;
+      if (Math.abs(error) <= 2) correction = error;
+    }
+    const duration = ticksPerMs ? Math.max(160, 2 * Math.abs(correction) / ticksPerMs) : 1;
+    presentation = { sync: s, start: now, tick, ticksPerMs, duration, correction };
+  }
+  return projectedTick(presentation, now);
 }
 
 function roundAt(tick) {
@@ -147,19 +173,8 @@ function limitFor(weapon, scoped) {
   return (scoped && s[1] ? s[1] : s[0]) * 0.34;
 }
 
-// The duel card goes live CARD_LEAD_SEC before first contact; the duel's per-tick data
-// (startTick, several seconds earlier) feeds the graph and keys from further back.
-const CARD_LEAD_SEC = 2;
 function duelState(tick) {
-  const ds = (O.analysis && O.analysis.duels) || [];
-  let active = null, recent = null, next = null;
-  for (const d of ds) {
-    const cardStart = Math.max(d.startTick, d.firstContactTick - CARD_LEAD_SEC * tr());
-    if (tick >= cardStart && tick <= d.endTick) active = d;
-    else if (tick > d.endTick && tick <= d.endTick + AFTERGLOW_SEC * tr()) recent = d;
-    else if (cardStart > tick && !next) next = d;
-  }
-  return { active, recent, next };
+  return window.DemoSync.duelCardAt(O.analysis?.duels || [], tick, tr());
 }
 function traceDuelAt(tick) {
   for (const d of (O.analysis && O.analysis.duels) || []) if (tick >= d.startTick && tick <= d.endTick) return d;
@@ -171,8 +186,12 @@ function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
   if (!O.header) text = 'No demo loaded in DuelLens';
+  else if (s?.noCameraTarget) text = 'Waiting for a player in the CS2 camera';
+  else if (O.loading) text = 'Loading ' + (O.loading.name || 'player') + '…';
   else if (!O.analysis) text = 'Pick a player in DuelLens';
-  else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
+  else if (s?.awaitingSeek) text = 'Waiting for CS2 to confirm the seek';
+  else if (s?.netcon && tick == null) text = 'Waiting for the selected demo in CS2';
+  else if (!s || (!s.netcon && (s.gsiAge == null || s.gsiAge > 3000))) {
     if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
     else text = 'Waiting for CS2 · start the demo';
   } else {
@@ -416,19 +435,27 @@ function renderSummary() {
     <div class="s-row"><span>Median TTK</span><b>${F.ms(s.medianTimeToKillMs)}</b></div>`;
 }
 
-function frame() {
+let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
+function renderFrame() {
   const tick = nowTick();
-  renderChip(tick);
-  if (tick != null && O.analysis) {
+  if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
+  lastFrameSync = O.sync;
+  if (tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
+  lastNoTarget = O.sync?.noCameraTarget;
+  lastLoading = O.loading;
+  lastFrameTick = tick; lastFrameAnalysis = O.analysis;
+  if (tick != null && O.analysis && !O.loading && !O.sync?.noCameraTarget) {
     const st = duelState(tick);
     renderDuel(tick, st);
     renderSpeed(tick, st);
-  } else if (!O.analysis) {
-    $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {
-    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+    O.lastKey = null;
+    $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
-  setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
+  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
 }
-window.addEventListener('resize', applySettings);
-frame();
+window.addEventListener('resize', () => { lastFrameTick = undefined; applySettings(); });
+requestAnimationFrame(function frame() {
+  renderFrame();
+  requestAnimationFrame(frame);
+});

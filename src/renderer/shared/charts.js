@@ -129,8 +129,17 @@
       }
     }
     // playhead
-    let ph = null;
-    if (opts.playhead != null) ph = el('line', { x1: x(opts.playhead), x2: x(opts.playhead), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-width': 2 }, svg);
+    const ph = 'playhead' in opts ? el('line', { y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-width': 2 }, svg) : null;
+    function setPlayhead(tick) {
+      if (!ph) return;
+      const visible = tick != null && tick >= t0 && tick <= t1;
+      ph.setAttribute('visibility', visible ? 'visible' : 'hidden');
+      if (visible) {
+        ph.setAttribute('x1', x(tick));
+        ph.setAttribute('x2', x(tick));
+      }
+    }
+    setPlayhead(opts.playhead);
     // hover crosshair + tooltip
     if (opts.tooltip) {
       const cross = el('line', { y1: m.t, y2: H - m.b, stroke: 'var(--ink-2)', 'stroke-width': 1, visibility: 'hidden' }, svg);
@@ -150,7 +159,7 @@
         opts.onClick(Math.round(t0 + ((e.clientX - r.left - m.l) / (W - m.l - m.r)) * (t1 - t0)));
       });
     }
-    return { svg, x, width: W, setPlayhead: (t) => { if (ph) { ph.setAttribute('x1', x(t)); ph.setAttribute('x2', x(t)); } } };
+    return { svg, x, width: W, setPlayhead };
   }
 
   function tooltipHtml(p, shot, sec) {

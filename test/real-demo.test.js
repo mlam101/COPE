@@ -28,7 +28,8 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   const fs = require('fs'), os = require('os'), path = require('path');
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));
   const session = () => {
-    const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir } });
+    const selection = new Int32Array(new SharedArrayBuffer(4));
+    const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir, selection } });
     let id = 0; const pending = new Map(); const progress = [];
     w.on('message', (m) => { if (m.progress) return progress.push(m.progress.text); const p = pending.get(m.id); pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); });
     const ask = (msg) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); w.postMessage({ ...msg, id: i }); });
@@ -47,6 +48,10 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   const t0 = Date.now();
   const l2 = await s2.ask({ type: 'load', file });
   assert.equal(l2.fromDisk, true);
+  assert.ok(l2.details.some(d => d.player.steamid === sid && !('timeline' in d)));
+  const stale = await s2.ask({ type: 'timeline', steamid: sid, generation: 1 });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.timeline, undefined);
   const a2 = (await s2.ask({ type: 'analyze', steamid: sid })).analysis;
   const all2 = (await s2.ask({ type: 'analyzeAll' })).rows;
   const ms = Date.now() - t0;
@@ -56,7 +61,12 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   assert.ok(!s2.progress.some((t) => /Parsing|Analyzing/.test(t)), 'second session did not re-parse: ' + s2.progress.join(' | '));
   // another player's timeline was not saved yet: computed on demand (needs a parse), then saved too
   const other = all1.find((r) => r.steamid !== sid).steamid;
-  assert.ok((await s2.ask({ type: 'analyze', steamid: other })).analysis.timeline.length > 0);
+  const detail = await s2.ask({ type: 'playerDetails', steamid: other, generation: 0 });
+  assert.equal(detail.details.player.steamid, other);
+  assert.equal(detail.details.timeline, undefined);
+  const full = await s2.ask({ type: 'timeline', steamid: other, generation: 0 });
+  assert.ok(full.timeline.length > 0);
+  assert.ok(!s2.progress.some(t => /Parsing/.test(t)), 'movement should not require reparsing events');
   const recent = (await s2.ask({ type: 'recent' })).recent;
   assert.equal(recent[0].file, path.resolve(file));
   await s2.end();

@@ -1,17 +1,18 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'analysis', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
+const CHANNELS = ['demo:loaded', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
 
 contextBridge.exposeInMainWorld('api', {
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
-  getState: () => ipcRenderer.invoke('state:get'),
+  playerReady: (generation) => ipcRenderer.send('player:ready', generation),
+  getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
   setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
-  gotoTick: (tick, preRoll) => ipcRenderer.invoke('demo:goto', tick, preRoll),
+  gotoTick: (tick, preRoll, pauseAtTarget) => ipcRenderer.invoke('demo:goto', tick, preRoll, pauseAtTarget),
   demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
   nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),

@@ -3,6 +3,7 @@
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
 const { parentPort, workerData } = require('worker_threads');
+const fs = require('fs');
 const path = require('path');
 const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
 const { analyzePlayer } = require('../core/analyze');
@@ -27,8 +28,9 @@ function ensureParsed(demo) {
 }
 
 function timelineFor(demo, steamid) {
-  ensureParsed(demo);
-  return speedTimeline(demo.buffer, steamid, demo.raw.meta.lastTick, TIMELINE_EVERY, demo.raw.meta.buttonsProp || null, demo.raw.meta.tickrate || 64);
+  const meta = demo.header.meta;
+  demo.buffer ??= fs.readFileSync(demo.file);
+  return speedTimeline(demo.buffer, steamid, meta.lastTick, TIMELINE_EVERY, meta.buttonsProp, meta.tickrate || 64);
 }
 
 // Position lookups at shot ticks are shared by every player's analysis.
@@ -48,6 +50,23 @@ function saveNow(demo) {
   if (!disk) return;
   clearTimeout(demo.saveTimer); demo.saveTimer = null;
   disk.write(demo.file, { header: demo.header, players: Object.fromEntries(demo.cache), all: demo.all || null });
+}
+
+function playerAnalysis(demo, steamid, options) {
+  if (!demo.cache.has(steamid)) {
+    ensureParsed(demo);
+    demo.cache.set(steamid, { ...analyzePlayer(demo.raw, steamid, sharedTs(demo), options), timeline: null });
+  }
+  return demo.cache.get(steamid);
+}
+
+function detailsOf(analysis) {
+  const { timeline, ...details } = analysis;
+  return details;
+}
+
+function savedDetails(demo) {
+  return workerData?.selection ? Array.from(demo.cache.values(), detailsOf) : [];
 }
 
 function playersWithShots(raw) {
@@ -108,31 +127,37 @@ function batchDemo(file) {
   return { map: d.raw.meta.map, analyses, cached: false };
 }
 
-parentPort.on('message', (msg) => {
+parentPort.on('message', async (msg) => {
   const reply = (data) => parentPort.postMessage({ id: msg.id, ...data });
   try {
     if (msg.type === 'load') {
       const t0 = Date.now();
-      current = openDemo(msg.file);
-      reply({ ok: true, header: current.header, fromDisk: current.fromDisk, ms: Date.now() - t0 });
-    } else if (msg.type === 'analyze') {
+      const next = openDemo(msg.file);
+      current = next;
+      reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
+    } else if (['playerDetails', 'timeline', 'analyze'].includes(msg.type)) {
       if (!current) throw new Error('No demo loaded');
+      const superseded = () => msg.generation != null && msg.generation !== Atomics.load(workerData.selection, 0);
+      if (superseded()) return reply({ ok: true, stale: true });
+      const t0 = Date.now();
       const demo = current;
-      if (!demo.cache.has(msg.steamid)) {
-        const t0 = Date.now();
-        ensureParsed(demo);
-        const analysis = analyzePlayer(demo.raw, msg.steamid, sharedTs(demo), msg.options || {});
-        analysis.timeline = timelineFor(demo, msg.steamid);
-        analysis.ms = Date.now() - t0;
-        demo.cache.set(msg.steamid, analysis);
-        scheduleSave(demo);
+      const analysis = playerAnalysis(demo, msg.steamid, msg.options || {});
+      if (msg.type === 'playerDetails') {
+        scheduleSave(current);
+        return reply({ ok: true, details: detailsOf(analysis) });
       }
-      const cached = demo.cache.get(msg.steamid);
-      if (!cached.timeline) { cached.timeline = timelineFor(demo, msg.steamid); scheduleSave(demo); } // cached by analyzeAll without one
-      reply({ ok: true, analysis: cached });
+      if (superseded()) return reply({ ok: true, stale: true });
+      if (!analysis.timeline) {
+        analysis.timeline ??= timelineFor(demo, msg.steamid);
+        analysis.ms = Date.now() - t0;
+        scheduleSave(current);
+      }
+      if (superseded()) return reply({ ok: true, stale: true });
+      reply(msg.type === 'timeline' ? { ok: true, timeline: analysis.timeline } : { ok: true, analysis });
     } else if (msg.type === 'analyzeAll') {
       if (!current) throw new Error('No demo loaded');
-      analyzeAllStepwise(current).then((rows) => reply({ ok: true, rows }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
+      const demo = current;
+      analyzeAllStepwise(demo).then((rows) => reply({ ok: true, rows, details: savedDetails(demo) }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
     } else if (msg.type === 'recent') {
       reply({ ok: true, recent: disk ? disk.recent(msg.limit || 8) : [] });
     } else if (msg.type === 'clearCache') {

@@ -16,6 +16,7 @@
       <select id="playerSelect"></select>
     </label>
     <div class="spacer"></div>
+    <label class="chk" title="Follow the player and duel on screen"><input id="followCs2" type="checkbox" checked> Follow CS2</label>
     <div class="pills">
       <span class="pill" id="pillGsi" title="Game State Integration: keeps the overlay in sync with the demo you are watching">GSI</span>
       <span class="pill" id="pillNetcon" title="CS2 console link (launch option -netconport 2121): lets COPE jump the demo to a duel">Console</span>
@@ -192,11 +193,13 @@
     </form>
   </dialog>
 
+  <script src="../../core/sync.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
   <script src="../shared/spread.js"></script>
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
+  <script src="../shared/player-selection.js"></script>
   <script src="app.js"></script>
   <script src="views.js"></script>
   <script src="session.js"></script>
