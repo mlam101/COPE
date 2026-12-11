@@ -119,3 +119,13 @@ test('pro reference speed distributions line up with the COPE buckets', () => {
     }
   }
 });
+
+test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging marker', () => {
+  const { raw, tickSource } = match({ move: 'moving', shots: [{ dt: 0.15, hit: true }], enemyShots: [{ dt: 0.05, hit: true }] });
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.equal(a.hurtMarks.length, 1);
+  const [h] = a.hurtMarks;
+  assert.equal(h.attacker, raw.players.find((p) => p.steamid === 'a').name);
+  assert.ok(h.dmg > 0);
+  assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
+});

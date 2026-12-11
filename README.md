@@ -14,7 +14,7 @@ It has two surfaces:
 | | |
 |---|---|
 | **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD in the lower part of the screen (graph on the left, speed on the right), and a separate, see-through keys panel. Each duel's data starts 5 s before first contact, and jumping to a duel lands 4 s before contact so you see the run-up. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, the round timeline with a playhead, and playback controls. |
+| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD in the lower part of the screen (graph on the left, speed on the right), and a separate, see-through keys panel. Each duel's data starts 5 s before first contact, and jumping to a duel lands 4 s before contact so you see the run-up. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, a red ▼ wherever an enemy bullet hit you (with the speed it knocked off shaded when it slowed you down, i.e. tagging), and playback controls. Every box, and the status chip, can be dragged by its ⠿ handle at any time; double-click a handle, or use *Reset to default* (⚙ or edit mode), to put boxes back. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
@@ -52,7 +52,7 @@ Press Ctrl+Shift+O to enable overlay. It is only drawn while CS2 is the active w
 | Ctrl+Shift+R | replay current duel |
 | Ctrl+Shift+↑ / ↓ | nudge sync ±0.25 s |
 | Ctrl+Shift+H | cycle overlay detail: full → duel + speed → off |
-| Ctrl+Shift+E | edit overlay layout (drag panels; positions are saved) |
+| Ctrl+Shift+E | edit overlay layout (drag whole panels, reset to default; positions are saved) |
 
 
 Headless use:

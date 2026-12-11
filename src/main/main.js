@@ -12,12 +12,13 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
-  layout: 4, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
+  layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: true },  // null = right edge
+    chip: { x: null, y: null, visible: true },    // null = top-left corner
   },
 };
 let settings = DEFAULT_SETTINGS;
@@ -34,7 +35,9 @@ function loadSettings() {
       if (saved.widgets) { delete saved.widgets.speed; delete saved.widgets.keys; }
       if (saved.preRollSec === 2) saved.preRollSec = 4;
     }
-    saved.layout = 4;
+    // layout 5 removed the timeline and moved the HUD higher
+    if ((saved.layout || 1) < 5 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.keys; }
+    saved.layout = 5;
     settings = deepMerge(DEFAULT_SETTINGS, saved);
   } catch { settings = structuredClone(DEFAULT_SETTINGS); }
 }
@@ -303,6 +306,14 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   return { ok: !!sent, tick: t };
 });
 ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
+// every overlay box back to its default spot (or just one: key)
+ipcMain.handle('overlay:resetLayout', (_e, key) => {
+  const keys = key ? [key] : Object.keys(DEFAULT_SETTINGS.widgets);
+  const widgets = {};
+  for (const k of keys) if (DEFAULT_SETTINGS.widgets[k]) widgets[k] = { x: DEFAULT_SETTINGS.widgets[k].x, y: DEFAULT_SETTINGS.widgets[k].y };
+  settings = deepMerge(settings, { widgets }); saveSettings(); broadcast('settings', settings);
+  return settings;
+});
 ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
