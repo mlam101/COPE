@@ -212,11 +212,11 @@ function renderDuel(tick, st) {
     <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
     <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
     <div class="d-wp"><span>${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</span><span>${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</span></div>
-    <div class="shots">${shown.map((s) => s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
+    <div class="shots">${shown.map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
     <div class="d-stats">
       <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
       <div class="st"><span>Accuracy</span><b>${shown.length ? Math.round((hits / shown.length) * 100) + '%' : '–'}</b></div>
-      <div class="st"><span>1st shot spd</span><b class="${fsShown ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown ? Math.round(s0.speed) : '–'}</b></div>
+      <div class="st"><span>1st shot spd</span><b class="${fsShown && s0.speed != null ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown && s0.speed != null ? Math.round(s0.speed) : '–'}</b></div>
       <div class="st"><span>Movement</span><b class="${fsShown && d.counterStrafe === 'moving' ? 'bad' : fsShown && d.counterStrafe === 'counter-strafed' ? 'good' : ''}" style="font-size:12px">${fsShown && d.counterStrafe ? F.csLabel[d.counterStrafe] : '–'}</b></div>
       <div class="st"><span>Dmg dealt</span><b id="liveDmg">–</b></div>
       <div class="st"><span>${resolved && d.timeToKillMs != null ? 'TTK' : 'Elapsed'}</span><b id="liveT">–</b></div>
@@ -245,7 +245,7 @@ function renderSpeed(tick, st) {
   const max = 260;
   if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = '–'; $('spdState').className = 'spd-state'; return; }
   const sp = Math.round(cur.speed);
-  $('spdVal').textContent = cur.dead ? '–' : sp;
+  $('spdVal').textContent = cur.dead || cur.speed == null ? '–' : sp;
   const limit = cur.limit;
   $('gZone').style.width = limit ? (limit / max) * 100 + '%' : '0';
   $('gLimit').style.left = limit ? (limit / max) * 100 + '%' : '-10px';
@@ -253,6 +253,7 @@ function renderSpeed(tick, st) {
   fill.style.width = Math.min(100, (sp / max) * 100) + '%';
   let state = 'mov', label = '✕ MOVING';
   if (cur.dead) { state = ''; label = 'DEAD'; }
+  else if (cur.speed == null) { state = ''; label = 'UNKNOWN SPEED'; }
   else if (limit == null) { state = ''; label = 'NO GUN'; }
   else if (sp <= limit) {
     state = 'acc'; label = '✔ ACCURATE';
@@ -333,17 +334,21 @@ function renderSpeed(tick, st) {
   let last = null;
   for (const f of O.analysis.fireMarks || []) {
     if (f.tick < t0 || f.tick > t1) continue;
-    const p = at(f.tick); if (!p) continue;
     const ds = duelShot.get(f.tick);
-    const accurate = ds ? ds.accurate : p.limit != null && p.speed <= p.limit;
-    const x = X(f.tick), y = Y(p.speed), col = f.hit ? COL.hit : COL.miss;
+    if (f.speed == null || f.limit == null) {
+      const x = X(f.tick), y = m.t + 6;
+      sctx.textAlign = 'center'; sctx.fillStyle = COL.ink; sctx.fillText('?', x, y + 4);
+      continue;
+    }
+    const accurate = f.speed <= f.limit;
+    const x = X(f.tick), y = Y(f.speed), col = f.hit ? COL.hit : COL.miss;
     // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
     sctx.fillStyle = 'rgba(255,255,255,.18)'; sctx.fillRect(Math.round(x) - 0.5, y + 6, 1, Math.max(0, Y(0) - y - 6));
     sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
     if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
     else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
     if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
-    last = { x, y, accurate, ds, p };
+    last = { x, y, accurate, ds, p: f };
   }
   if (last) {
     const t = last.accurate ? (last.ds && last.ds.accurateForMs != null ? `+${last.ds.accurateForMs} ms` : '') : `+${Math.round(last.p.speed - (last.p.limit || 0))} u/s over`;

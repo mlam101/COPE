@@ -10,6 +10,7 @@ const COLUMNS = [
   ['won', 'Won', 'n', 'Duels the player won (killed the opponent; trades count as half)'],
   ['winPct', 'Win %', 'p', 'Won / decided duels'],
   ['shotsFired', 'Shots fired', 'n', 'Gun shots fired during duels'],
+  ['unknownSpeedShots', 'Unknown speed', 'n', 'Shots excluded from movement statistics'],
   ['shotsHit', 'Shots hit', 'n', 'Shots that damaged the duel opponent'],
   ['shotsMissed', 'Shots missed', 'n', ''],
   ['hitPct', 'Hit %', 'p', 'Shots hit / shots fired'],
@@ -56,11 +57,12 @@ function countersFromDuels(duels, filter = 'all', tickrate = 64) {
     for (const s of d.shots) {
       c.shotsFired++;
       if (s.hit) c.shotsHit++;
+      if (s.speedRatio == null) continue;
       c.speedHist[Math.max(0, Math.min(9, Math.floor((s.speedRatio || 0) * 10)))]++;
       c.shotSpeedDist[distBucket(s.speedRatio)]++;
       if (s.accurate) { c.accurate++; if (s.taggedSlowdown) c.tagged++; } else { c.inaccurate++; if (s.hit) c.inaccurateHit++; }
     }
-    if (d.shots.length) {
+    if (d.shots.length && d.shots[0].speed != null) {
       c.firstShots++;
       c.firstSpeedDist[distBucket(d.shots[0].speedRatio)]++;
       if (!d.shots[0].accurate) c.firstInaccurate++;
@@ -97,7 +99,8 @@ function rates(c) {
   return {
     duels: c.duels, won: c.won, winPct: r(c.won, c.decided),
     shotsFired: c.shotsFired, shotsHit: c.shotsHit, shotsMissed: c.shotsFired - c.shotsHit, hitPct: r(c.shotsHit, c.shotsFired),
-    inaccuratePct: r(c.inaccurate, c.shotsFired), inaccurateHitPct: r(c.inaccurateHit, c.inaccurate),
+    unknownSpeedShots: c.shotsFired - c.accurate - c.inaccurate,
+    inaccuratePct: r(c.inaccurate, c.accurate + c.inaccurate), inaccurateHitPct: r(c.inaccurateHit, c.inaccurate),
     firstShotInaccuratePct: r(c.firstInaccurate, c.firstShots),
     firstShotSpeedAvg: c.firstShots ? c.firstSpeedSum / c.firstShots : null,
     firstShotStoppedPct: r(c.firstStopped, c.firstShots),
