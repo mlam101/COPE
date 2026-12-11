@@ -13,6 +13,7 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
+  softwareRendering: false,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
@@ -48,6 +49,10 @@ function deepMerge(a, b) {
   for (const k of Object.keys(b || {})) o[k] = k in a ? deepMerge(a[k], b[k]) : b[k];
   return o;
 }
+
+// Electron selects its compositor before the first window is created.
+loadSettings();
+if (settings.softwareRendering === true) app.disableHardwareAcceleration();
 
 // ---------------------------------------------------------------- session
 // Where the user left off, restored on the next start: the open demo and its player
@@ -349,7 +354,6 @@ ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shel
 
 // --------------------------------------------------------------- lifecycle
 app.whenReady().then(() => {
-  loadSettings();
   loadSession();
   createDashboard();
   createOverlay();
