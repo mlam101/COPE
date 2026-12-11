@@ -1,0 +1,21 @@
+diff --git a/src/parser/src/parse_demo.rs b/src/parser/src/parse_demo.rs
+index 9bd260a..8e0b637 100644
+--- a/src/parser/src/parse_demo.rs
++++ b/src/parser/src/parse_demo.rs
+@@ -91,7 +91,15 @@ impl<'a> Parser<'a> {
+             && !(self.parsing_mode == ParsingMode::ForceSingleThreaded)
+             || self.parsing_mode == ParsingMode::ForceMultiThreaded
+         {
+-            return self.second_pass_multi_threaded(demo_bytes, first_pass_output);
++            // Snapshot boundaries in some SourceTV recordings need the earlier entity state.
++            match self.second_pass_multi_threaded(demo_bytes, first_pass_output.clone()) {
++                Err(_chunk_error)
++                    if self.parsing_mode == ParsingMode::Normal =>
++                {
++                    self.second_pass_single_threaded(demo_bytes, first_pass_output)
++                }
++                result => result,
++            }
+         } else {
+             self.second_pass_single_threaded(demo_bytes, first_pass_output)
+         }

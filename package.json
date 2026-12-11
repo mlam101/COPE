@@ -24,7 +24,8 @@
     "productName": "DuelLens",
     "asar": {
       "unpack": [
-        "node_modules/@laihoe/**"
+        "node_modules/@laihoe/**",
+        "src/native/*.node"
       ]
     },
     "fileOptions": {
