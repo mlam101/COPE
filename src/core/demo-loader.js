@@ -30,8 +30,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 }
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
-function loadDemo(file) {
-  const buf = fs.readFileSync(file); // parse from memory once, reuse for every pass
+function loadDemo(file, buf = fs.readFileSync(file)) {
   const header = dp().parseHeader(buf) || {};
   const playerInfo = dp().parsePlayerInfo(buf) || [];
 
@@ -146,6 +145,16 @@ function findButtonsProp(buf, probeTicks) {
  * alongside every t and compute the one-tick velocity ourselves.
  */
 const MAX_PLAUSIBLE_SPEED = 600; // u/s; more than this between two ticks is a teleport or respawn
+function velocityBetween(previous, current, tickrate) {
+  if (!previous || ![previous.X, previous.Y, previous.Z, current.X, current.Y, current.Z].every(Number.isFinite)) {
+    return [null, null, null];
+  }
+  const vx = (current.X - previous.X) * tickrate;
+  const vy = (current.Y - previous.Y) * tickrate;
+  const vz = (current.Z - previous.Z) * tickrate;
+  return Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED ? [null, null, null] : [vx, vy, vz];
+}
+
 function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   const want = new Set(ticks);
   const all = [...new Set(ticks.flatMap((t) => (t > 0 ? [t - 1, t] : [t])))].sort((a, b) => a - b);
@@ -158,11 +167,7 @@ function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   for (const [key, r] of byKey) {
     if (!want.has(r.tick)) continue;
     const prev = byKey.get(sid(r.steamid) + '|' + (r.tick - 1));
-    let vx = 0, vy = 0, vz = 0;
-    if (prev && prev.X != null && r.X != null) {
-      vx = (r.X - prev.X) * tickrate; vy = (r.Y - prev.Y) * tickrate; vz = ((r.Z ?? 0) - (prev.Z ?? 0)) * tickrate;
-      if (Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED) vx = vy = vz = 0;
-    }
+    const [vx, vy, vz] = velocityBetween(prev, r, tickrate);
     r.velocity_X = vx; r.velocity_Y = vy; r.velocity_Z = vz;
     out.push(r);
   }
@@ -186,24 +191,68 @@ function makeTickSource(buf, buttonsProp, tickrate = 64) {
   };
 }
 
-/** Low-rate speed timeline of one player for the whole match (overlay gauge). */
+/** Per-tick speed and input timeline of one player for the whole match (overlay gauge). */
 /**
  * One compact row per sampled tick for the overlay's always-on HUD:
  * [tick, speed, alive, weapon, scoped, lateral speed (+ = left/A), crouched, airborne, walking, buttons]
  */
-const TIMELINE_EVERY = 2;
+const TIMELINE_EVERY = 1;
 function timelineRow(t, s) {
-  if (!s) return [t, 0, 0, null, 0, 0, 0, 0, 0, null];
+  if (!s) return [t, null, 0, null, 0, null, 0, 0, 0, null];
   const yr = ((s.yaw || 0) * Math.PI) / 180;
-  const lat = -(s.vx || 0) * Math.sin(yr) + (s.vy || 0) * Math.cos(yr);
-  return [t, Math.round(Math.hypot(s.vx || 0, s.vy || 0)), s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
-    Math.round(lat), (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
+  const known = Number.isFinite(s.vx) && Number.isFinite(s.vy);
+  const lat = known ? Math.round(-s.vx * Math.sin(yr) + s.vy * Math.cos(yr)) : null;
+  return [t, known ? Math.round(Math.hypot(s.vx, s.vy)) : null, s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
+    lat, (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
-function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
-  const ticks = [];
-  for (let t = 0; t <= lastTick; t += every) ticks.push(t);
-  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', ...(buttonsProp ? [buttonsProp] : [])];
-  return parseWithVelocity(buf, props, ticks, [steamid], tickrate).map((r) => { if (buttonsProp) r.buttons = r[buttonsProp]; return timelineRow(r.tick, normState(r)); });
+function movementColumns(buf, ids, ticks, buttonsProp, withHealth = false) {
+  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', 'X', 'Y', 'Z', ...(buttonsProp ? [buttonsProp] : [])];
+  if (withHealth) props.push('health');
+  return dp().parseTicks(buf, props, ticks, ids, true, true) || {};
 }
 
-module.exports = { loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };
+// Ask the parser for columns grouped by player. A small group shares one scan
+// of the recording and avoids allocating a JS object for every native sample.
+function speedTimelines(buf, ids, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
+  const timelines = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return timelines;
+  const previous = new Map();
+  const span = Math.min(240000, Math.floor(540000 / ids.length));
+  for (let start = 0; start <= lastTick; start += span) {
+    const end = Math.min(start + span - 1, lastTick);
+    const ticks = lastTick < span ? null : Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    const groups = movementColumns(buf, ids, ticks, buttonsProp);
+    for (const id of ids) {
+      const col = groups[id];
+      if (!col?.tick?.length) continue;
+      const times = col.tick;
+      // Preserve the last sample at each tick, including after a demo restart.
+      const indices = times.some((t, i) => i && t < times[i - 1])
+        ? Array.from(times.keys()).sort((a, b) => times[a] - times[b]) : null;
+      let prev = previous.get(id);
+      const rows = timelines.get(id);
+      for (let n = 0; n < times.length; n++) {
+        const i = indices ? indices[n] : n, tick = times[i];
+        if (tick < start || tick > end || times[indices ? indices[n + 1] : n + 1] === tick) continue;
+        const pos = { tick, X: col.X?.[i], Y: col.Y?.[i], Z: col.Z?.[i] };
+        if (tick % every === 0) {
+          const [vx, vy] = velocityBetween(prev?.tick === tick - 1 ? prev : null, pos, tickrate);
+          rows.push(timelineRow(tick, {
+            vx, vy, yaw: col.yaw?.[i], alive: col.is_alive?.[i], weapon: col.active_weapon_name?.[i],
+            scoped: col.is_scoped?.[i], duck: col.duck_amount?.[i], airborne: col.is_airborne?.[i],
+            walking: col.is_walking?.[i], buttons: buttonsProp ? col[buttonsProp]?.[i] : null,
+          }));
+        }
+        prev = pos;
+      }
+      previous.set(id, prev);
+    }
+  }
+  return timelines;
+}
+
+function speedTimeline(buf, steamid, ...args) {
+  return speedTimelines(buf, [steamid], ...args).get(steamid);
+}
+
+module.exports = { movementColumns, velocityBetween, loadDemo, buildRounds, speedTimeline, speedTimelines, timelineRow, TIMELINE_EVERY, TICK_PROPS };
