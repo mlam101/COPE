@@ -80,6 +80,7 @@ async function runAll() {
   renderAll();
 }
 function renderAll() {
+  renderSpeedDist('all');
   if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? 'Analyzing every player…' : S.header ? 'Analyzing every player…' : 'Load a demo first.'; return; }
   $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b>: rifles + Deagle, bullets in the 2 s before each kill' : 'all duels, all guns'} · click a row to open that player's duels`;
   copeTable($('allTable'), V.allRows, V.allSort, {
@@ -160,47 +161,72 @@ function bulletsGrid(r) {
   for (let i = 0; i < 100; i++) cells += `<i class="${i < lucky ? 'b-lucky' : i < running ? 'b-run' : 'b-acc'}"></i>`;
   return { cells, running, lucky };
 }
-// one colour per line, groups first, then picked players
-const LINE_COLORS = ['#f2c94c', '#5b8def', '#1fb89a', '#e76624', '#c06bd8', '#e85d75', '#9bd14b', '#98a2b3', '#4dd0e1', '#ffab91'];
-const playerKey = (p) => `${p.group}|${p.steamid}`;
-V.sd = { players: [], showGroups: true }; // picked player keys for the speed-distribution chart
-function renderSpeedDist(groups, rk) {
-  const B = V.batch;
-  const byKey = new Map(B.players.map((p) => [playerKey(p), p]));
-  V.sd.players = V.sd.players.filter((k) => byKey.has(k)); // drop players that are no longer in the results
+// ------------------------------------------------------------- speed-distribution card
+// One card per tab ("batch": groups + players of many demos, "all": players of the loaded demo).
+// Lines: groups (batch only), players picked from the dropdown or the table, and reference sets
+// (donk, CS2 Pro, FACEIT levels...) from shared/pro-speed-reference.js, drawn dashed.
+const LINE_COLORS = ['#f2c94c', '#5b8def', '#1fb89a', '#e76624', '#c06bd8', '#e85d75', '#9bd14b', '#4dd0e1', '#ffab91', '#b39ddb'];
+const REF_COLORS = { donk: '#ff4d6d', 'cs2-pro': '#ffffff', karrigan: '#a0a0ff', 'faceit-challenger': '#ffb74d', 'faceit-10': '#81c784', 'faceit-6-9': '#64b5f6', 'faceit-3-5': '#90a4ae', 'csgo-pro': '#ce93d8', 'csgo-2750': '#bcaaa4' };
+const REF = (window.ProSpeedRef && window.ProSpeedRef.sets) || [];
+const playerKey = (p) => `${p.group || ''}|${p.steamid}`;
+V.sd = {
+  batch: { players: [], showGroups: true, refs: ['donk', 'cs2-pro'] },
+  all: { players: [], showGroups: false, refs: ['donk', 'cs2-pro'] },
+};
+const SD_CARD = { batch: 'speedDistCard', all: 'speedDistCardAll' };
+function renderSpeedDist(where) {
+  const card = $(SD_CARD[where]);
+  const st = V.sd[where], rk = V.rules;
+  const rows = where === 'batch' ? (V.batch ? V.batch.players : []) : (V.allRows || []);
+  const groups = where === 'batch' && V.batch ? [...V.batch.groups].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : [];
+  if (!rows.length) { card.hidden = true; return; }
+  card.hidden = false;
+  const byKey = new Map(rows.map((p) => [playerKey(p), p]));
+  st.players = st.players.filter((k) => byKey.has(k)); // drop players no longer in the results
   const multiGroup = groups.length > 1;
-  const lines = [
-    ...(V.sd.showGroups ? groups.map((g) => ({ name: g.name, stats: g[rk], kind: 'group' })) : []),
-    ...V.sd.players.map((k) => { const p = byKey.get(k); return { name: multiGroup ? `${p.name} (${p.group})` : p.name, stats: p[rk], kind: 'player', key: k }; }),
+  const own = [
+    ...(st.showGroups ? groups.map((g) => ({ name: g.name, stats: g[rk], kind: 'group' })) : []),
+    ...st.players.map((k) => { const p = byKey.get(k); return { name: multiGroup ? `${p.name} (${p.group})` : p.name, stats: p[rk], kind: 'player', key: k }; }),
   ].map((l, i) => ({ ...l, color: LINE_COLORS[i % LINE_COLORS.length] }));
-  const picked = new Set(V.sd.players);
-  const options = [...B.players].filter((p) => !picked.has(playerKey(p)))
+  const refs = REF.filter((r) => st.refs.includes(r.id)).map((r) => ({ name: r.name, kind: 'ref', id: r.id, color: REF_COLORS[r.id] || '#ccc', dash: true, first: r.first, every: r.every }));
+  const lines = [...own, ...refs];
+  const picked = new Set(st.players);
+  const options = [...rows].filter((p) => !picked.has(playerKey(p)))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-    .map((p) => `<option value="${F.esc(playerKey(p))}">${F.esc(p.name)}${multiGroup ? ' · ' + F.esc(p.group) : ''} · ${p[rk].shotsFired || 0} shots</option>`).join('');
-  const legend = `<div class="legend">${lines.map((l) => `<span${l.kind === 'player' ? ' class="sd-chip"' : ''}><i style="background:${l.color}"></i>${F.esc(l.name)}${l.kind === 'player' ? ` <button class="link sd-rm" data-rm="${F.esc(l.key)}" title="Remove this player">✕</button>` : ''}</span>`).join('') || '<span class="dim">Pick a player or show the groups.</span>'}</div>`;
-  $('speedDistCard').innerHTML = `<div class="card-head"><h2>Speed when the bullet left the gun</h2>
-      <div class="filters"><select id="sdAdd"><option value="">Add player…</option>${options}</select>
-      <label class="chk"><input type="checkbox" id="sdGroups"${V.sd.showGroups ? ' checked' : ''}> Groups</label>
-      ${V.sd.players.length ? '<button class="btn small" id="sdClear">Clear players</button>' : ''}</div></div>
-    <p class="hint">Share of bullets per 5% of the weapon's top speed · shaded = running · add players to compare them with each other or with the groups.</p>
-    ${legend}
-    <div class="speed-dist"><div><div class="sd-title">First bullet</div><div id="sdFirst" class="chart-box"></div></div>
-    <div><div class="sd-title">Every bullet</div><div id="sdEvery" class="chart-box"></div></div></div>`;
-  const redraw = () => renderSpeedDist(groups, rk);
-  $('sdAdd').onchange = (e) => { if (e.target.value) { V.sd.players.push(e.target.value); redraw(); } };
-  $('sdGroups').onchange = (e) => { V.sd.showGroups = e.target.checked; redraw(); };
-  if ($('sdClear')) $('sdClear').onclick = () => { V.sd.players = []; redraw(); };
-  $('speedDistCard').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { V.sd.players = V.sd.players.filter((k) => k !== b.dataset.rm); redraw(); }));
+    .map((p) => `<option value="${F.esc(playerKey(p))}">${F.esc(p.name)}${multiGroup ? ' · ' + F.esc(p.group) : ''} · ${(p[rk] && p[rk].shotsFired) || 0} shots</option>`).join('');
+  const chip = (l) => `<span class="sd-chip${l.kind === 'group' ? ' sd-group' : ''}"><i class="${l.dash ? 'sd-dash' : ''}" style="background:${l.color}"></i>${F.esc(l.name)}${l.kind === 'player' ? ` <button class="link sd-rm" data-rm="${F.esc(l.key)}" title="Remove">✕</button>` : l.kind === 'ref' ? ` <button class="link sd-rm" data-rmref="${l.id}" title="Remove">✕</button>` : ''}</span>`;
+  const refBoxes = REF.map((r) => `<label class="chk"><input type="checkbox" data-ref="${r.id}"${st.refs.includes(r.id) ? ' checked' : ''}> ${F.esc(r.name)}</label>`).join('');
+  card.innerHTML = `<div class="card-head"><h2>Speed when the bullet left the gun</h2>
+      <div class="filters"><select class="sd-add"><option value="">Add player…</option>${options}</select>
+      ${groups.length ? `<label class="chk"><input type="checkbox" class="sd-groups"${st.showGroups ? ' checked' : ''}> Groups</label>` : ''}
+      ${st.players.length ? '<button class="btn small sd-clear">Clear players</button>' : ''}</div></div>
+    <p class="hint">Share of bullets per 5% of the weapon's top speed · shaded = running · pick players${groups.length ? ' or groups' : ''} and compare them with pros (dashed).</p>
+    <details class="sd-refs"><summary>Compare with pros &amp; skill groups</summary><div class="sd-ref-list">${refBoxes}</div>
+      <div class="hint">Reference data: <a href="#" class="sd-src">pirateswap.com/data-jeff</a> (917 CS2 maps; rifles + Deagle, 2 s before each kill).${rk === 'cope' ? '' : ' <b>Turn on COPE rules</b> for a like-for-like comparison.'}</div></details>
+    <div class="legend">${lines.map(chip).join('') || '<span class="dim">Add a player above, or click one in the table.</span>'}</div>
+    <div class="speed-dist"><div><div class="sd-title">First bullet</div><div class="chart-box sd-first"></div></div>
+    <div><div class="sd-title">Every bullet</div><div class="chart-box sd-every"></div></div></div>`;
+  const redraw = () => renderSpeedDist(where);
+  card.querySelector('.sd-add').onchange = (e) => { if (e.target.value) { st.players.push(e.target.value); redraw(); } };
+  const g = card.querySelector('.sd-groups'); if (g) g.onchange = (e) => { st.showGroups = e.target.checked; redraw(); };
+  const c = card.querySelector('.sd-clear'); if (c) c.onclick = () => { st.players = []; redraw(); };
+  card.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { st.players = st.players.filter((k) => k !== b.dataset.rm); redraw(); }));
+  card.querySelectorAll('[data-rmref]').forEach((b) => (b.onclick = () => { st.refs = st.refs.filter((id) => id !== b.dataset.rmref); redraw(); }));
+  card.querySelectorAll('[data-ref]').forEach((b) => (b.onchange = () => { st.refs = b.checked ? [...st.refs, b.dataset.ref] : st.refs.filter((id) => id !== b.dataset.ref); redraw(); }));
+  card.querySelector('.sd-src').onclick = (e) => { e.preventDefault(); if (api.openExternal) api.openExternal(window.ProSpeedRef.source); else window.open(window.ProSpeedRef.source); };
+  if (st.refsOpen) card.querySelector('.sd-refs').open = true;
+  card.querySelector('.sd-refs').ontoggle = (e) => { st.refsOpen = e.target.open; };
+  const series = (key, refKey) => lines.map((l) => ({ name: l.name, color: l.color, dash: l.dash, values: l.kind === 'ref' ? l[refKey] : l.stats && l.stats[key] }));
   requestAnimationFrame(() => {
-    Charts.speedDistribution($('sdFirst'), { series: lines.map((l) => ({ name: l.name, color: l.color, values: l.stats.firstSpeedDist })), tooltip: tip, label: 'Speed when the first bullet of a duel left the gun' });
-    Charts.speedDistribution($('sdEvery'), { series: lines.map((l) => ({ name: l.name, color: l.color, values: l.stats.shotSpeedDist })), tooltip: tip, label: 'Speed when each bullet left the gun' });
+    Charts.speedDistribution(card.querySelector('.sd-first'), { series: series('firstSpeedDist', 'first'), tooltip: tip, label: 'Speed when the first bullet of a duel left the gun' });
+    Charts.speedDistribution(card.querySelector('.sd-every'), { series: series('shotSpeedDist', 'every'), tooltip: tip, label: 'Speed when each bullet left the gun' });
   });
 }
-// add a player's lines from the players table (click a row)
+// add a player's lines from a players table (click a row in Many demos)
 function addSpeedDistPlayer(row) {
-  const k = playerKey(row);
-  if (!V.sd.players.includes(k)) V.sd.players.push(k);
-  renderBatch();
+  const k = playerKey(row), st = V.sd.batch;
+  if (!st.players.includes(k)) st.players.push(k);
+  renderSpeedDist('batch');
   $('speedDistCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function renderBatch() {
@@ -214,7 +240,7 @@ function renderBatch() {
     (errs.length ? `<div class="card gm wide errs"><div class="gm-title">${errs.length} demo${errs.length > 1 ? 's' : ''} could not be read</div>${errs.map((d) => `<div class="dim">${F.esc(base(d.file))}: ${F.esc(d.error)}</div>`).join('')}</div>` : '');
   GROUP_METRICS.forEach((m, i) => hbars($('gm' + i), groups.map((g) => ({ name: g.name, value: g[rk][m.k], n: g.demos })), m.kind === 'p' ? 'p' : 'ms'));
   requestAnimationFrame(() => groups.forEach((g, i) => speedHistChart($('gh' + i), g[rk].speedHist || [])));
-  renderSpeedDist(groups, rk);
+  renderSpeedDist('batch');
   $('bulletsCard').innerHTML = `<div class="card-head"><h2>100 bullets</h2><div class="legend"><span><i class="b-acc"></i>fired at accurate speed</span><span><i class="b-run"></i>fired while running, no damage</span><span><i class="b-lucky"></i>fired while running, did damage</span></div></div>
     <div class="bullets">${groups.map((g) => { const b = bulletsGrid(g[rk]); return `<div class="bgroup"><div class="hist-name">${F.esc(g.name)}</div><div class="bgrid">${b.cells}</div><div class="bcap"><b>${b.running}</b> fired while running · <b>${b.lucky}</b> did damage</div></div>`; }).join('')}</div>`;
   renderBatchTable();

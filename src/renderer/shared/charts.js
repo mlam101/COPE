@@ -232,8 +232,8 @@
     // lines
     for (const s of series) {
       const d = s.values.map((v, i) => (i ? 'L' : 'M') + x(mid(i)).toFixed(1) + ',' + y(v).toFixed(1)).join('');
-      el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
-      s.values.forEach((v, i) => el('circle', { cx: x(mid(i)), cy: y(v), r: 2.6, fill: s.color }, svg));
+      el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': s.dash ? 1.6 : 2, 'stroke-linejoin': 'round', 'stroke-dasharray': s.dash ? '6 4' : null, opacity: s.dash ? 0.9 : 1 }, svg);
+      if (!s.dash) s.values.forEach((v, i) => el('circle', { cx: x(mid(i)), cy: y(v), r: 2.6, fill: s.color }, svg));
     }
     // hover: one bucket, every series
     if (opts.tooltip) {
