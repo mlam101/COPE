@@ -63,6 +63,10 @@ node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.js
 ```
 
 
+## Bookmarks and visible panels
+
+In the dashboard, open **Bookmarks** to save a name and a playback speed, or use **☰ → Bookmark this moment** when the optional panel menu is installed. COPE records the current CS2 tick and spectated player. When the game was already paused as COPE started, choose a speed in the dashboard if you want to restore a specific one. An unknown speed is displayed as **Keep speed**. Open a bookmark while CS2 is playing a demo or reporting its main menu. COPE checks the recording, seeks, pauses at the bookmarked tick, and verifies the camera before presenting the player's data. CS2 needs access to its original recording and COPE needs access to the saved local demo.
+
 ## How the overlay stays in sync
 
 With the CS2 console connection enabled, COPE reads the active demo filename and tick four times per second. Use the same demo filename in COPE and CS2. During a seek the overlay waits for the destination tick, or for CS2 to finish the requested jump and report its new position. A missing reply, a different file or closed playback clears the playhead. If the console uses a password, set `COPE_NETCON_PASSWORD` in the environment before launching COPE.

@@ -4,6 +4,10 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const CHANNELS = ['demo:loaded', 'analysis', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
 
 contextBridge.exposeInMainWorld('api', {
+  addBookmark: (name, rate) => ipcRenderer.invoke('bookmarks:add', name, rate),
+  openBookmark: id => ipcRenderer.invoke('bookmarks:open', id),
+  listBookmarks: () => ipcRenderer.invoke('bookmarks:list'),
+  removeBookmark: id => ipcRenderer.invoke('bookmarks:remove', id),
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),

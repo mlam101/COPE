@@ -249,3 +249,10 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 .sd-refs { margin: 4px 0 8px; }
 .sd-refs summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
 .sd-ref-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; }
+
+.bookmark-form, #bookmarkList li { display: flex; align-items: center; gap: 8px; }
+#bookmarks { width: min(620px, 90vw); }
+#bookmarkList { list-style: none; padding: 0; max-height: 45vh; overflow: auto; }
+#bookmarkList li { margin: 6px 0; }
+#bookmarkList .open-mark { flex: 1; text-align: left; }
+#bookmarkNotice { margin-top: 8px; }
