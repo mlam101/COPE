@@ -53,6 +53,14 @@ api.on('status', (s) => {
   el.className = 'statusbar' + (s.busy ? ' busy' : '') + (s.error ? ' error' : '');
   el.textContent = s.error || s.text || '';
 });
+function showPreparation(p) {
+  const label = $('timelineProgress');
+  label.hidden = !p;
+  if (!p) return;
+  label.textContent = p.error ? 'Movement preparation interrupted' :
+    `Movement ready · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} failed` : '');
+}
+api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
 api.on('analysis', (a) => onAnalysis(a));
 api.on('sync', (s) => onSync(s));
@@ -74,11 +82,13 @@ api.getState().then((st) => {
   S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
   if (st.header) onHeader(st.header);
+  showPreparation(st.preparation);
   if (st.analysis) onAnalysis(st.analysis);
   onSync(st.sync);
 });
 
 function onHeader(h) {
+  showPreparation(null);
   S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');

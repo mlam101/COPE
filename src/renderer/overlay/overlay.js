@@ -4,6 +4,7 @@
 const $ = (id) => document.getElementById(id);
 
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const pageReaders = new WeakMap();
 const AFTERGLOW_SEC = 3;
 const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
@@ -114,23 +115,29 @@ function roundAt(tick) {
   return r;
 }
 
+function movementRow(tl, t) {
+  if (!tl?.length) return null;
+  if (tl.pages) {
+    if (!pageReaders.has(tl)) pageReaders.set(tl, MovementPages.reader(tl));
+    return pageReaders.get(tl)(t);
+  }
+  let lo = 0, hi = tl.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= t) lo = m; else hi = m - 1; }
+  return tl[lo][0] === t ? tl[lo] : null;
+}
+
 // speed at a tick: duel trace (every tick) when available, otherwise the always-on timeline
-// (every 2 ticks, interpolated). `point` carries the key / stance data for the key panel.
+// (every recorded tick). `point` carries the key / stance data for the key panel.
 function speedAt(tick, duel) {
-  const t = Math.round(tick);
+  const t = Math.floor(tick);
   if (duel && duel.speedTrace.length) {
     const p = duel.speedTrace[t - duel.speedTrace[0].tick];
     if (p && p.tick === t) return { speed: p.speed, limit: p.limit, weapon: duel.weapon, point: p };
   }
-  const tl = O.analysis && O.analysis.timeline;
-  if (!tl || !tl.length || t < tl[0][0]) return null;
-  let lo = 0, hi = tl.length - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= t) lo = m; else hi = m - 1; }
-  const row = tl[lo], nx = tl[lo + 1];
+  const row = movementRow(O.analysis?.timeline, t);
+  if (!row) return null;
   if (!row[2]) return { speed: 0, limit: null, dead: true, weapon: row[3] };
-  let speed = row[1];
-  if (nx && nx[2] && nx[0] > row[0]) speed += ((nx[1] - row[1]) * (t - row[0])) / (nx[0] - row[0]);
-  return { speed, limit: limitFor(row[3], row[4]), weapon: row[3],
+  return { speed: row[1], limit: limitFor(row[3], row[4]), weapon: row[3],
     point: { lat: row[5] || 0, crouch: !!row[6], air: !!row[7], walk: !!row[8], buttons: row[9] ?? null } };
 }
 const speedNow = (t) => speedAt(t, traceDuelAt(t));
