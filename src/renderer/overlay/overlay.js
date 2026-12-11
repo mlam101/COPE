@@ -414,7 +414,7 @@ function renderSummary() {
     <div class="s-row"><span>First-shot acc.</span><b>${F.pct(s.firstShotAccuracy)}</b></div>
     <div class="s-sep"></div>
     <div class="s-row"><span>Shots at accurate spd</span><b>${F.pct(s.accurateShotPct)}</b></div>
-    <div class="s-row"><span>Counter-strafed</span><b>${F.pct(s.counterStrafeRate)}</b></div>
+    <div class="s-row"><span>Opposite-key rate</span><b>${F.pct(s.counterStrafeRate)}</b></div>
     <div class="s-row"><span>Bullets fired running</span><b>${F.pct(s.cope && s.cope.all.inaccuratePct)}</b></div>
     <div class="s-row"><span>1st bullet running</span><b>${F.pct(s.cope && s.cope.all.firstShotInaccuratePct)}</b></div>
     <div class="s-row"><span>Still before shot</span><b>${F.ms(s.cope && s.cope.all.medianStillMs)}</b></div>

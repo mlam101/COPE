@@ -81,7 +81,8 @@ function buildMatch(spec) {
       // AD-AD spam: lateral direction flips every ~0.2 s
       const dir = d.adad ? (Math.sin((t - from) / 12) >= 0 ? 1 : -1) : 1;
       v *= dir;
-      const buttons = (v > 30 ? 512 : v < -30 ? 1024 : 0) | (shotTicks.has(t) ? 1 : 0) | (d.move === 'still' ? 65536 : 0);
+      const braking = d.move === 'counter' && t === firstShot - 6;
+      const buttons = (braking ? (dir > 0 ? 1024 : 512) : v > 30 ? 512 : v < -30 ? 1024 : 0) | (shotTicks.has(t) ? 1 : 0) | (d.move === 'still' ? 65536 : 0);
       const err = aimErrs.get(t) ?? 3;
       return { x: myPos.x, y: myPos.y + (t - from) * 0.5, z: 0, vx: 0, vy: v, vz: 0, yaw: yawToEnemy + err * 0.5, pitch: err * 0.3 - 3,
         team: teamOf(me), alive: deadAt == null || t < deadAt, health: deadAt != null && t >= deadAt ? 0 : 100, duck: 0, scoped: false, airborne: false, weapon: wk, shotsFired: 0, flash: 0, walking: d.move === 'still', buttons };
