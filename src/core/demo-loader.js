@@ -129,7 +129,7 @@ function normState(row) {
 // Key-press data ("buttons", a u64 bitmask that demoparser2 returns as a string) is in
 // most CS2 demos but not guaranteed. Probe ticks spread over the whole match, all players.
 // Returns the field that carries them in this demo, or null.
-const BUTTON_PROPS = ['buttons', 'usercmd_buttonstate_1', 'usercmd_buttons_held'];
+const BUTTON_PROPS = ['usercmd_buttonstate_1', 'usercmd_buttons_held', 'buttons'];
 function findButtonsProp(buf, probeTicks) {
   for (const prop of BUTTON_PROPS) {
     try {
@@ -186,12 +186,12 @@ function makeTickSource(buf, buttonsProp, tickrate = 64) {
   };
 }
 
-/** Low-rate speed timeline of one player for the whole match (overlay gauge). */
+/** Per-tick speed and input timeline of one player for the whole match (overlay gauge). */
 /**
  * One compact row per sampled tick for the overlay's always-on HUD:
  * [tick, speed, alive, weapon, scoped, lateral speed (+ = left/A), crouched, airborne, walking, buttons]
  */
-const TIMELINE_EVERY = 2;
+const TIMELINE_EVERY = 1;
 function timelineRow(t, s) {
   if (!s) return [t, 0, 0, null, 0, 0, 0, 0, 0, null];
   const yr = ((s.yaw || 0) * Math.PI) / 180;

@@ -14,7 +14,7 @@ It has two surfaces:
 | | |
 |---|---|
 | **Dashboard** | Tabs for player duels, all players, many demos & groups, and a spread lab. KPI tiles, sortable and filterable duel list, a detail view per duel (speed chart with shots, top-down positions, shot log), accuracy by movement speed, duels by round, and per-weapon stats. |
-| **Overlay** | A transparent, click-through window drawn over CS2 while you watch the demo. It shows the live duel card (shots appear as they are fired), match stats, a wide movement HUD in the lower part of the screen (graph on the left, speed on the right), and a separate, see-through keys panel. Each duel's data starts 5 s before first contact, and jumping to a duel lands 4 s before contact so you see the run-up. The HUD runs all the time, in and out of duels: weapon limit, ACCURATE / MOVING with how far over or under, a 4-second tick graph with every shot placed on the speed line, a red ▼ wherever an enemy bullet hit you (with the speed it knocked off shaded when it slowed you down, i.e. tagging), and playback controls. Every box, and the status chip, can be dragged by its ⠿ handle at any time; double-click a handle, or use *Reset to default* (⚙ or edit mode), to put boxes back. |
+| **Overlay** | A transparent movement HUD over CS2. The keyboard shows recorded inputs, and the graph shows four seconds of speed, shots and hits taken. The speed readout includes the current weapon threshold. Playback controls sit above the graph. Use Ctrl+Shift+H for duel and match details. Drag a panel by its handle or double-click the handle to reset its position. |
 
 ![dashboard](docs/dashboard.png)
 ![overlay](docs/overlay.png)
@@ -108,7 +108,7 @@ scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a m
 
 - **Tested on one real demo, not yet against a live CS2 client.** demoparser2's own test demo (de_mirage, 9 rounds) loads and analyzes in about 2.5 s, with key data detected. Run `DUELLENS_TEST_DEMO=path/to/match.dem npm test` to check any demo. The GSI listener and console client are tested against local fakes only.
 - Player speed is computed from the one-tick position change, not demoparser2's `velocity_X/Y`. The parser derives those from whichever ticks were requested, so they are empty or wrong for isolated ticks.
-- Key presses come from the demo's `buttons` field (or the `usercmd_*` fields). Demos without them fall back to keys inferred from movement.
+- The keys show the selected player's recorded button mask at the current demo tick. Missing samples display “Inputs unavailable”. The graph scrolls between ticks at the display refresh rate.
 - The demo tickrate is assumed to be 64 (true for CS2 demos).
 - Whether GSI sends `phase_countdowns` during demo playback, and the `spec_player` / `demo_gototick` console behaviour, follow the documented commands. If sync never locks, the overlay chip shows "Waiting for CS2" and the dashboard still works on its own.
 - Only Windows is a realistic target for watching CS2 with the overlay. The dashboard runs anywhere Electron does.
