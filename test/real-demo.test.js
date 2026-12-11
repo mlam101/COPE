@@ -57,6 +57,17 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   // another player's timeline was not saved yet: computed on demand (needs a parse), then saved too
   const other = all1.find((r) => r.steamid !== sid).steamid;
   assert.ok((await s2.ask({ type: 'analyze', steamid: other })).analysis.timeline.length > 0);
+  // Legacy full caches gain their small summary on first batch use.
+  const { AnalysisCache } = require('../src/main/analysis-cache');
+  await s2.ask({ type: 'flush' });
+  const disk = new AnalysisCache(cacheDir);
+  fs.unlinkSync(disk.summaryFile(disk.keyFor(file).key));
+  const batch = { type: 'batch', files: [{ file, group: 'test' }] };
+  const migrated = (await s2.ask(batch)).result;
+  assert.equal(migrated.demos[0].cached, true);
+  assert.equal(migrated.players.length, all1.length);
+  assert.equal(disk.readSummary(file).analyses.length, all1.length);
+  assert.deepEqual((await s2.ask(batch)).result, migrated);
   const recent = (await s2.ask({ type: 'recent' })).recent;
   assert.equal(recent[0].file, path.resolve(file));
   await s2.end();

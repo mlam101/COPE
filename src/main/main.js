@@ -57,7 +57,7 @@ function deepMerge(a, b) {
 const zlib = require('zlib');
 let session = {};
 const sessionFile = () => path.join(app.getPath('userData'), 'session.json');
-const batchResultFile = () => path.join(app.getPath('userData'), 'batch-session.json.gz');
+const batchResultFile = () => path.join(app.getPath('userData'), 'batch-session-v2.json.gz');
 function loadSession() { try { session = JSON.parse(fs.readFileSync(sessionFile(), 'utf8')) || {}; } catch { session = {}; } }
 function saveSession(patch) {
   session = { ...session, ...patch };
