@@ -101,10 +101,31 @@ document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
+// Ease sub-tick corrections over successive display frames. A pause or seek
+// always takes effect at its confirmed position.
+let presentation = null;
+function projectedTick(view, now) {
+  const age = Math.max(0, now - view.start);
+  const remaining = Math.max(0, 1 - age / view.duration);
+  return view.tick + age * view.ticksPerMs + remaining * view.correction;
+}
 function nowTick() {
   const s = O.sync;
-  if (!s || s.anchorTick == null) return null;
-  return s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr() + (s.offsetTicks || 0);
+  if (s?.anchorTick == null) { presentation = null; return null; }
+  const now = performance.timeOrigin + performance.now();
+  if (presentation?.sync !== s) {
+    const ticksPerMs = s.rate * tr() / 1000;
+    const tick = s.anchorTick + (now - s.anchorTime) * ticksPerMs + (s.offsetTicks || 0);
+    let correction = 0;
+    if (ticksPerMs > 0 && presentation?.ticksPerMs > 0 &&
+        presentation.sync.generation === s.generation && presentation.sync.offsetTicks === s.offsetTicks) {
+      const error = projectedTick(presentation, now) - tick;
+      if (Math.abs(error) <= 2) correction = error;
+    }
+    const duration = ticksPerMs ? Math.max(160, 2 * Math.abs(correction) / ticksPerMs) : 1;
+    presentation = { sync: s, start: now, tick, ticksPerMs, duration, correction };
+  }
+  return projectedTick(presentation, now);
 }
 
 function roundAt(tick) {
@@ -172,7 +193,9 @@ function renderChip(tick) {
   let text, cls = '';
   if (!O.header) text = 'No demo loaded in DuelLens';
   else if (!O.analysis) text = 'Pick a player in DuelLens';
-  else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
+  else if (s?.awaitingSeek) text = 'Waiting for CS2 to confirm the seek';
+  else if (s?.netcon && tick == null) text = 'Waiting for the selected demo in CS2';
+  else if (!s || (!s.netcon && (s.gsiAge == null || s.gsiAge > 3000))) {
     if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
     else text = 'Waiting for CS2 · start the demo';
   } else {
@@ -426,8 +449,10 @@ function frame() {
   } else if (!O.analysis) {
     $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {
-    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+    O.lastKey = null;
+    $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
+  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || !O.analysis ? 'hidden' : '';
   setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
 }
 window.addEventListener('resize', applySettings);
