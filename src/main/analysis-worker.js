@@ -2,12 +2,16 @@
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
-const { parentPort, workerData } = require('worker_threads');
+const { parentPort, workerData, Worker } = require('worker_threads');
+const { once } = require('node:events');
 const path = require('path');
+const fs = require('fs');
 const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
-const { analyzePlayer } = require('../core/analyze');
+const { movementReader } = require('../core/movement-samples');
+const { analyzePlayer, DEFAULTS } = require('../core/analyze');
 const B = require('../core/batch');
 const { AnalysisCache } = require('./analysis-cache');
+const MovementPages = require('../core/movement-pages');
 const progress = (text, i, n) => parentPort.postMessage({ progress: { text, i, n } });
 const disk = workerData && workerData.cacheDir ? new AnalysisCache(workerData.cacheDir) : null;
 
@@ -22,13 +26,16 @@ function header(raw) {
 function ensureParsed(demo) {
   if (demo.raw) return;
   progress(`Parsing ${path.basename(demo.file)}…`, 0, 1);
-  const d = loadDemo(demo.file);
+  const d = loadDemo(demo.file, demo.buffer || undefined);
   Object.assign(demo, { raw: d.raw, tickSource: d.tickSource, buffer: d.buffer });
 }
 
 function timelineFor(demo, steamid) {
-  ensureParsed(demo);
-  return speedTimeline(demo.buffer, steamid, demo.raw.meta.lastTick, TIMELINE_EVERY, demo.raw.meta.buttonsProp || null, demo.raw.meta.tickrate || 64);
+  const meta = demo.header.meta;
+  const samples = demo.samples?.get(steamid);
+  if (samples) return samples.timeline(meta.lastTick, TIMELINE_EVERY);
+  demo.buffer ??= fs.readFileSync(demo.file);
+  return speedTimeline(demo.buffer, steamid, meta.lastTick, TIMELINE_EVERY, meta.buttonsProp, meta.tickrate || 64);
 }
 
 // Position lookups at shot ticks are shared by every player's analysis.
@@ -39,15 +46,38 @@ function sharedTs(demo) {
 }
 
 // Save soon after a change; several changes in a row are written once.
-function scheduleSave(demo) {
+function scheduleSave(demo, delay = 400) {
   if (!disk) return;
   clearTimeout(demo.saveTimer);
-  demo.saveTimer = setTimeout(() => saveNow(demo), 400);
+  demo.saveTimer = setTimeout(() => saveNow(demo), delay);
 }
 function saveNow(demo) {
   if (!disk) return;
   clearTimeout(demo.saveTimer); demo.saveTimer = null;
   disk.write(demo.file, { header: demo.header, players: Object.fromEntries(demo.cache), all: demo.all || null });
+}
+
+function playerAnalysis(demo, steamid, options) {
+  if (!demo.cache.has(steamid)) {
+    ensureParsed(demo);
+    const sparse = sharedTs(demo);
+    const source = (ticks, ids) => {
+      if (!ids || !demo.samples || ticks.at(-1) > demo.sampleEnd || !ids.every(id => demo.samples.has(id)))
+        return sparse(ticks, ids);
+      return { get: tick => ({ get: id => demo.samples.get(id)?.at(tick) }) };
+    };
+    demo.cache.set(steamid, { ...analyzePlayer(demo.raw, steamid, source, options), timeline: null });
+  }
+  return demo.cache.get(steamid);
+}
+
+function detailsOf(analysis) {
+  const { timeline, ...details } = analysis;
+  return details;
+}
+
+function savedDetails(demo) {
+  return workerData?.selection ? Array.from(demo.cache.values(), detailsOf) : [];
 }
 
 function playersWithShots(raw) {
@@ -60,6 +90,12 @@ async function analyzeAllStepwise(demo) {
   if (demo.all) return demo.all;
   if (demo.allPending) return demo.allPending;
   demo.allPending = (async () => {
+    // Background import already builds the same duel details. A direct player
+    // request still takes priority while the roster is being prepared.
+    const preparation = demo.preparation;
+    if (demo.preparationTask) await demo.preparationTask;
+    if (current !== demo || preparation?.signal.aborted) throw new Error('Demo preparation interrupted');
+    if (demo.all) return demo.all;
     ensureParsed(demo);
     const players = playersWithShots(demo.raw);
     const analyses = [];
@@ -68,8 +104,7 @@ async function analyzeAllStepwise(demo) {
       if (current !== demo) throw new Error('Another demo was loaded');
       const p = players[i];
       progress(`Analyzing all players: ${p.name} (${i + 1}/${players.length})…`, i, players.length);
-      if (!demo.cache.has(p.steamid)) demo.cache.set(p.steamid, { ...analyzePlayer(demo.raw, p.steamid, sharedTs(demo)), timeline: null });
-      analyses.push(demo.cache.get(p.steamid));
+      analyses.push(playerAnalysis(demo, p.steamid));
     }
     demo.all = B.playerRows(analyses, { demo: demo.header.meta.file });
     scheduleSave(demo);
@@ -78,6 +113,191 @@ async function analyzeAllStepwise(demo) {
   try { return await demo.allPending; } finally { demo.allPending = null; }
 }
 
+// A demo header can retain disconnected players who never entered a live round.
+function movementPlayers(demo) {
+  if (!demo.header.movementRoster) {
+    ensureParsed(demo);
+    const { rounds, fires, hurts, deaths } = demo.raw;
+    const ids = new Set();
+    if (rounds.length) {
+      const starts = demo.tickSource(rounds.map(r => r.freezeEndTick), null);
+      for (const players of starts.values()) {
+        for (const [id, p] of players) if (p.alive && (p.team === 2 || p.team === 3)) ids.add(id);
+      }
+    }
+    const inRound = t => !rounds.length || rounds.some(r =>
+      t >= r.freezeEndTick && t <= (r.endTick ?? r.nextStartTick ?? Infinity));
+    for (const shot of fires) if (inRound(shot.tick)) ids.add(shot.steamid);
+    for (const e of [...hurts, ...deaths]) if (inRound(e.tick)) {
+      ids.add(e.attacker); ids.add(e.victim);
+    }
+    demo.header.movementRoster = demo.header.players.filter(p => ids.has(p.steamid)).map(p => p.steamid);
+    scheduleSave(demo);
+  }
+  return demo.header.movementRoster;
+}
+
+// Movement is decoded in a second worker. Foreground requests for a player
+// in the current group join the same native read.
+function stopPreparation(demo) {
+  demo?.preparation?.abort();
+}
+
+// Two independent limits bound the retained columns and a single native result.
+const MAX_SHARED_SAMPLES = 3600000;
+const MAX_GROUP_SAMPLES = 720000;
+async function prepareSharedMovement(demo, players, pending, decode, checkpoint, signal) {
+  const ticks = demo.header.meta.lastTick + 1;
+  if (pending.length < 2 || pending.length <= players.length / 2 ||
+      ticks * players.length > MAX_SHARED_SAMPLES || pending.every(id => demo.cache.has(id))) return;
+  ensureParsed(demo);
+  const { meta, hurts } = demo.raw;
+  const lastContact = hurts.reduce((end, hurt) => Math.max(end, hurt.tick), meta.lastTick);
+  const end = lastContact + Math.ceil(DEFAULTS.postPadSec * (meta.tickrate || 64));
+  const groupSize = Math.min(4, Math.floor(MAX_GROUP_SAMPLES / (end + 1)));
+  if (!groupSize || (end + 1) * players.length > MAX_SHARED_SAMPLES) return;
+
+  // A recovered player may still be an opponent in a missing duel.
+  // Read their samples only. Their saved curve and analysis are reused.
+  const scanOrder = [...pending, ...players.filter(id => demo.cache.get(id)?.timeline)];
+  const firstGroupSize = 1 + (scanOrder.length - 1) % groupSize;
+  demo.samples = new Map();
+  demo.sampleEnd = end;
+  try {
+    let unread = scanOrder;
+    while (unread.length) {
+      const firstGroup = unread.length === scanOrder.length;
+      const ordered = unread;
+      const size = firstGroup ? firstGroupSize : groupSize;
+      const group = ordered.slice(0, size);
+      unread = ordered.slice(size);
+      await decode(group, end, firstGroup);
+      if (signal.aborted) return;
+      // Checkpoint the first player as soon as its samples arrive.
+      const id = firstGroup ? group[0] : null;
+      if (id && demo.samples.has(id) && !demo.cache.get(id)?.timeline) {
+        const analysis = playerAnalysis(demo, id);
+        analysis.timeline = timelineFor(demo, id);
+        checkpoint();
+      }
+      await new Promise(resolve => setImmediate(resolve));
+      if (signal.aborted) return;
+    }
+    // Preserve all duel details for crash recovery, then checkpoint three curves at a time.
+    for (const id of pending) playerAnalysis(demo, id);
+    let remaining = pending.filter(id => !demo.cache.get(id)?.timeline);
+    while (remaining.length) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (signal.aborted) return;
+      for (const id of remaining.slice(0, 3)) {
+        demo.cache.get(id).timeline ??= timelineFor(demo, id);
+      }
+      remaining = remaining.slice(3);
+      checkpoint();
+    }
+  } finally { demo.samples = null; }
+}
+
+async function prepareTimelines(demo, loadId) {
+  const controller = new AbortController();
+  demo.preparation = controller;
+  const { signal } = controller;
+  await Promise.resolve();
+  if (signal.aborted) return;
+  const roster = movementPlayers(demo);
+
+  const players = roster;
+  const failures = new Set();
+  const published = new Set();
+  const report = () => {
+    // Warm the actual overlay before advertising these curves as ready.
+    if (workerData.selection) for (const id of players) {
+      const analysis = demo.cache.get(id);
+      if (!analysis?.timeline || published.has(id)) continue;
+      parentPort.postMessage({ loadId, preparedCurve: MovementPages.pack(analysis.timeline), details: detailsOf(analysis) });
+      published.add(id);
+    }
+    const ready = players.filter(id => demo.cache.get(id)?.timeline).length;
+    parentPort.postMessage({ preparation: { loadId, ready, total: players.length, failed: failures.size, roster } });
+  };
+  let reader;
+  const pending = players.filter(id => !demo.cache.get(id)?.timeline);
+  function finishAllIfReady() {
+    if (!demo.raw || demo.all) return;
+    const shooters = playersWithShots(demo.raw);
+    if (shooters.every(p => demo.cache.has(p.steamid))) {
+      demo.all = B.playerRows(shooters.map(p => demo.cache.get(p.steamid)), { demo: demo.header.meta.file });
+    }
+  }
+  function checkpoint() {
+    finishAllIfReady();
+    saveNow(demo);
+    report();
+  }
+  async function decode(ids, sampleEnd, earlyDetails = false) {
+    const result = once(reader, 'message', { signal }).then(([message]) => {
+      if (signal.aborted) throw new Error('Demo changed');
+      if (message.error) throw new Error(message.error);
+      if (message.samples) {
+        for (const [id, data] of message.samples)
+          demo.samples.set(id, movementReader(data, demo.header.meta.tickrate || 64));
+      } else {
+        for (const [id, bytes] of message.curves)
+          playerAnalysis(demo, id).timeline = JSON.parse(new TextDecoder().decode(bytes));
+      }
+    });
+    demo.inFlight = { group: ids, result };
+    try {
+      reader.postMessage({ ids, sampleEnd });
+      try { if (earlyDetails) playerAnalysis(demo, ids[0]); } finally { await result; }
+    } finally { demo.inFlight = null; }
+  }
+  try {
+    report();
+    if (!pending.length) return;
+    reader = new Worker(path.join(__dirname, 'timeline-worker.js'), {
+      workerData: { file: demo.file, meta: demo.header.meta },
+    });
+    const interrupted = error => {
+      if (signal.aborted || demo.preparation !== controller) return;
+      controller.abort();
+      parentPort.postMessage({ preparation: { loadId, error: error.message } });
+    };
+    reader.once('error', interrupted);
+    reader.once('exit', code => interrupted(new Error('Timeline worker exited (' + code + ')')));
+
+    try {
+      await prepareSharedMovement(demo, players, pending, decode, checkpoint, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      // The bounded reader below retries any unfinished curves.
+    }
+
+    let remaining = pending.filter(id => !demo.cache.get(id)?.timeline);
+    let size = 1;
+    while (remaining.length) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (signal.aborted) return;
+      const group = remaining.slice(0, size);
+      remaining = remaining.slice(size);
+      size = 3;
+      try { await decode(group, undefined, true); }
+      catch (error) {
+        for (const id of group) {
+          if (signal.aborted) return;
+          if (demo.cache.get(id)?.timeline) continue;
+          try { await decode([id], undefined, true); }
+          catch { if (!signal.aborted) failures.add(id); }
+        }
+      }
+      if (!signal.aborted) checkpoint();
+    }
+  } finally {
+    demo.preparation = null;
+    if (reader) await reader.terminate();
+    if (current === demo && !signal.aborted) report();
+  }
+}
 function openDemo(file) {
   if (current && current.saveTimer) saveNow(current);
   const saved = disk && disk.read(file);
@@ -108,37 +328,56 @@ function batchDemo(file) {
   return { map: d.raw.meta.map, analyses, cached: false };
 }
 
-parentPort.on('message', (msg) => {
+parentPort.on('message', async (msg) => {
   const reply = (data) => parentPort.postMessage({ id: msg.id, ...data });
   try {
     if (msg.type === 'load') {
       const t0 = Date.now();
-      current = openDemo(msg.file);
-      reply({ ok: true, header: current.header, fromDisk: current.fromDisk, ms: Date.now() - t0 });
-    } else if (msg.type === 'analyze') {
-      if (!current) throw new Error('No demo loaded');
-      const demo = current;
-      if (!demo.cache.has(msg.steamid)) {
-        const t0 = Date.now();
-        ensureParsed(demo);
-        const analysis = analyzePlayer(demo.raw, msg.steamid, sharedTs(demo), msg.options || {});
-        analysis.timeline = timelineFor(demo, msg.steamid);
-        analysis.ms = Date.now() - t0;
-        demo.cache.set(msg.steamid, analysis);
-        scheduleSave(demo);
+      const next = openDemo(msg.file);
+      stopPreparation(current);
+      current = next;
+      reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
+      if (workerData?.prepareTimelines) {
+        next.loadId = msg.id;
+        next.preparationTask = prepareTimelines(next, msg.id).catch(error =>
+          parentPort.postMessage({ preparation: { loadId: msg.id, error: error.message } }));
       }
-      const cached = demo.cache.get(msg.steamid);
-      if (!cached.timeline) { cached.timeline = timelineFor(demo, msg.steamid); scheduleSave(demo); } // cached by analyzeAll without one
-      reply({ ok: true, analysis: cached });
+    } else if (['playerDetails', 'timeline', 'analyze'].includes(msg.type)) {
+      if (!current) throw new Error('No demo loaded');
+      const superseded = () => msg.generation != null && msg.generation !== Atomics.load(workerData.selection, 0);
+      if (superseded()) return reply({ ok: true, stale: true });
+      const t0 = Date.now();
+      const demo = current;
+      const analysis = playerAnalysis(demo, msg.steamid, msg.options || {});
+      if (msg.type === 'playerDetails') {
+        scheduleSave(current);
+        return reply({ ok: true, details: detailsOf(analysis) });
+      }
+      if (superseded()) return reply({ ok: true, stale: true });
+      if (!analysis.timeline) {
+        if (demo.inFlight?.group.includes(msg.steamid)) {
+          await demo.inFlight.result;
+          if (current !== demo || superseded()) return reply({ ok: true, stale: true });
+        }
+        analysis.timeline ??= timelineFor(demo, msg.steamid);
+        analysis.ms = Date.now() - t0;
+        scheduleSave(current);
+      }
+      if (superseded()) return reply({ ok: true, stale: true });
+      reply(msg.type === 'timeline' ? { ok: true, timeline: analysis.timeline } : { ok: true, analysis });
     } else if (msg.type === 'analyzeAll') {
       if (!current) throw new Error('No demo loaded');
-      analyzeAllStepwise(current).then((rows) => reply({ ok: true, rows }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
+      const demo = current;
+      analyzeAllStepwise(demo).then((rows) => reply({ ok: true, rows, details: savedDetails(demo) }), (e) => reply({ ok: false, error: String((e && e.message) || e) }));
     } else if (msg.type === 'recent') {
       reply({ ok: true, recent: disk ? disk.recent(msg.limit || 8) : [] });
     } else if (msg.type === 'clearCache') {
+      stopPreparation(current);
+      if (current) { clearTimeout(current.saveTimer); current.saveTimer = null; }
       if (disk) disk.clear();
       reply({ ok: true });
     } else if (msg.type === 'flush') {
+      if (msg.stopPreparing) stopPreparation(current);
       if (current && current.saveTimer) saveNow(current);
       reply({ ok: true });
     } else if (msg.type === 'batch') {

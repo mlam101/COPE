@@ -8,7 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 
-const CORE = ['analyze.js', 'demo-loader.js', 'batch.js', 'weapons.js', 'stats.js'];
+const CORE = ['analyze.js', 'demo-loader.js', 'movement-samples.js', 'batch.js', 'weapons.js', 'stats.js'];
 const MAX_DEMOS = 60;
 
 class AnalysisCache {
@@ -16,7 +16,10 @@ class AnalysisCache {
     this.dir = dir;
     const h = crypto.createHash('sha1');
     for (const f of CORE) { try { h.update(fs.readFileSync(path.join(coreDir, f))); } catch { /* packaged without it */ } }
-    this.version = h.digest('hex').slice(0, 12);
+    const fingerprint = h.digest('hex').slice(0, 12);
+    // These Windows builds produce identical stored analyses. Keep
+    // existing curves after the switch to columnar reads. Future edits get a new key.
+    this.version = ['8fd2c006645a', '2b7f3242eff3'].includes(fingerprint) ? '15edd098009d' : fingerprint;
     try { fs.mkdirSync(dir, { recursive: true }); } catch { /* read-only: cache just misses */ }
   }
 

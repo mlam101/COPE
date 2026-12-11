@@ -84,10 +84,17 @@ let gsi = null, netcon = null, fgWatch = null;
 
 // ----------------------------------------------------------------- worker
 // workerData.cacheDir: saved analyses (analysis-cache.js), kept between sessions
-const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
+const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
 worker.on('message', (m) => {
+  if (m.preparation) {
+    if (m.preparation.loadId === state.loadId) {
+      state.preparation = m.preparation;
+      dashboard?.webContents.send('timeline:progress', m.preparation);
+    }
+    return;
+  }
   if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
   const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
 const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
@@ -100,6 +107,8 @@ async function loadDemo(file) {
   broadcast('status', { busy: true, text: `Parsing ${path.basename(file)}…` });
   try {
     const r = await ask({ type: 'load', file });
+    state.loadId = r.loadId;
+    state.preparation = null;
     onLoaded(r.header, r.fromDisk);
     saveSession({ demo: path.resolve(file), player: null });
     return { ok: true, header: r.header };
@@ -305,7 +314,7 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   clock.set(t, Date.now(), 0); pushSync();
   return { ok: !!sent, tick: t };
 });
-ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
+ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, preparation: state.preparation, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
 // every overlay box back to its default spot (or just one: key)
 ipcMain.handle('overlay:resetLayout', (_e, key) => {
   const keys = key ? [key] : Object.keys(DEFAULT_SETTINGS.widgets);
@@ -333,7 +342,16 @@ ipcMain.handle('sync:nudge', (_e, sec) => { clock.nudge(Number(sec) || 0); pushS
 ipcMain.handle('sync:manual', (_e, tick, rate = 1) => { clock.set(Number(tick), Date.now(), rate); pushSync(); });
 ipcMain.handle('gsi:install', () => { state.gsiCfg = installCfg({ port: settings.gsiPort, token: settings.gsiToken }); return state.gsiCfg; });
 ipcMain.handle('recent:list', async () => { try { return (await ask({ type: 'recent', limit: 8 })).recent; } catch { return []; } });
-ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); try { fs.unlinkSync(batchResultFile()); } catch { /* none */ } return true; });
+ipcMain.handle('cache:clear', async () => {
+  const loadId = state.loadId;
+  await ask({ type: 'clearCache' });
+  if (state.loadId === loadId) {
+    state.preparation = null;
+    dashboard?.webContents.send('timeline:progress', null);
+  }
+  try { fs.unlinkSync(batchResultFile()); } catch { /* none */ }
+  return true;
+});
 ipcMain.handle('session:get', () => ({ batchFiles: session.batchFiles || [], batch: readBatchResult() }));
 ipcMain.handle('session:batchFiles', (_e, files) => { saveSession({ batchFiles: Array.isArray(files) ? files : [] }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
@@ -380,7 +398,7 @@ let flushed = false;
 app.on('before-quit', (e) => {
   if (flushed) return;
   e.preventDefault();
-  Promise.race([ask({ type: 'flush' }), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
+  Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());
