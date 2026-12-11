@@ -38,7 +38,21 @@ async function openDemoFile(file) {
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
-$('playerSelect').onchange = (e) => api.selectPlayer(e.target.value);
+$('playerSelect').onchange = async (e) => {
+  const sid = e.target.value;
+  if (followingPlayback()) await setFollow(false);
+  return api.selectPlayer(sid);
+};
+function applyFollow(settings) {
+  S.settings = settings;
+  $('followCs2').checked = $('optFollow').checked = !!settings.followSpectated;
+  syncDuel();
+}
+function setFollow(on) {
+  $('followCs2').checked = on;
+  return api.setSettings({ followSpectated: on });
+}
+$('followCs2').onchange = e => setFollow(e.target.checked);
 
 function setOverlayBtn(on) { $('btnOverlay').textContent = on ? 'Hide overlay' : 'Show overlay'; $('btnOverlay').classList.toggle('on', !!on); }
 
@@ -53,10 +67,27 @@ api.on('status', (s) => {
   el.className = 'statusbar' + (s.busy ? ' busy' : '') + (s.error ? ' error' : '');
   el.textContent = s.error || s.text || '';
 });
+function showPreparation(p) {
+  const label = $('timelineProgress');
+  label.hidden = !p;
+  if (!p) return;
+  label.textContent = p.error ? 'Movement preparation interrupted' :
+    `Movement ready · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} failed` : '');
+}
+api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
-api.on('analysis', (a) => onAnalysis(a));
+function setLoadingPlayer(p) {
+  S.loading = p;
+  if (S.analysis) $('playerSelect').value = S.analysis.player.steamid;
+  $('app').hidden = !!p;
+}
+api.on('player:loading', setLoadingPlayer);
+onPlayerSelection((analysis, sync) => {
+  S.sync = sync;
+  onAnalysis(analysis);
+});
 api.on('sync', (s) => onSync(s));
-api.on('settings', (s) => { S.settings = s; });
+api.on('settings', applyFollow);
 api.on('overlay:visible', setOverlayBtn);
 
 // demos analyzed before (also in earlier sessions): one click, no re-analysis
@@ -69,17 +100,20 @@ async function renderRecent() {
 }
 renderRecent();
 
-api.getState().then((st) => {
-  S.settings = st.settings;
+api.getState(true).then((st) => {
+  applyFollow(st.settings);
   S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
   if (st.header) onHeader(st.header);
+  showPreparation(st.preparation);
   if (st.analysis) onAnalysis(st.analysis);
+  if (st.loading) setLoadingPlayer(st.loading);
   onSync(st.sync);
 });
 
 function onHeader(h) {
-  S.header = h; S.analysis = null; S.selectedDuel = null;
+  showPreparation(null);
+  S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');
   const teams = { 2: 'T side at start', 3: 'CT side at start' };
@@ -96,7 +130,7 @@ function onHeader(h) {
 }
 
 function onAnalysis(a) {
-  S.analysis = a;
+  S.loading = null; $('app').hidden = false; S.analysis = a;
   $('playerSelect').value = a.player.steamid;
   const weapons = [...new Set(a.duels.map((d) => d.weapon).filter(Boolean))];
   $('fWeapon').innerHTML = '<option value="">All weapons</option>' + weapons.map((w) => `<option value="${w}">${F.weapon(w)}</option>`).join('');
@@ -106,7 +140,7 @@ function onAnalysis(a) {
   $('fWeapon').value = S.filters.weapon;
   renderKpis(); renderDuelTable(); renderBuckets(); renderRounds(); renderWeapons();
   const keep = back && a.duels.some((d) => d.id === back.duel) ? back.duel : null;
-  selectDuel(keep ?? (a.duels[0] ? a.duels[0].id : null));
+  if (!syncDuel(true)) selectDuel(keep ?? (a.duels[0] ? a.duels[0].id : null));
 }
 
 // ------------------------------------------------------------- KPIs
@@ -173,12 +207,17 @@ function renderDuelTable() {
       <td>${d.counterStrafe ? `<span class="mv ${d.counterStrafe}" title="${F.csLabel[d.counterStrafe]}">${F.csShort[d.counterStrafe]}</span>` : '<span class="dim">–</span>'}</td>
       <td class="num">${F.ms(d.timeToKillMs)}</td></tr>`;
   }).join('') || '<tr><td colspan="10" class="dim center">No duels match these filters</td></tr>';
-  $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => selectDuel(+tr.dataset.id));
+  $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => inspectDuel(+tr.dataset.id));
 }
 
 // ------------------------------------------------------------- duel detail
 let detailChart = null;
+function inspectDuel(id) {
+  if (followingPlayback()) setFollow(false);
+  selectDuel(id);
+}
 function selectDuel(id) {
+  detailChart = null;
   S.selectedDuel = id;
   document.querySelectorAll('#duelTable tbody tr').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.id === id));
   const d = S.analysis && S.analysis.duels.find((x) => x.id === id);
@@ -251,20 +290,20 @@ function selectDuel(id) {
     Charts.trails($('dTrails'), d, { height: 230, meName: S.analysis.player.name });
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
-  requestAnimationFrame(draw);
+  requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
   $('watch').onclick = () => api.gotoTick(d.firstContactTick); // main adds the pre-roll
   const list = filteredDuels();
   const idx = list.findIndex((x) => x.id === d.id);
-  $('prevDuel').onclick = () => list[idx - 1] && selectDuel(list[idx - 1].id);
-  $('nextDuel').onclick = () => list[idx + 1] && selectDuel(list[idx + 1].id);
+  $('prevDuel').onclick = () => list[idx - 1] && inspectDuel(list[idx - 1].id);
+  $('nextDuel').onclick = () => list[idx + 1] && inspectDuel(list[idx + 1].id);
   el.querySelectorAll('button.link[data-tick]').forEach((b) => b.onclick = () => api.gotoTick(+b.dataset.tick, true));
 }
 window.addEventListener('resize', () => S.selectedDuel != null && !$('tab-player').hidden && selectDuel(S.selectedDuel));
 document.addEventListener('keydown', (e) => {
   if (!S.analysis || $('tab-player').hidden || e.target.closest('input,select,dialog')) return;
   const list = filteredDuels(), idx = list.findIndex((x) => x.id === S.selectedDuel);
-  if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && selectDuel(list[idx + 1].id); }
-  if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && selectDuel(list[idx - 1].id); }
+  if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && inspectDuel(list[idx + 1].id); }
+  if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && inspectDuel(list[idx - 1].id); }
   if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.firstContactTick); }
 });
 
@@ -288,7 +327,7 @@ function renderRounds() {
     h += `<div class="rcol${r === 13 ? ' half' : ''}"><div class="cells">${ds.map((d) => `<button class="cell ${F.outcome(d.outcome).cls}" data-id="${d.id}" title="Duel ${d.id}: vs ${F.esc(d.enemyName)} - ${F.outcome(d.outcome).label}">${F.outcome(d.outcome).icon}</button>`).join('')}</div><div class="rnum">${r}</div></div>`;
   }
   $('roundStrip').innerHTML = h;
-  $('roundStrip').querySelectorAll('.cell').forEach((c) => c.onclick = () => selectDuel(+c.dataset.id));
+  $('roundStrip').querySelectorAll('.cell').forEach((c) => c.onclick = () => inspectDuel(+c.dataset.id));
 }
 
 function renderWeapons() {
@@ -301,11 +340,42 @@ function renderWeapons() {
 function currentTick() {
   const s = S.sync;
   if (!s || s.anchorTick == null) return null;
-  return Math.round(s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64 + (s.offsetTicks || 0));
+  return Math.round(s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * (S.header?.meta.tickrate || 64) + (s.offsetTicks || 0));
+}
+function followingPlayback() {
+  const s = S.sync;
+  return $('followCs2').checked && !!s && !s.awaitingSeek && s.anchorTick != null &&
+    (s.netcon || (s.gsiAge != null && s.gsiAge < 3000));
+}
+function syncDuel(force = false, confirmedTick = null) {
+  if (!S.analysis || S.loading || (confirmedTick == null && !followingPlayback())) return false;
+  if (S.sync.noCameraTarget) {
+    if (S.selectedDuel != null) selectDuel(null);
+    const message = 'Waiting for a player in the CS2 camera';
+    if ($('detail').textContent !== message) $('detail').textContent = message;
+    return true;
+  }
+  const {active, recent, next} = window.DemoSync.duelCardAt(S.analysis.duels, confirmedTick ?? currentTick(), S.analysis.tickrate);
+  const id = (active || recent)?.id ?? null;
+  if (force || S.selectedDuel !== id) {
+    selectDuel(id);
+    const row = $('duelTable').querySelector('tr.sel');
+    if (row && row.offsetParent) {
+      const wrap = row.closest('.table-wrap');
+      const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+      if (r.top < w.top || r.bottom > w.bottom) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 2;
+    }
+  }
+  if (id == null) {
+    const message = 'Between duels · ' + S.analysis.player.name + (next ? ' · Next: #' + next.id + ' vs ' + next.enemyName : '');
+    if ($('detail').textContent !== message) $('detail').textContent = message;
+  }
+  return true;
 }
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   $('pillGsi').className = 'pill ' + (live ? 'on' : '');
   $('pillGsi').textContent = live ? `GSI · ${s.rate === 0 ? 'paused' : s.rate + '×'}` : 'GSI';
@@ -313,8 +383,7 @@ function onSync(s) {
 }
 setInterval(() => {
   if (!detailChart || !S.analysis || S.selectedDuel == null) return;
-  const t = currentTick();
-  if (t != null) detailChart.setPlayhead(t);
+  detailChart.setPlayhead?.(currentTick());
 }, 100);
 
 // ------------------------------------------------------------- settings
@@ -330,7 +399,7 @@ function openSettings() {
   $('optOpacity').value = s.overlayOpacity ?? 0.95;
   $('settings').showModal();
 }
-$('optFollow').onchange = (e) => api.setSettings({ followSpectated: e.target.checked });
+$('optFollow').onchange = e => setFollow(e.target.checked);
 $('optAutoHide').onchange = (e) => api.setSettings({ autoHideOverlay: e.target.checked });
 $('optAutoGsi').onchange = (e) => api.setSettings({ autoInstallGsi: e.target.checked });
 $('btnClearSaved').onclick = async () => { await api.clearSaved(); $('savedResult').textContent = 'Cleared.'; renderRecent(); };

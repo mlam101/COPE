@@ -16,6 +16,7 @@
       <select id="playerSelect"></select>
     </label>
     <div class="spacer"></div>
+    <label class="chk" title="Follow the player and duel on screen"><input id="followCs2" type="checkbox" checked> Follow CS2</label>
     <div class="pills">
       <span class="pill" id="pillGsi" title="Game State Integration: keeps the overlay in sync with the demo you are watching">GSI</span>
       <span class="pill" id="pillNetcon" title="CS2 console link (launch option -netconport 2121): lets COPE jump the demo to a duel">Console</span>
@@ -32,7 +33,7 @@
     <span class="spacer"></span>
     <label class="rule-toggle" title="Rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules" checked> COPE rules</label>
   </nav>
-  <div class="statusbar" id="status"></div>
+  <div class="status-line"><div class="statusbar" id="status"></div><span id="timelineProgress" role="status" hidden></span></div>
 
   <section class="tab" id="tab-player">
   <main id="empty" class="empty">
@@ -192,11 +193,13 @@
     </form>
   </dialog>
 
+  <script src="../../core/sync.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
   <script src="../shared/spread.js"></script>
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
+  <script src="../shared/player-selection.js"></script>
   <script src="app.js"></script>
   <script src="views.js"></script>
   <script src="session.js"></script>
