@@ -90,3 +90,21 @@ test('spread model reproduces the reference numbers (AK-47 at shift-walk speed)'
   assert.ok(Math.abs(close.head - 0.16) < 0.04, `head ${close.head}`);
   assert.ok(S.penaltyFraction(35) > 0.2, 'penalty is front-loaded');
 });
+
+test('speed distribution of first bullets and every bullet, in 5% steps', () => {
+  const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }, { dt: 0.1, hit: false }], enemyShots: [] });
+  const b = match({ move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] });
+  const ra = analyzePlayer(a.raw, 'me', a.tickSource), rb = analyzePlayer(b.raw, 'me', b.tickSource);
+  const c = Stats.mergeCounters(ra.summary.counters.all, rb.summary.counters.all);
+  assert.equal(c.firstSpeedDist.length, Stats.DIST_BUCKETS);
+  assert.equal(c.firstSpeedDist.reduce((x, y) => x + y, 0), 2, 'one first bullet per duel');
+  assert.equal(c.shotSpeedDist.reduce((x, y) => x + y, 0), 3, 'every bullet');
+  const r = Stats.rates(c);
+  assert.ok(Math.abs(r.firstSpeedDist.reduce((x, y) => x + y, 0) - 1) < 1e-9);
+  assert.ok(Math.abs(r.shotSpeedDist.reduce((x, y) => x + y, 0) - 1) < 1e-9);
+  const still = Stats.rates(rb.summary.counters.all);
+  assert.ok(still.firstSpeedDist.slice(0, 2).reduce((x, y) => x + y, 0) === 1, 'standing shot lands in the 0-10% buckets');
+  // counters saved before this field existed still merge
+  const old = { ...ra.summary.counters.all }; delete old.firstSpeedDist; delete old.shotSpeedDist;
+  assert.equal(Stats.mergeCounters(old, rb.summary.counters.all).firstSpeedDist.reduce((x, y) => x + y, 0), 1);
+});

@@ -8,7 +8,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 
-const CORE = ['analyze.js', 'demo-loader.js', 'batch.js', 'weapons.js'];
+const CORE = ['analyze.js', 'demo-loader.js', 'batch.js', 'weapons.js', 'stats.js'];
 const MAX_DEMOS = 60;
 
 class AnalysisCache {

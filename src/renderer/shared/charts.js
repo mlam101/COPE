@@ -195,6 +195,63 @@
     return svg;
   }
 
+  /**
+   * Line chart of where on the speed scale bullets left the gun, one line per series.
+   * opts: { series:[{ name, color, values:[share 0..1 per equal-width bucket] }], height, tooltip, label }
+   * The running zone (above 34% of max speed) is shaded, with markers at crouch (34%) and shift-walk (52%).
+   */
+  function speedDistribution(container, opts) {
+    container.innerHTML = '';
+    const W = opts.width || container.clientWidth || 520, H = opts.height || 240;
+    const m = { l: 40, r: 14, t: 22, b: 38 };
+    const svg = el('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': opts.label || 'Speed when the bullet left the gun' }, container);
+    const series = (opts.series || []).filter((s) => s.values && s.values.length);
+    if (!series.length) { el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle', class: 'axis-label' }, svg).textContent = 'No shots'; return svg; }
+    const n = series[0].values.length;
+    const top = Math.max(0.05, ...series.flatMap((s) => s.values)) * 1.03;
+    const ystep = [0.01, 0.02, 0.05, 0.1, 0.2].find((st) => top / st <= 6) || 0.25;
+    const ymax = Math.ceil(top / ystep) * ystep;
+    const x = (p) => m.l + (p / 100) * (W - m.l - m.r);
+    const y = (v) => H - m.b - (v / ymax) * (H - m.t - m.b);
+    const mid = (i) => ((i + 0.5) / n) * 100;
+    // running zone + markers
+    el('rect', { x: x(34), y: m.t, width: x(100) - x(34), height: H - m.t - m.b, fill: 'rgba(220, 60, 61, 0.09)' }, svg);
+    el('rect', { x: x(52), y: m.t, width: x(100) - x(52), height: H - m.t - m.b, fill: 'rgba(220, 60, 61, 0.06)' }, svg);
+    for (const [p, label, col] of [[34, 'crouch 34%', 'var(--serious)'], [52, 'shift-walk', 'var(--ink-3)']]) {
+      el('line', { x1: x(p), x2: x(p), y1: m.t - 6, y2: H - m.b, stroke: col, 'stroke-width': 1, 'stroke-dasharray': '4 3' }, svg);
+      el('text', { x: x(p) + 4, y: m.t + 6, class: 'axis-label' }, svg).textContent = label;
+    }
+    // grid + axes
+    for (let i = 0; i <= Math.round(ymax / ystep); i++) {
+      const v = ystep * i;
+      el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: C.grid }, svg);
+      el('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = Math.round(v * 100) + '%';
+    }
+    for (const p of [0, 20, 34, 52, 80, 100]) el('text', { x: x(p), y: H - m.b + 16, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
+    el('text', { x: m.l + (W - m.l - m.r) / 2, y: H - 4, 'text-anchor': 'middle', class: 'axis-label faint' }, svg).textContent = 'speed when the bullet left the gun (% of top speed)';
+    // lines
+    for (const s of series) {
+      const d = s.values.map((v, i) => (i ? 'L' : 'M') + x(mid(i)).toFixed(1) + ',' + y(v).toFixed(1)).join('');
+      el('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
+      s.values.forEach((v, i) => el('circle', { cx: x(mid(i)), cy: y(v), r: 2.6, fill: s.color }, svg));
+    }
+    // hover: one bucket, every series
+    if (opts.tooltip) {
+      const cross = el('line', { y1: m.t, y2: H - m.b, stroke: 'var(--ink-2)', 'stroke-width': 1, visibility: 'hidden' }, svg);
+      const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
+      hit.addEventListener('mousemove', (e) => {
+        const r = svg.getBoundingClientRect();
+        const i = Math.max(0, Math.min(n - 1, Math.floor(((e.clientX - r.left - m.l) / (W - m.l - m.r)) * n)));
+        const lo = Math.round((i / n) * 100), hi = Math.round(((i + 1) / n) * 100);
+        cross.setAttribute('x1', x(mid(i))); cross.setAttribute('x2', x(mid(i))); cross.setAttribute('visibility', 'visible');
+        opts.tooltip.show(e, `<div class="tt-title">${lo}–${hi}%${i === n - 1 ? '+' : ''} of top speed</div>` +
+          series.map((s) => `<div class="tt-row"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${s.color};margin-right:6px"></i>${window.F.esc(s.name)}</span><b>${(s.values[i] * 100).toFixed(1)}%</b></div>`).join(''));
+      });
+      hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); opts.tooltip.hide(); });
+    }
+    return svg;
+  }
+
   /** Top-down view of both players' paths during a duel. */
   function trails(container, duel, opts = {}) {
     container.innerHTML = '';
@@ -244,5 +301,5 @@
     };
   }
 
-  window.Charts = { speedChart, bars, trails, shotMark, firingSequence, shotTip, makeTooltip, el };
+  window.Charts = { speedChart, speedDistribution, bars, trails, shotMark, firingSequence, shotTip, makeTooltip, el };
 })();
