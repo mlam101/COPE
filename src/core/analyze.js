@@ -421,6 +421,9 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     duels: out,
     // every gun shot of the match, in or out of a duel (the overlay graph marks them all)
     fireMarks: myShots.map((x) => ({ tick: x.tick, weapon: x.weapon, hit: x.hits.length > 0, headshot: x.hits.some((h) => isHead(h.hitgroup)) })),
+    // every enemy bullet that hit the player (the overlay graph shows the tagging slowdown after each)
+    hurtMarks: raw.hurts.filter((h) => h.victim === me && h.attacker && h.attacker !== me && h.attackerTeam !== h.victimTeam)
+      .map((h) => ({ tick: h.tick, dmg: h.dmg || 0, hitgroup: hitgroupName(h.hitgroup), attacker: nameOf.get(h.attacker) || h.attacker })),
   };
 }
 

@@ -5,13 +5,14 @@ const $ = (id) => document.getElementById(id);
 
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
 const AFTERGLOW_SEC = 3;
+const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
 api.getState().then((st) => {
   O.settings = st.settings; O.header = st.header; O.analysis = st.analysis; O.sync = st.sync;
-  applySettings(); buildTimeline(); renderSummary();
+  applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; buildTimeline(); renderSummary(); });
-api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; buildTimeline(); renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; renderSummary(); });
+api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; renderSummary(); });
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
@@ -25,16 +26,18 @@ function applySettings() {
   root.style.width = 100 / (s.overlayScale || 1) + 'vw'; root.style.height = 100 / (s.overlayScale || 1) + 'vh';
   root.style.opacity = s.overlayOpacity ?? 0.95;
   const W = window.innerWidth / (s.overlayScale || 1);
+  const H = window.innerHeight / (s.overlayScale || 1);
   for (const [key, pos] of Object.entries(s.widgets || {})) {
-    const el = document.querySelector(`.w[data-key="${key}"]`);
+    const el = document.querySelector(`[data-key="${key}"]`);
     if (!el) continue;
-    const w = el.offsetWidth || 300;
-    const H = window.innerHeight / (s.overlayScale || 1);
-    // defaults: movement HUD centred, 170 px above the bottom edge; keys bottom-right, level with it
+    const w = el.offsetWidth || 300, h = el.offsetHeight || 40;
+    // defaults: movement HUD centred, HUD_BOTTOM px above the bottom edge; keys bottom-right, level with it; chip top-left
     const hud = document.getElementById('w-speed');
-    const hudY = H - (hud.offsetHeight || 300) - 170;
-    const x = pos.x ?? (key === 'speed' ? (W - w) / 2 : W - w - 24);
-    const y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 300) - (el.offsetHeight || 200) : H - 170);
+    const hudY = H - (hud.offsetHeight || 280) - HUD_BOTTOM;
+    let x = pos.x ?? (key === 'speed' ? (W - w) / 2 : key === 'chip' ? 10 : W - w - 24);
+    let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 280) - (el.offsetHeight || 200) : key === 'chip' ? 10 : H - 170);
+    // keep at least part of every box on screen (a saved spot from a bigger monitor)
+    x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
     el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   applyDensity();
@@ -51,26 +54,50 @@ function applyDensity() {
   $('w-duel').classList.toggle('compact', O.density === 1);
 }
 
-// drag in edit mode
+// Moving boxes: every box (and the status chip) has a ⠿ handle, so it can be dragged at
+// any time. The overlay stays click-through except while the mouse is over a handle.
+// In edit mode (Ctrl+Shift+E) the whole box drags. Double-click a handle, or
+// "Reset to default" in edit mode, to put boxes back.
+for (const el of document.querySelectorAll('[data-key]')) {
+  const h = document.createElement('div');
+  h.className = 'w-handle'; h.textContent = '⠿'; h.title = 'Drag to move · double-click for the default spot';
+  el.appendChild(h);
+  h.addEventListener('mouseenter', () => { if (!O.edit) api.setInteractive(true); });
+  h.addEventListener('mouseleave', () => { if (!O.edit && !drag) api.setInteractive(false); });
+  h.addEventListener('dblclick', (e) => { e.stopPropagation(); api.resetOverlayLayout(el.dataset.key); });
+}
+$('resetLayout').addEventListener('click', (e) => { e.stopPropagation(); api.resetOverlayLayout(); });
+
 let drag = null;
 document.addEventListener('pointerdown', (e) => {
-  if (!O.edit) return;
-  const w = e.target.closest('.w'); if (!w) return;
+  if (e.button !== 0 || e.target.closest('button')) return;
+  const handle = e.target.closest('.w-handle');
+  if (!O.edit && !handle) return;
+  const w = e.target.closest('[data-key]'); if (!w) return;
   const sc = (O.settings && O.settings.overlayScale) || 1;
-  drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc };
+  drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc, moved: false };
+  w.classList.add('dragging');
   w.setPointerCapture(e.pointerId);
+  e.preventDefault();
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag) return;
+  drag.moved = true;
   drag.w.style.left = Math.round(e.clientX / drag.sc - drag.dx) + 'px';
   drag.w.style.top = Math.round(e.clientY / drag.sc - drag.dy) + 'px';
 });
-document.addEventListener('pointerup', () => {
+function endDrag(e) {
   if (!drag) return;
-  const k = drag.w.dataset.key;
-  api.setSettings({ widgets: { [k]: { x: drag.w.offsetLeft, y: drag.w.offsetTop } } });
+  const { w, moved } = drag;
   drag = null;
-});
+  w.classList.remove('dragging');
+  if (moved) api.setSettings({ widgets: { [w.dataset.key]: { x: w.offsetLeft, y: w.offsetTop } } });
+  // give the mouse back to CS2 unless it is still on a handle
+  const over = e && document.elementFromPoint(e.clientX, e.clientY);
+  if (!O.edit && !(over && over.closest('.w-handle'))) api.setInteractive(false);
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
@@ -242,7 +269,7 @@ function renderSpeed(tick, st) {
   const se = $('spdState'); se.textContent = label; se.className = 'spd-state ' + state;
 
   // graph: last 4 s, always on (in and out of duels)
-  if (!COL.ink) Object.assign(COL, { ink: css('--ink'), ink3: css('--ink-3'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss'), serious: css('--serious'), font: css('--font') });
+  if (!COL.ink) Object.assign(COL, { ink: css('--ink'), ink3: css('--ink-3'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss'), serious: css('--serious'), critical: css('--critical'), font: css('--font') });
   const dpr = window.devicePixelRatio || 1, W = spark.clientWidth, H = spark.clientHeight;
   if (spark.width !== Math.round(W * dpr) || spark.height !== Math.round(H * dpr)) { spark.width = Math.round(W * dpr); spark.height = Math.round(H * dpr); }
   sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -272,6 +299,33 @@ function renderSpeed(tick, st) {
   // tick axis
   sctx.fillStyle = COL.ink3; sctx.font = '600 10px ' + COL.font;
   for (let k = 0; k <= 4; k++) { const t = t0 + (span * k) / 4; sctx.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center'; sctx.fillText(Math.round(t), X(t), H - 3); }
+  // hits taken: ▼ at the hit, and when the bullet slowed the player (tagging) the speed
+  // lost is shaded red between the speed before the hit and the line, until it recovers
+  for (const hm of O.analysis.hurtMarks || []) {
+    if (hm.tick < t0 + 1 || hm.tick > t1) continue;
+    const before = at(hm.tick - 1); if (!before || before.dead) continue;
+    const v0 = before.speed, x = X(hm.tick);
+    let tMin = hm.tick, vMin = Infinity;
+    const lookEnd = Math.min(t1, hm.tick + Math.round(0.4 * tr()));
+    for (let t = hm.tick; t <= lookEnd; t++) { const p = at(t); if (p && !p.dead && p.speed < vMin) { vMin = p.speed; tMin = t; } }
+    const drop = vMin === Infinity ? 0 : Math.round(v0 - vMin);
+    const slowed = v0 >= 40 && drop >= 25;
+    sctx.strokeStyle = COL.critical; sctx.globalAlpha = 0.55; sctx.lineWidth = 1; sctx.setLineDash([3, 3]);
+    sctx.beginPath(); sctx.moveTo(Math.round(x) + 0.5, m.t + 6); sctx.lineTo(Math.round(x) + 0.5, Y(0)); sctx.stroke(); sctx.setLineDash([]); sctx.globalAlpha = 1;
+    if (slowed) {
+      let tEnd = tMin;
+      const recEnd = Math.min(t1, hm.tick + Math.round(0.8 * tr()));
+      while (tEnd < recEnd) { const p = at(tEnd + 1); if (!p || p.dead || p.speed >= v0 - 5) break; tEnd++; }
+      sctx.beginPath(); sctx.moveTo(x, Y(v0));
+      for (let t = hm.tick; t <= tEnd; t++) { const p = at(t); if (p) sctx.lineTo(X(t), Y(p.dead ? 0 : p.speed)); }
+      sctx.lineTo(X(tEnd), Y(v0)); sctx.closePath();
+      sctx.fillStyle = 'rgba(229,72,77,.30)'; sctx.fill();
+      sctx.strokeStyle = COL.critical; sctx.lineWidth = 1.5; sctx.beginPath(); sctx.moveTo(x, Y(v0)); sctx.lineTo(X(tEnd), Y(v0)); sctx.stroke();
+    }
+    sctx.fillStyle = COL.critical; sctx.beginPath(); sctx.moveTo(x - 4, m.t); sctx.lineTo(x + 4, m.t); sctx.lineTo(x, m.t + 6); sctx.closePath(); sctx.fill();
+    sctx.font = '800 10px ' + COL.font; const right = x > W - 90; sctx.textAlign = right ? 'right' : 'left';
+    sctx.fillText(slowed ? `hit −${hm.dmg} · slowed ${drop} u/s` : `hit −${hm.dmg}`, x + (right ? -7 : 7), m.t + 7);
+  }
   // every shot of the match in the window: ● accurate / ✕ moving, blue hit / grey miss.
   // Placed at the line's value at that tick; a thin guide drops to the tick axis.
   const duelShot = new Map();
@@ -283,16 +337,17 @@ function renderSpeed(tick, st) {
     const ds = duelShot.get(f.tick);
     const accurate = ds ? ds.accurate : p.limit != null && p.speed <= p.limit;
     const x = X(f.tick), y = Y(p.speed), col = f.hit ? COL.hit : COL.miss;
-    sctx.fillStyle = 'rgba(255,255,255,.18)'; sctx.fillRect(Math.round(x) - 0.5, y + 7, 1, Y(0) - y - 7);
-    sctx.beginPath(); sctx.arc(x, y, 7.5, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
-    if (accurate) { sctx.beginPath(); sctx.arc(x, y, 5, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
-    else { sctx.strokeStyle = col; sctx.lineWidth = 2.6; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 4.5, y - 4.5); sctx.lineTo(x + 4.5, y + 4.5); sctx.moveTo(x + 4.5, y - 4.5); sctx.lineTo(x - 4.5, y + 4.5); sctx.stroke(); }
-    if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 8, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.5; sctx.stroke(); }
+    // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
+    sctx.fillStyle = 'rgba(255,255,255,.18)'; sctx.fillRect(Math.round(x) - 0.5, y + 6, 1, Math.max(0, Y(0) - y - 6));
+    sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
+    if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
+    else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
+    if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
     last = { x, y, accurate, ds, p };
   }
   if (last) {
     const t = last.accurate ? (last.ds && last.ds.accurateForMs != null ? `+${last.ds.accurateForMs} ms` : '') : `+${Math.round(last.p.speed - (last.p.limit || 0))} u/s over`;
-    if (t) { sctx.font = '800 11px ' + COL.font; sctx.fillStyle = last.accurate ? COL.edge : COL.serious; const right = last.x > W - 70; sctx.textAlign = right ? 'right' : 'left'; sctx.fillText(t, last.x + (right ? -11 : 11), Math.max(12, last.y - 9)); }
+    if (t) { sctx.font = '800 11px ' + COL.font; sctx.fillStyle = last.accurate ? COL.edge : COL.serious; const right = last.x > W - 110; sctx.textAlign = right ? 'right' : 'left'; sctx.fillText(t, last.x + (right ? -9 : 9), Math.max(12, last.y - 8)); }
   }
 }
 
@@ -361,33 +416,6 @@ function renderSummary() {
     <div class="s-row"><span>Median TTK</span><b>${F.ms(s.medianTimeToKillMs)}</b></div>`;
 }
 
-// timeline
-let tlScale = null;
-function buildTimeline() {
-  const rounds = O.header ? O.header.rounds : [];
-  $('tlRounds').innerHTML = ''; $('tlDuels').innerHTML = '';
-  if (!rounds.length) { tlScale = null; return; }
-  const a = rounds[0].startTick, b = rounds[rounds.length - 1].nextStartTick || rounds[rounds.length - 1].endTick || O.header.meta.lastTick;
-  tlScale = (t) => Math.max(0, Math.min(100, ((t - a) / (b - a)) * 100));
-  $('tlRounds').innerHTML = rounds.map((r, i) => {
-    const end = r.nextStartTick || r.endTick || b;
-    return `<div data-i="${i}" style="width:${tlScale(end) - tlScale(r.startTick)}%"></div>`;
-  }).join('');
-  if (O.analysis) $('tlDuels').innerHTML = O.analysis.duels.map((d) => `<i data-id="${d.id}" class="${F.outcome(d.outcome).cls}" style="left:${tlScale(d.firstContactTick)}%"></i>`).join('');
-}
-
-function renderTimeline(tick, st) {
-  if (!tlScale) { $('tlLeft').textContent = ''; $('tlRight').textContent = ''; return; }
-  $('tlHead').style.left = tlScale(tick) + '%';
-  const r = roundAt(tick);
-  document.querySelectorAll('#tlRounds div').forEach((el) => el.classList.toggle('cur', r && +el.dataset.i === O.header.rounds.indexOf(r)));
-  document.querySelectorAll('#tlDuels i').forEach((el) => el.classList.toggle('active', st.active && +el.dataset.id === st.active.id));
-  const inRound = r && r.freezeEndTick != null ? (tick - r.freezeEndTick) / tr() : null;
-  $('tlLeft').innerHTML = r ? `Round <b>${r.index + 1}</b> / ${O.header.rounds.length}${inRound != null && inRound >= 0 ? ` · ${F.clock(inRound)}` : ' · freeze time'}` : '';
-  const done = O.analysis ? O.analysis.duels.filter((d) => d.endTick < tick) : [];
-  $('tlRight').innerHTML = O.analysis ? `Duels so far <b>${done.filter((d) => d.outcome === 'won').length}W ${done.filter((d) => d.outcome === 'lost').length}L</b> of ${done.length}` : '';
-}
-
 function frame() {
   const tick = nowTick();
   renderChip(tick);
@@ -395,7 +423,6 @@ function frame() {
     const st = duelState(tick);
     renderDuel(tick, st);
     renderSpeed(tick, st);
-    renderTimeline(tick, st);
   } else if (!O.analysis) {
     $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {

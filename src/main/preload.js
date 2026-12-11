@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('api', {
   seek: (sec) => ipcRenderer.invoke('demo:seek', sec),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   getSession: () => ipcRenderer.invoke('session:get'),
+  resetOverlayLayout: (key) => ipcRenderer.invoke('overlay:resetLayout', key),
   saveBatchFiles: (files) => ipcRenderer.invoke('session:batchFiles', files),
   step: (ticks) => ipcRenderer.invoke('demo:step', ticks),
   on: (channel, fn) => {

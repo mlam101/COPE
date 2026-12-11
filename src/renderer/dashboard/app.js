@@ -335,6 +335,7 @@ $('optAutoHide').onchange = (e) => api.setSettings({ autoHideOverlay: e.target.c
 $('optAutoGsi').onchange = (e) => api.setSettings({ autoInstallGsi: e.target.checked });
 $('btnClearSaved').onclick = async () => { await api.clearSaved(); $('savedResult').textContent = 'Cleared.'; renderRecent(); };
 $('optPreRoll').onchange = (e) => api.setSettings({ preRollSec: +e.target.value });
+$('btnResetLayout').onclick = () => api.resetOverlayLayout();
 $('optScale').oninput = (e) => api.setSettings({ overlayScale: +e.target.value });
 $('optOpacity').oninput = (e) => api.setSettings({ overlayOpacity: +e.target.value });
 $('btnInstallGsi').onclick = async () => {

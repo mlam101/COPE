@@ -9,8 +9,8 @@
 </head>
 <body>
   <div id="root">
-    <div class="chip" id="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
-    <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
+    <div class="chip" id="chip" data-key="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
+    <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <button id="resetLayout">Reset to default</button> · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
 
     <section class="w" id="w-duel" data-key="duel">
       <div class="w-grip">Duel</div>
@@ -22,7 +22,7 @@
       <div class="hud">
         <div class="hud-graph">
           <canvas id="spark"></canvas>
-          <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span class="dim">last 4 s · ticks</span></div>
+          <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span><b class="hk">▼</b>you got hit</span><span><i class="tagz"></i>slowed by the hit</span><span class="dim">last 4 s · ticks</span></div>
         </div>
         <div class="hud-speed">
           <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
@@ -34,10 +34,6 @@
         </div>
       </div>
       <div class="hud-bottom">
-        <div class="hud-tl">
-          <div class="tl-info"><span id="tlLeft"></span><span id="tlRight"></span></div>
-          <div class="tl" id="tl"><div class="tl-rounds" id="tlRounds"></div><div class="tl-duels" id="tlDuels"></div><div class="tl-head" id="tlHead"></div></div>
-        </div>
         <div class="pb" id="pb">
           <button data-seek="-10">−10s</button><button data-seek="-5">−5</button><button data-seek="-2">−2</button>
           <button data-step="-1" title="One tick back">◀</button><button data-toggle title="Pause / play">❚❚</button><button data-step="1" title="One tick forward">▶</button>
