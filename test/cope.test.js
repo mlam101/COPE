@@ -108,3 +108,14 @@ test('speed distribution of first bullets and every bullet, in 5% steps', () => 
   const old = { ...ra.summary.counters.all }; delete old.firstSpeedDist; delete old.shotSpeedDist;
   assert.equal(Stats.mergeCounters(old, rb.summary.counters.all).firstSpeedDist.reduce((x, y) => x + y, 0), 1);
 });
+
+test('pro reference speed distributions line up with the COPE buckets', () => {
+  const Ref = require('../src/renderer/shared/pro-speed-reference');
+  assert.ok(Ref.sets.some((s) => s.id === 'donk') && Ref.sets.some((s) => s.id === 'cs2-pro'));
+  for (const s of Ref.sets) {
+    for (const k of ['first', 'every']) {
+      assert.equal(s[k].length, Stats.DIST_BUCKETS, `${s.id} ${k} has one value per bucket`);
+      assert.ok(Math.abs(s[k].reduce((a, b) => a + b, 0) - 1) < 0.01, `${s.id} ${k} shares add up to 1`);
+    }
+  }
+});

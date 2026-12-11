@@ -30,7 +30,7 @@
     <button data-tab="batch">Many demos &amp; groups</button>
     <button data-tab="lab">Spread lab</button>
     <span class="spacer"></span>
-    <label class="rule-toggle" title="COPE's counting rules from the video: rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules"> COPE rules</label>
+    <label class="rule-toggle" title="COPE's counting rules from the video: rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules" checked> COPE rules</label>
   </nav>
   <div class="statusbar" id="status"></div>
 
@@ -100,6 +100,7 @@
       <p class="hint" id="allHint">Analyze every player of the loaded demo and compare their run-and-gun numbers. Click a row to open that player's duels.</p>
       <div class="table-wrap tall"><table class="cope" id="allTable"></table></div>
     </div>
+    <div class="card" id="speedDistCardAll" hidden></div>
   </section>
 
   <section class="tab page" id="tab-batch" hidden>
@@ -117,6 +118,7 @@
       <div class="card" id="bulletsCard"></div>
       <div class="card">
         <div class="card-head"><h2>Players across demos</h2><input type="search" id="batchSearch" placeholder="Filter players…"></div>
+        <p class="hint">Click a player to add them to the speed chart.</p>
         <div class="table-wrap tall"><table class="cope" id="batchTable"></table></div>
       </div>
     </div>
@@ -193,6 +195,7 @@
   <script src="../shared/charts.js"></script>
   <script src="../shared/spread.js"></script>
   <script src="../../core/stats.js"></script>
+  <script src="../shared/pro-speed-reference.js"></script>
   <script src="app.js"></script>
   <script src="views.js"></script>
 </body>
