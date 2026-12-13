@@ -301,7 +301,9 @@ function renderWeapons() {
 function currentTick() {
   const s = S.sync;
   if (!s || s.anchorTick == null) return null;
-  return Math.round(s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64 + (s.offsetTicks || 0));
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64;
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return Math.round(t + (s.offsetTicks || 0));
 }
 function onSync(s) {
   S.sync = s;

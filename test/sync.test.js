@@ -34,12 +34,55 @@ test('DemoClock learns playback rate and detects pause', () => {
   // 2x timescale
   c.update(1128 + 128, 3000); c.update(1128 + 256, 4000); c.update(1128 + 384, 5000);
   assert.ok(Math.abs(c.rate - 2) < 0.01, `rate ${c.rate}`);
-  // pause
-  c.update(1512, 5500); c.update(1512, 6100);
+  // pause: the countdown stops changing; the clock stops within one 0.1 s bucket at once,
+  // and reports paused once the silence is longer than this timescale's normal gap
+  c.update(1512, 5500);
+  assert.ok(c.tick(5600) <= 1512 + 6.4 + 2 * 64 * 0.3 + 1, 'clamped to the bucket right away');
+  c.update(1512, 6300);
   assert.equal(c.rate, 0);
-  assert.equal(c.tick(9000), 1512);
+  const paused = c.tick(9000);
+  assert.ok(paused >= 1512 && paused <= 1519, `paused at ${paused}`);
   c.nudge(-0.5);
-  assert.equal(c.tick(9000), 1480);
+  assert.equal(c.tick(9000), paused - 32);
+});
+
+// GSI simulation: countdown rounded to 0.1 s, sent on change (50 ms throttle, up to 30 ms late)
+// plus a 0.5 s heartbeat. Samples the clock every 15 ms like a frame loop.
+function simulate(rate, { secs = 20, pauseAt = null, resumeAt = null } = {}) {
+  let x = 7; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+  const tr = 64, END = 100000, T0 = END - 100 * tr, c = new DemoClock(tr);
+  const pausedFor = (ms) => (pauseAt == null || ms < pauseAt ? 0 : (resumeAt == null ? ms : Math.min(ms, resumeAt)) - pauseAt);
+  const truth = (ms) => T0 + (rate * tr * (ms - pausedFor(ms))) / 1000;
+  let lastVal = null, lastSend = -1e9, pending = [], prev = null, back = 0, maxErr = 0, maxJump = 0, prevRaw = null, prevTruth = null;
+  for (let ms = 0; ms < secs * 1000; ms += 5) {
+    const v = Math.round(((END - truth(ms)) / tr) * 10) / 10;
+    if ((v !== lastVal || ms - lastSend >= 500) && ms - lastSend >= 50) { pending.push({ at: ms + rnd() * 30, v }); lastVal = v; lastSend = ms; }
+    pending = pending.filter((p) => (p.at <= ms ? (c.update(Math.round(END - p.v * tr), ms), false) : true));
+    if (ms > 3000 && ms % 15 === 0) {
+      const t = c.tick(ms), raw = c.rawTick(ms), tt = truth(ms);
+      if (prev != null && t < prev) back++;
+      if (prevRaw != null && (pauseAt == null || ms < pauseAt || ms > (resumeAt || Infinity) + 1500)) maxJump = Math.max(maxJump, Math.abs(raw - prevRaw - (tt - prevTruth)));
+      if (pauseAt == null || ms < pauseAt || ms > (resumeAt || Infinity) + 1500) maxErr = Math.max(maxErr, Math.abs(t - tt));
+      prev = t; prevRaw = raw; prevTruth = tt;
+    }
+  }
+  return { c, back, maxErr, maxJump };
+}
+for (const rate of [0.1, 0.25, 0.5, 1, 2]) {
+  test(`smooth playback at ${rate}x: learns the rate, never steps back, no nudges`, () => {
+    const r = simulate(rate);
+    assert.equal(r.c.rate, rate);
+    assert.equal(r.back, 0, 'clock stepped backwards');
+    assert.ok(r.maxJump < 0.5, `largest frame-to-frame correction ${r.maxJump.toFixed(2)} ticks`);
+    assert.ok(r.maxErr <= 8, `max error ${r.maxErr.toFixed(1)} ticks`);
+  });
+}
+test('slow playback: pause and resume are picked up', () => {
+  const r = simulate(0.25, { secs: 20, pauseAt: 8000, resumeAt: 12000 });
+  assert.equal(r.c.rate, 0.25);
+  assert.ok(r.maxErr <= 8, `max error after resume ${r.maxErr.toFixed(1)} ticks`);
+  const p = simulate(0.25, { secs: 12, pauseAt: 8000 });
+  assert.equal(p.c.rate, 0);
 });
 test('duelAt', () => {
   const duels = [{ startTick: 10, endTick: 20 }, { startTick: 40, endTick: 50 }];
