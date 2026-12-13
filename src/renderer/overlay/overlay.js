@@ -1,5 +1,5 @@
 'use strict';
-/* global window, document, F, requestAnimationFrame, getComputedStyle, api */
+/* global window, document, F, requestAnimationFrame, getComputedStyle, api, performance */
 // `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
@@ -101,10 +101,29 @@ document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
-function nowTick() {
+// the synced clock from main (anchor + rate, never past maxTick)
+function syncedTick() {
   const s = O.sync;
   if (!s || s.anchorTick == null) return null;
-  return s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr() + (s.offsetTicks || 0);
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr();
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return t + (s.offsetTicks || 0);
+}
+// What the overlay draws: runs at the playback rate and eases toward the synced clock
+// instead of jumping to it, so GSI corrections (big at slow timescales) don't show as
+// nudges. It never runs backwards while playing; a real seek (> 0.5 s off) snaps.
+let shown = null;
+function nowTick() {
+  const target = syncedTick(), now = performance.now();
+  if (target == null) { shown = null; return null; }
+  const rate = O.sync.rate || 0;
+  if (!shown || Math.abs(target - shown.tick) > 0.5 * tr()) { shown = { tick: target, time: now }; return target; }
+  const dt = Math.min(0.1, (now - shown.time) / 1000);
+  const pred = shown.tick + rate * tr() * dt;
+  let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
+  if (rate > 0 && next < shown.tick) next = shown.tick;
+  shown = { tick: next, time: now };
+  return next;
 }
 
 function roundAt(tick) {
