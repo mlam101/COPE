@@ -95,6 +95,13 @@ const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerDa
 let reqId = 0;
 const pending = new Map();
 worker.on('message', (m) => {
+  if (m.preparation) {
+    if (m.preparation.loadId === state.loadId) {
+      state.preparation = m.preparation;
+      dashboard?.webContents.send('timeline:progress', m.preparation);
+    }
+    return;
+  }
   if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
   const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
 const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
@@ -423,7 +430,16 @@ ipcMain.handle('sync:nudge', (_e, sec) => { clock.nudge(Number(sec) || 0); pushS
 ipcMain.handle('sync:manual', (_e, tick, rate = 1) => { clock.set(Number(tick), Date.now(), rate); pushSync(); });
 ipcMain.handle('gsi:install', () => { state.gsiCfg = installCfg({ port: settings.gsiPort, token: settings.gsiToken }); return state.gsiCfg; });
 ipcMain.handle('recent:list', async () => { try { return (await ask({ type: 'recent', limit: 8 })).recent; } catch { return []; } });
-ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); try { fs.unlinkSync(batchResultFile()); } catch { /* none */ } return true; });
+ipcMain.handle('cache:clear', async () => {
+  const loadId = state.loadId;
+  await ask({ type: 'clearCache' });
+  if (state.loadId === loadId) {
+    state.preparation = null;
+    dashboard?.webContents.send('timeline:progress', null);
+  }
+  try { fs.unlinkSync(batchResultFile()); } catch { /* none */ }
+  return true;
+});
 ipcMain.handle('session:get', () => ({ batchFiles: session.batchFiles || [], batch: readBatchResult() }));
 ipcMain.handle('session:batchFiles', (_e, files) => { saveSession({ batchFiles: Array.isArray(files) ? files : [] }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
@@ -474,7 +490,7 @@ let flushed = false;
 app.on('before-quit', (e) => {
   if (flushed) return;
   e.preventDefault();
-  Promise.race([ask({ type: 'flush' }), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
+  Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());

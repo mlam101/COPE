@@ -72,3 +72,66 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   await s2.end();
   console.log(`# second session: load + analysis + all players in ${ms} ms`);
 });
+
+test('opening a demo prepares its movement curves and resumes a partial cache', { skip: !file, timeout: 180000 }, async t => {
+  const { Worker } = require('node:worker_threads');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { AnalysisCache } = require('../src/main/analysis-cache');
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cope-prepare-'));
+  const worker = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), {
+    workerData: { cacheDir, prepareTimelines: true },
+  });
+  t.after(async () => { await worker.terminate(); fs.rmSync(cacheDir, { recursive: true, force: true }); });
+  const updates = new Map(), pending = new Map();
+  let id = 0;
+  function ask(type) {
+    const next = ++id;
+    const result = new Promise((resolve, reject) => pending.set(next, { resolve, reject }));
+    worker.postMessage({ id: next, type, file });
+    return result;
+  }
+  let reopen, durableAtInterruption;
+  worker.on('message', msg => {
+    if (msg.preparation) {
+      const p = msg.preparation;
+      const list = updates.get(p.loadId) || [];
+      list.push(p);
+      updates.set(p.loadId, list);
+      if (!reopen && p.ready > 0 && p.ready < p.total) {
+        const snapshot = new AnalysisCache(cacheDir).read(file);
+        durableAtInterruption = Object.values(snapshot?.players ?? {}).filter(a => a.timeline).length;
+        reopen = ask('load');
+      }
+      return;
+    }
+    const job = pending.get(msg.id);
+    if (!job) return;
+    pending.delete(msg.id);
+    if (msg.ok) job.resolve(msg); else job.reject(new Error(msg.error));
+  });
+  async function waitFor(test) {
+    const end = Date.now() + 60000;
+    while (!test()) {
+      if (Date.now() > end) throw new Error('Movement preparation timed out: ' + JSON.stringify([...updates]));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+  }
+  const first = await ask('load');
+  assert.equal(first.fromDisk, false);
+  await waitFor(() => reopen);
+  assert.ok(durableAtInterruption > 0, 'progress was saved before advertising a prepared curve');
+  const resumed = await reopen;
+  assert.equal(resumed.fromDisk, true);
+  await waitFor(() => updates.get(resumed.loadId)?.some(p => p.error || p.failed || p.total > 0 && p.ready === p.total));
+  const history = updates.get(resumed.loadId);
+  assert.ok(history[0].ready > 0, 'completed players survived the switch');
+  assert.equal(history.at(-1).failed, 0);
+  assert.equal(history.at(-1).ready, history.at(-1).total);
+  await ask('flush');
+  const saved = new AnalysisCache(cacheDir).read(file);
+  assert.equal(saved.header.movementRoster.length, history.at(-1).total);
+  for (const sid of saved.header.movementRoster) assert.ok(Array.isArray(saved.players[sid].timeline));
+  const hot = await ask('load');
+  await waitFor(() => updates.has(hot.loadId));
+  assert.equal(updates.get(hot.loadId)[0].ready, history.at(-1).total);
+});

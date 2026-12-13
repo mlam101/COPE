@@ -34,8 +34,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 }
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
-function loadDemo(file) {
-  const buf = fs.readFileSync(file); // parse from memory once, reuse for every pass
+function loadDemo(file, buf = fs.readFileSync(file)) {
   const header = dp().parseHeader(buf) || {};
   const playerInfo = dp().parsePlayerInfo(buf) || [];
 
@@ -196,12 +195,12 @@ function makeTickSource(buf, buttonsProp, tickrate = 64) {
   };
 }
 
-/** Low-rate speed timeline of one player for the whole match (overlay gauge). */
+/** Per-tick speed and input timeline of one player for the whole match (overlay gauge). */
 /**
  * One compact row per sampled tick for the overlay's always-on HUD:
  * [tick, speed, alive, weapon, scoped, lateral speed (+ = left/A), crouched, airborne, walking, buttons]
  */
-const TIMELINE_EVERY = 2;
+const TIMELINE_EVERY = 1;
 function timelineRow(t, s) {
   if (!s) return [t, null, 0, null, 0, null, 0, 0, 0, null];
   const yr = ((s.yaw || 0) * Math.PI) / 180;
@@ -210,11 +209,49 @@ function timelineRow(t, s) {
   return [t, known ? Math.round(Math.hypot(s.vx, s.vy)) : null, s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
     lat, (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
-function speedTimeline(buf, steamid, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
-  const ticks = [];
-  for (let t = 0; t <= lastTick; t += every) ticks.push(t);
-  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', ...(buttonsProp ? [buttonsProp] : [])];
-  return parseWithVelocity(buf, props, ticks, [steamid], tickrate).map((r) => { if (buttonsProp) r.buttons = r[buttonsProp]; return timelineRow(r.tick, normState(r)); });
+
+// Ask the parser for columns grouped by player. A small group shares one scan
+// of the recording and avoids allocating a JS object for every native sample.
+function speedTimelines(buf, ids, lastTick, every = TIMELINE_EVERY, buttonsProp = null, tickrate = 64) {
+  const timelines = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return timelines;
+  const previous = new Map();
+  const span = Math.min(240000, Math.floor(540000 / ids.length));
+  for (let start = 0; start <= lastTick; start += span) {
+    const end = Math.min(start + span - 1, lastTick);
+    const ticks = lastTick < span ? null : Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    const groups = movementColumns(buf, ids, ticks, buttonsProp);
+    for (const id of ids) {
+      const col = groups[id];
+      if (!col?.tick?.length) continue;
+      const times = col.tick;
+      // Preserve the last sample at each tick, including after a demo restart.
+      const indices = times.some((t, i) => i && t < times[i - 1])
+        ? Array.from(times.keys()).sort((a, b) => times[a] - times[b]) : null;
+      let prev = previous.get(id);
+      const rows = timelines.get(id);
+      for (let n = 0; n < times.length; n++) {
+        const i = indices ? indices[n] : n, tick = times[i];
+        if (tick < start || tick > end || times[indices ? indices[n + 1] : n + 1] === tick) continue;
+        const pos = { tick, X: col.X?.[i], Y: col.Y?.[i], Z: col.Z?.[i] };
+        if (tick % every === 0) {
+          const [vx, vy] = velocityBetween(prev?.tick === tick - 1 ? prev : null, pos, tickrate);
+          rows.push(timelineRow(tick, {
+            vx, vy, yaw: col.yaw?.[i], alive: col.is_alive?.[i], weapon: col.active_weapon_name?.[i],
+            scoped: col.is_scoped?.[i], duck: col.duck_amount?.[i], airborne: col.is_airborne?.[i],
+            walking: col.is_walking?.[i], buttons: buttonsProp ? col[buttonsProp]?.[i] : null,
+          }));
+        }
+        prev = pos;
+      }
+      previous.set(id, prev);
+    }
+  }
+  return timelines;
+}
+
+function speedTimeline(buf, steamid, ...args) {
+  return speedTimelines(buf, [steamid], ...args).get(steamid);
 }
 
 module.exports = { velocityBetween, loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };

@@ -67,6 +67,14 @@ api.on('status', (s) => {
   el.className = 'statusbar' + (s.busy ? ' busy' : '') + (s.error ? ' error' : '');
   el.textContent = s.error || s.text || '';
 });
+function showPreparation(p) {
+  const label = $('timelineProgress');
+  label.hidden = !p;
+  if (!p) return;
+  label.textContent = p.error ? 'Movement preparation interrupted' :
+    `Movement ready · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} failed` : '');
+}
+api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
 function setLoadingPlayer(p) {
   S.loading = p;
@@ -97,6 +105,7 @@ api.getState(true).then((st) => {
   S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
   if (st.header) onHeader(st.header);
+  showPreparation(st.preparation);
   if (st.analysis) onAnalysis(st.analysis);
   if (st.loading) setLoadingPlayer(st.loading);
   onSync(st.sync);
