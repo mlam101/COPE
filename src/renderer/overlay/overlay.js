@@ -453,8 +453,10 @@ function frame() {
   } else if (!O.analysis) {
     $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {
-    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+    O.lastKey = null;
+    $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
+  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || !O.analysis ? 'hidden' : '';
   setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
 }
 window.addEventListener('resize', applySettings);

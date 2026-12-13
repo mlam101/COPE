@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('api', {
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
   setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
-  gotoTick: (tick, preRoll) => ipcRenderer.invoke('demo:goto', tick, preRoll),
+  gotoTick: (tick, preRoll, pauseAtTarget) => ipcRenderer.invoke('demo:goto', tick, preRoll, pauseAtTarget),
   demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
   nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),
