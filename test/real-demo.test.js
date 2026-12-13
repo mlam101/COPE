@@ -67,6 +67,17 @@ test('real demo: analysis is saved and reused by the next session', { skip: !fil
   const full = await s2.ask({ type: 'timeline', steamid: other, generation: 0 });
   assert.ok(full.timeline.length > 0);
   assert.ok(!s2.progress.some(t => /Parsing/.test(t)), 'movement should not require reparsing events');
+  // Legacy full caches gain their small summary on first batch use.
+  const { AnalysisCache } = require('../src/main/analysis-cache');
+  await s2.ask({ type: 'flush' });
+  const disk = new AnalysisCache(cacheDir);
+  fs.unlinkSync(disk.summaryFile(disk.keyFor(file).key));
+  const batch = { type: 'batch', files: [{ file, group: 'test' }] };
+  const migrated = (await s2.ask(batch)).result;
+  assert.equal(migrated.demos[0].cached, true);
+  assert.equal(migrated.players.length, all1.length);
+  assert.equal(disk.readSummary(file).analyses.length, all1.length);
+  assert.deepEqual((await s2.ask(batch)).result, migrated);
   const recent = (await s2.ask({ type: 'recent' })).recent;
   assert.equal(recent[0].file, path.resolve(file));
   await s2.end();
