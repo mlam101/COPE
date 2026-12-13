@@ -178,7 +178,7 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
     let unread = scanOrder;
     while (unread.length) {
       const firstGroup = unread.length === scanOrder.length;
-      const ordered = unread;
+      const ordered = cameraFirst(unread, cameraTarget(demo));
       const size = firstGroup ? firstGroupSize : groupSize;
       const group = ordered.slice(0, size);
       unread = ordered.slice(size);
@@ -194,21 +194,14 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
           analysis.timeline = timelineFor(demo, id);
           checkpoint();
         }
-      // Checkpoint the first player as soon as its samples arrive.
-      const id = firstGroup ? group[0] : null;
-      if (id && demo.samples.has(id) && !demo.cache.get(id)?.timeline) {
-        const analysis = playerAnalysis(demo, id);
-        analysis.timeline = timelineFor(demo, id);
-        checkpoint();
       }
+      // Checkpoint the first player as soon as its samples arrive.
       await new Promise(resolve => setImmediate(resolve));
       if (signal.aborted) return;
     }
     // Preserve all duel details for crash recovery. Once the samples are in
     // memory, pick each remaining checkpoint group using the current camera.
     for (const id of cameraFirst(pending, cameraTarget(demo))) playerAnalysis(demo, id);
-    // Preserve all duel details for crash recovery, then checkpoint three curves at a time.
-    for (const id of pending) playerAnalysis(demo, id);
     let remaining = pending.filter(id => !demo.cache.get(id)?.timeline);
     while (remaining.length) {
       await new Promise(resolve => setImmediate(resolve));
@@ -232,21 +225,11 @@ async function prepareTimelines(demo, loadId, priority) {
   const roster = movementPlayers(demo);
   demo.firstPlayer = first;
   const players = cameraFirst(roster, cameraTarget(demo));
-async function prepareTimelines(demo, loadId) {
-  const controller = new AbortController();
-  demo.preparation = controller;
-  const { signal } = controller;
-  await Promise.resolve();
-  if (signal.aborted) return;
-  const roster = movementPlayers(demo);
-
-  const players = roster;
   const failures = new Set();
   const published = new Set();
   const report = () => {
     // Warm the actual overlay before advertising these curves as ready.
     if (workerData.selection) for (const id of cameraFirst(players, cameraTarget(demo))) {
-    if (workerData.selection) for (const id of players) {
       const analysis = demo.cache.get(id);
       if (!analysis?.timeline || published.has(id)) continue;
       parentPort.postMessage({ loadId, preparedCurve: MovementPages.pack(analysis.timeline), details: detailsOf(analysis) });

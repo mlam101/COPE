@@ -132,7 +132,7 @@ function normState(row) {
 // Key-press data ("buttons", a u64 bitmask that demoparser2 returns as a string) is in
 // most CS2 demos but not guaranteed. Probe ticks spread over the whole match, all players.
 // Returns the field that carries them in this demo, or null.
-const BUTTON_PROPS = ['buttons', 'usercmd_buttonstate_1', 'usercmd_buttons_held'];
+const BUTTON_PROPS = ['usercmd_buttonstate_1', 'usercmd_buttons_held', 'buttons'];
 function findButtonsProp(buf, probeTicks) {
   for (const prop of BUTTON_PROPS) {
     try {

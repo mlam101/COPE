@@ -35,9 +35,13 @@
       </div>
       <div class="hud-bottom">
         <div class="pb" id="pb">
-          <button data-seek="-10">−10s</button><button data-seek="-5">−5</button><button data-seek="-2">−2</button>
-          <button data-step="-1" title="One tick back">◀</button><button data-toggle title="Pause / play">❚❚</button><button data-step="1" title="One tick forward">▶</button>
-          <button data-seek="2">+2</button><button data-seek="5">+5</button><button data-seek="10">+10s</button>
+          <button data-seek="-10" title="Back 10 seconds" aria-label="Back 10 seconds"><span aria-hidden="true" class="rewind-icon">↺</span>10 s</button>
+          <button data-seek="10" title="Forward 10 seconds" aria-label="Forward 10 seconds">10 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
+          <button data-seek="-5" title="Back 5 seconds" aria-label="Back 5 seconds"><span aria-hidden="true" class="rewind-icon">↺</span>5 s</button>
+          <button data-seek="5" title="Forward 5 seconds" aria-label="Forward 5 seconds">5 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
+          <button data-seek="-2" title="Back 2 seconds" aria-label="Back 2 seconds"><span aria-hidden="true" class="rewind-icon">↺</span>2 s</button>
+          <button data-seek="2" title="Forward 2 seconds" aria-label="Forward 2 seconds">2 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
+          <div class="tick-controls"><button data-step="-1" aria-label="Previous tick" title="Previous tick">◁</button><span>TICK</span><button data-step="1" aria-label="Next tick" title="Next tick">▷</button></div>
         </div>
       </div>
     </section>
@@ -45,11 +49,10 @@
     <section class="w" id="w-keys" data-key="keys">
       <div class="w-grip">Keys</div>
       <div class="keys" id="keys">
-        <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
+        <kbd data-k="W">W</kbd><kbd data-k="M1" aria-label="Left mouse button" title="Left mouse button"><i class="mouse-icon left" aria-hidden="true"></i></kbd><kbd data-k="M2" aria-label="Right mouse button" title="Right mouse button"><i class="mouse-icon right" aria-hidden="true"></i></kbd>
         <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
         <kbd data-k="JUMP" class="space">JUMP</kbd>
       </div>
-      <div class="hold" id="hudHold"></div>
       <div class="keys-note" id="keysNote"></div>
     </section>
 
