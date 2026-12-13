@@ -41,7 +41,7 @@ function hitgroupName(hg) {
 }
 const isHead = (hg) => hitgroupName(hg) === 'head';
 
-const speed2d = (s) => (s ? Math.hypot(s.vx || 0, s.vy || 0) : 0);
+const speed2d = (s) => (s && Number.isFinite(s.vx) && Number.isFinite(s.vy) ? Math.hypot(s.vx, s.vy) : null);
 
 function eyePos(s) {
   const crouch = s.duck || 0; // 0..1
@@ -212,7 +212,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     d.endTick = d.lastTick + post;
     for (let t = Math.max(0, d.startTick); t <= d.endTick; t++) wanted.add(t);
   }
-  const duelEnemies = [...new Set(duels.map((d) => d.enemy))];
+  const duelEnemies = [...new Set(duels.map((d) => d.enemy).filter(Boolean))];
   const dense = tickSource([...wanted].sort((a, b) => a - b), [me, ...duelEnemies]);
 
   // --- 4. per-duel metrics ---------------------------------------------------
@@ -227,7 +227,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   function buildDuel(d, idx) {
     const enemy = d.enemy;
     const shots = myShots
-      .filter((s) => s.tick >= d.firstTick - Math.round(0.05 * tr) && s.tick <= d.lastTick && (s.target === enemy || s.hits.some((h) => h.victim === enemy)))
+      .filter((s) => s.tick >= d.firstTick - Math.round(0.05 * tr) && s.tick <= d.lastTick && ((enemy != null && s.target === enemy) || s.hits.some((h) => h.victim === enemy)))
       .map((s) => shotRecord(s, d));
     const killC = d.contacts.find((c) => c.kind === 'myKill');
     const deathC = d.contacts.find((c) => c.kind === 'enemyKill');
@@ -260,6 +260,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
 
     const hits = shots.filter((s) => s.hit).length;
     const hs = shots.filter((s) => s.headshot).length;
+    const measured = shots.filter((s) => s.speed != null);
     const accShots = shots.filter((s) => s.accurate).length;
     const s0 = shots[0];
 
@@ -273,7 +274,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
         const wk = W.weaponKey(m.weapon);
         const yr = (m.yaw * Math.PI) / 180;
         speedTrace.push({ tick: t, speed: round1(speed2d(m)), limit: round1(W.accurateSpeed(wk, m.scoped)), crouch: (m.duck || 0) > 0.5, air: !!m.airborne,
-          lat: round1(-(m.vx || 0) * Math.sin(yr) + (m.vy || 0) * Math.cos(yr)), // + = moving left (A), - = right (D)
+          lat: speed2d(m) == null ? null : round1(-m.vx * Math.sin(yr) + m.vy * Math.cos(yr)), // + = moving left (A), - = right (D)
           walk: !!m.walking, buttons: m.buttons ?? null });
         if ((t - d.startTick) % 4 === 0) meTrail.push([round1(m.x), round1(m.y), round1(m.yaw)]);
       }
@@ -282,7 +283,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
 
     // counter-strafe: was the player moving fast just before the first shot, and slow at the shot?
     let counterStrafe = null;
-    if (s0) {
+    if (s0 && s0.speed != null) {
       const look = Math.round(opts.counterStrafeLookbackSec * tr);
       const before = speedTrace.filter((p) => p.tick >= s0.tick - look && p.tick < s0.tick);
       const peak = before.length ? Math.max(...before.map((p) => p.speed)) : null;
@@ -304,24 +305,24 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       // how long the player had been continuously at accurate speed when the bullet left the gun ("+42 ms")
       if (s.accurate) {
         let t = s.tick - 1;
-        while (traceAt.has(t) && traceAt.get(t).speed <= traceAt.get(t).limit) t--;
-        s.accurateForMs = traceAt.has(t) ? Math.round(((s.tick - 1 - t) / tr) * 1000) : null; // null = accurate for the whole window
+        while (traceAt.get(t)?.speed != null && traceAt.get(t).speed <= traceAt.get(t).limit) t--;
+        s.accurateForMs = traceAt.get(t)?.speed != null ? Math.round(((s.tick - 1 - t) / tr) * 1000) : null; // null = accurate for the whole window
       } else s.accurateForMs = null;
-      s.overLimit = Math.round(s.speed - s.limit);
+      s.overLimit = s.speed == null ? null : Math.round(s.speed - s.limit);
       // accurate only because an enemy bullet slowed the player down ("the T counter-strafed for him")
       const tagged = enemyHitTicks.filter((t) => t <= s.tick && t >= s.tick - opts.tagWindowSec * tr);
       if (s.accurate && tagged.length) {
         const pre = traceAt.get(Math.min(...tagged) - 1);
         s.taggedSlowdown = !!(pre && pre.speed > pre.limit);
       } else s.taggedSlowdown = false;
-      s.lucky = !s.accurate && s.hit; // inaccurate (running) shot that still did damage
+      s.lucky = s.accurate === false && s.hit; // inaccurate (running) shot that still did damage
     }
     let avgSpeed2s = null, firstShotStopped = null, stillBeforeShotMs = null;
     if (s0) {
-      const w2 = speedTrace.filter((p) => p.tick >= s0.tick - opts.preShotWindowSec * tr && p.tick < s0.tick);
+      const w2 = speedTrace.filter((p) => p.speed != null && p.tick >= s0.tick - opts.preShotWindowSec * tr && p.tick < s0.tick);
       avgSpeed2s = w2.length ? round1(mean(w2.map((p) => p.speed))) : null;
-      firstShotStopped = s0.speed <= W.maxSpeedFor(s0.weapon, s0.scoped) * opts.stoppedRatio;
-      stillBeforeShotMs = s0.accurate ? s0.accurateForMs : 0;
+      firstShotStopped = s0.speed == null ? null : s0.speed <= W.maxSpeedFor(s0.weapon, s0.scoped) * opts.stoppedRatio;
+      stillBeforeShotMs = s0.speed == null ? null : s0.accurate ? s0.accurateForMs : 0;
     }
     // AD-AD: lateral direction reversals while engaging (from 1 s before first contact to the end)
     let adadReversals = 0, lastDir = 0;
@@ -350,7 +351,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       id: idx + 1,
       round: d.roundIndex + 1,
       roundIndex: d.roundIndex,
-      enemy, enemyName: nameOf.get(enemy) || enemy,
+      enemy, enemyName: nameOf.get(enemy) || enemy || 'Unidentified opponent',
       startTick: d.startTick, endTick: d.endTick, firstContactTick: d.firstTick, lastContactTick: d.lastTick,
       roundTime: rd && rd.freezeEndTick != null ? round1((d.firstTick - rd.freezeEndTick) / tr) : null,
       outcome, tradedBy, tradedByName: tradedBy ? nameOf.get(tradedBy) : null,
@@ -366,8 +367,8 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       enemyShots: enemyShotCount, enemyHits: enemyHits.length,
       shotFirst, firstShotHit: s0 ? s0.hit : null,
       firstShotSpeed: s0 ? s0.speed : null, firstShotAccurate: s0 ? s0.accurate : null,
-      avgShotSpeed: shots.length ? round1(mean(shots.map((s) => s.speed))) : null,
-      accurateShotPct: pct(accShots, shots.length),
+      avgShotSpeed: round1(mean(measured.map((s) => s.speed))),
+      accurateShotPct: pct(accShots, measured.length),
       counterStrafe, stopTimeMs: s0 ? s0.stopTimeMs ?? null : null,
       crosshairErrorDeg: s0 && s0.aimErrorDeg != null ? round1(s0.aimErrorDeg) : null,
       timeToDamageMs: firstHit ? Math.round(((firstHit.tick - d.firstTick) / tr) * 1000) : null,
@@ -378,7 +379,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       killFlags: killC ? flags(killC.ev) : deathC ? flags(deathC.ev) : [],
       avgSpeed2s, firstShotStopped, stillBeforeShotMs, adadReversals, adad: adadReversals >= 2, apm,
       luckyShots: shots.filter((x) => x.lucky).length, taggedShots: shots.filter((x) => x.taggedSlowdown).length,
-      inaccurateShots: shots.filter((x) => !x.accurate).length,
+      inaccurateShots: shots.filter((x) => x.accurate === false).length,
       copeWeapon: s0 ? W.isCopeWeapon(s0.weapon) : false,
       killWindowShots: killC ? shots.filter((x) => x.tick >= killC.tick - 2 * tr).length : null,
       speedTrace, meTrail, enTrail,
@@ -394,13 +395,14 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       tick: s.tick,
       t: round1((s.tick - d.firstTick) / tr * 1000) / 1000,
       weapon: s.weapon,
-      speed, limit, accurate: speed <= limit,
-      speedRatio: round1(speed / W.maxSpeedFor(s.weapon, st.scoped) * 100) / 100,
+      speed, limit, accurate: speed == null ? null : speed <= limit,
+      speedRatio: speed == null ? null : round1(speed / W.maxSpeedFor(s.weapon, st.scoped) * 100) / 100,
       crouched: (st.duck || 0) > 0.5, scoped: !!st.scoped, airborne: !!st.airborne,
       flashed: (st.flash || 0) > 0,
       sprayIndex: st.shotsFired ?? null,
       hit: enemyHits.length > 0,
       otherHit: s.hits.length > enemyHits.length,
+      targetEvidence: enemyHits.length ? 'damage' : 'aim',
       headshot: enemyHits.some((h) => isHead(h.hitgroup)),
       damage: enemyHits.reduce((a, h) => a + (h.dmg || 0), 0),
       hitgroups: enemyHits.map((h) => hitgroupName(h.hitgroup)),
@@ -420,7 +422,11 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     summary,
     duels: out,
     // every gun shot of the match, in or out of a duel (the overlay graph marks them all)
-    fireMarks: myShots.map((x) => ({ tick: x.tick, weapon: x.weapon, hit: x.hits.length > 0, headshot: x.hits.some((h) => isHead(h.hitgroup)) })),
+    fireMarks: myShots.map((s) => ({
+      tick: s.tick, weapon: s.weapon, speed: round1(speed2d(s.state)),
+      limit: round1(W.accurateSpeed(s.weapon, s.state?.scoped)),
+      hit: s.hits.length > 0, headshot: s.hits.some((h) => isHead(h.hitgroup)),
+    })),
     // every enemy bullet that hit the player (the overlay graph shows the tagging slowdown after each)
     hurtMarks: raw.hurts.filter((h) => h.victim === me && h.attacker && h.attacker !== me && h.attackerTeam !== h.victimTeam)
       .map((h) => ({ tick: h.tick, dmg: h.dmg || 0, hitgroup: hitgroupName(h.hitgroup), attacker: nameOf.get(h.attacker) || h.attacker })),
@@ -441,6 +447,7 @@ function flags(ev) {
 
 function summarize(duels, allShots) {
   const shots = duels.flatMap((d) => d.shots);
+  const measured = shots.filter((s) => s.speed != null);
   const won = duels.filter((d) => d.outcome === 'won').length;
   const lost = duels.filter((d) => d.outcome === 'lost').length;
   const traded = duels.filter((d) => d.outcome === 'traded').length;
@@ -449,10 +456,11 @@ function summarize(duels, allShots) {
   const firsts = duels.filter((d) => d.shots.length);
   const byWeapon = {};
   for (const s of shots) {
-    const w = (byWeapon[s.weapon] = byWeapon[s.weapon] || { weapon: s.weapon, shots: 0, hits: 0, hs: 0, accurate: 0, speedSum: 0 });
-    w.shots++; w.hits += s.hit ? 1 : 0; w.hs += s.headshot ? 1 : 0; w.accurate += s.accurate ? 1 : 0; w.speedSum += s.speed;
+    const w = (byWeapon[s.weapon] = byWeapon[s.weapon] || { weapon: s.weapon, shots: 0, hits: 0, hs: 0, accurate: 0, measured: 0, speedSum: 0 });
+    w.shots++; w.hits += s.hit ? 1 : 0; w.hs += s.headshot ? 1 : 0; w.accurate += s.accurate ? 1 : 0;
+    if (s.speed != null) { w.measured++; w.speedSum += s.speed; }
   }
-  const accAcc = shots.filter((s) => s.accurate), accMov = shots.filter((s) => !s.accurate);
+  const accAcc = shots.filter((s) => s.accurate), accMov = shots.filter((s) => s.accurate === false);
   const cs = firsts.filter((d) => d.counterStrafe === 'counter-strafed');
   return {
     duels: duels.length, won, lost, traded,
@@ -469,13 +477,13 @@ function summarize(duels, allShots) {
     accuracy: pct(shots.filter((s) => s.hit).length, shots.length),
     hsRate: pct(shots.filter((s) => s.headshot).length, shots.filter((s) => s.hit).length),
     firstShotAccuracy: pct(firsts.filter((d) => d.firstShotHit).length, firsts.length),
-    accurateShotPct: pct(accAcc.length, shots.length),
+    accurateShotPct: pct(accAcc.length, measured.length),
     accuracyWhenStill: pct(accAcc.filter((s) => s.hit).length, accAcc.length),
     accuracyWhenMoving: pct(accMov.filter((s) => s.hit).length, accMov.length),
-    avgShotSpeed: shots.length ? round1(mean(shots.map((s) => s.speed))) : null,
-    medianFirstShotSpeed: round1(median(firsts.map((d) => d.firstShotSpeed))),
+    avgShotSpeed: round1(mean(measured.map((s) => s.speed))),
+    medianFirstShotSpeed: round1(median(firsts.map((d) => d.firstShotSpeed).filter(Number.isFinite))),
     counterStrafeRate: pct(cs.length, firsts.length),
-    movingFirstShotRate: pct(firsts.filter((d) => d.counterStrafe === 'moving').length, firsts.length),
+    movingFirstShotRate: pct(firsts.filter((d) => d.counterStrafe === 'moving').length, firsts.filter((d) => d.counterStrafe != null).length),
     medianStopTimeMs: median(cs.map((d) => d.stopTimeMs).filter((x) => x != null)),
     medianTimeToKillMs: median(duels.map((d) => d.timeToKillMs).filter((x) => x != null)),
     medianTimeToDamageMs: median(duels.map((d) => d.timeToDamageMs).filter((x) => x != null)),
@@ -483,7 +491,7 @@ function summarize(duels, allShots) {
     damageDealt: duels.reduce((a, d) => a + d.damageDealt, 0),
     damageTaken: duels.reduce((a, d) => a + d.damageTaken, 0),
     byWeapon: Object.values(byWeapon).map((w) => ({ weapon: w.weapon, shots: w.shots, hits: w.hits, headshots: w.hs,
-      accuracy: pct(w.hits, w.shots), accurateShotPct: pct(w.accurate, w.shots), avgSpeed: round1(w.speedSum / w.shots) }))
+      accuracy: pct(w.hits, w.shots), accurateShotPct: pct(w.accurate, w.measured), avgSpeed: round1(pct(w.speedSum, w.measured)) }))
       .sort((a, b) => b.shots - a.shots),
     speedBuckets: speedBuckets(shots),
   };
@@ -494,7 +502,8 @@ function speedBuckets(shots) {
   const edges = [0, 0.1, 0.2, 0.34, 0.5, 0.75, 1.01];
   const b = edges.slice(0, -1).map((lo, i) => ({ lo, hi: edges[i + 1], shots: 0, hits: 0 }));
   for (const s of shots) {
-    const x = Math.min(1, s.speedRatio || 0);
+    if (s.speedRatio == null) continue;
+    const x = Math.min(1, s.speedRatio);
     const k = b.find((q) => x >= q.lo && x < q.hi) || b[b.length - 1];
     k.shots++; if (s.hit) k.hits++;
   }

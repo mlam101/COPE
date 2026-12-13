@@ -20,7 +20,8 @@
   function shotMark(g, x, y, s, r = 5) {
     const col = s.hit ? C.hit : C.miss;
     el('circle', { cx: x, cy: y, r: r + 2.5, fill: 'var(--surface)' }, g); // surface halo
-    if (s.accurate !== false) el('circle', { cx: x, cy: y, r, fill: col }, g);
+    if (s.accurate == null) el('text', { x, y: y + r, 'text-anchor': 'middle', fill: col }, g).textContent = '?';
+    else if (s.accurate) el('circle', { cx: x, cy: y, r, fill: col }, g);
     else {
       const k = r * 0.95;
       el('path', { d: `M${x - k},${y - k}L${x + k},${y + k}M${x + k},${y - k}L${x - k},${y + k}`, stroke: col, 'stroke-width': 2.6, 'stroke-linecap': 'round' }, g);
@@ -62,8 +63,8 @@
   function shotTip(s) {
     const F = window.F;
     return `<div class="tt-title">Tick ${s.tick} · ${s.hit ? (s.headshot ? 'Headshot' : 'Hit') : 'Miss'}</div>
-      <div class="tt-row"><span>State</span><b>${s.accurate ? 'Accurate' : 'Moving'}</b></div>
-      <div class="tt-row"><span>Speed</span><b>${Math.round(s.speed)} u/s (${s.overLimit > 0 ? s.overLimit + ' over' : -s.overLimit + ' under'} limit)</b></div>
+      <div class="tt-row"><span>State</span><b>${s.accurate == null ? 'Unknown speed' : s.accurate ? 'Within speed limit' : 'Above speed limit'}</b></div>
+      <div class="tt-row"><span>Speed</span><b>${s.speed == null ? 'Unknown' : Math.round(s.speed) + ' u/s'}</b></div>
       ${s.accurateForMs != null ? `<div class="tt-row"><span>Accurate for</span><b>+${s.accurateForMs} ms</b></div>` : ''}
       ${s.hit ? `<div class="tt-row"><span>Damage</span><b>${s.damage} · ${F.esc(s.hitgroups.join(', '))}</b></div>` : ''}
       ${s.taggedSlowdown ? '<div class="tt-row"><span>Note</span><b>accurate only because you were tagged</b></div>' : ''}
@@ -116,12 +117,16 @@
     }
     // speed line
     let d = '';
-    trace.forEach((p, i) => { d += (i ? 'L' : 'M') + x(p.tick).toFixed(1) + ',' + y(p.speed).toFixed(1); });
+    trace.forEach((p, i) => {
+      if (p.speed == null) return;
+      const connected = i && trace[i - 1].speed != null && trace[i - 1].tick === p.tick - 1;
+      d += (connected ? 'L' : 'M') + x(p.tick).toFixed(1) + ',' + y(p.speed).toFixed(1); });
     el('path', { d, fill: 'none', stroke: C.line, 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
     // shots
     const sg = el('g', {}, svg);
     let lastLabelX = -99;
     for (const s of opts.shots || []) {
+      if (s.speed == null) continue;
       shotMark(sg, x(s.tick), y(s.speed), s, 5);
       if (x(s.tick) - lastLabelX > 22) { // COPE-style value labels, thinned when shots are dense
         el('text', { x: x(s.tick), y: y(s.speed) - 10, 'text-anchor': 'middle', class: 'value-label ' + (s.accurate ? 'v-acc' : 'v-mov') }, sg).textContent = Math.round(s.speed);
@@ -156,7 +161,7 @@
   function tooltipHtml(p, shot, sec) {
     const F = window.F;
     let h = `<div class="tt-title">${sec >= 0 ? '+' : ''}${sec.toFixed(2)}s</div>`;
-    h += `<div class="tt-row"><span>Speed</span><b>${Math.round(p.speed)} u/s</b></div>`;
+    h += `<div class="tt-row"><span>Speed</span><b>${p.speed == null ? 'Unknown' : Math.round(p.speed) + ' u/s'}</b></div>`;
     h += `<div class="tt-row"><span>Accurate limit</span><b>${Math.round(p.limit)}</b></div>`;
     if (p.crouch) h += `<div class="tt-row"><span>Crouching</span><b>yes</b></div>`;
     if (p.air) h += `<div class="tt-row"><span>Airborne</span><b>yes</b></div>`;
