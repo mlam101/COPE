@@ -75,7 +75,7 @@ CS2's Game State Integration does not report the demo tick. While a demo plays, 
 tick = phaseEndTick − phase_ends_in × 64
 ```
 
-Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the playback rate it measures, so `demo_timescale` and pausing are picked up automatically. Seeking re-anchors the clock immediately. If the overlay is off by a fraction of a second, nudge it with Ctrl+Shift+↑/↓.
+Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the playback rate it measures, so `demo_timescale` and pausing are picked up automatically. The countdown only has 0.1 s resolution, which at slow timescales means a new value every 0.4 s (0.25×) or 1 s (0.1×). So the clock measures the rate from the moments the value *changes*, over a few seconds. It keeps running inside the 0.1 s bucket the countdown names instead of stepping back, and it never runs more than one bucket past the last change. The overlay then eases toward that clock at the playback rate, so corrections don't show as nudges. Seeking re-anchors the clock immediately. If the overlay is off by a fraction of a second, nudge it with Ctrl+Shift+↑/↓.
 
 ## How a duel is defined
 

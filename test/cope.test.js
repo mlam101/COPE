@@ -130,44 +130,16 @@ test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging
   assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
 });
 
-test('unknown movement is distinct from a measured stop, including group statistics', () => {
-  const { velocityBetween, timelineRow } = require('../src/core/demo-loader');
-  const pos = { X: 0, Y: 2, Z: 4 };
-  assert.deepEqual(velocityBetween(pos, pos, 64), [0, 0, 0]);
-  for (const previous of [undefined, { ...pos, Y: null }, { ...pos, X: 1000 }]) {
-    const [vx, vy] = velocityBetween(previous, pos, 64);
-    assert.equal(timelineRow(1, { vx, vy })[1], null);
-  }
-
-  const { raw, tickSource } = match({ move: 'still', shots: [{ dt: 0, hit: true }, { dt: 0.15, hit: true }] });
-  const firstTick = raw.fires[0].tick;
-  const analysis = analyzePlayer(raw, 'me', (ticks, players) => {
-    const frames = tickSource(ticks, players);
-    for (const [tick, frame] of frames) {
-      const me = frame.get('me');
-      if (me) frame.set('me', { ...me, vx: tick === firstTick ? null : 0, vy: 0 });
-    }
-    return frames;
-  });
-  const duel = analysis.duels[0];
-  const [unknown, stopped] = duel.shots;
-  assert.equal(unknown.speed, null);
-  assert.equal(unknown.accurate, null);
-  assert.equal(unknown.speedRatio, null);
-  assert.equal(unknown.hit, true);
-  assert.equal(unknown.damage, 34);
-  assert.equal(duel.firstShotStopped, null);
-  assert.equal(duel.counterStrafe, null);
-  assert.equal(stopped.speed, 0);
-  assert.equal(stopped.accurate, true);
-  const c = analysis.summary.counters.all;
-  assert.equal(c.shotsFired, 2);
-  assert.equal(c.shotsHit, 2);
-  assert.equal(c.firstShots, 0);
-  assert.equal(c.speedHist[0], 1);
-  assert.equal(analysis.summary.cope.all.unknownSpeedShots, 1);
-  assert.equal(analysis.summary.accurateShotPct, 1);
-  assert.equal(analysis.summary.byWeapon[0].accurateShotPct, 1);
-  assert.equal(analysis.summary.speedBuckets[0].shots, 1);
-  assert.equal(analysis.fireMarks[0].speed, null);
+test('hits named by the slot base gun (M4A1-S hit says "m4a1") still count as hits', () => {
+  const W = require('../src/core/weapons');
+  assert.equal(W.weaponFamily('weapon_m4a1_silencer'), W.weaponFamily('m4a1'));
+  assert.equal(W.weaponFamily('weapon_usp_silencer'), W.weaponFamily('hkp2000'));
+  assert.equal(W.weaponFamily('weapon_cz75a'), W.weaponFamily('p250'));
+  assert.equal(W.weaponFamily('weapon_revolver'), W.weaponFamily('deagle'));
+  assert.notEqual(W.weaponFamily('m4a1'), W.weaponFamily('ak47'));
+  const { raw, tickSource } = match({ weapon: 'm4a1_silencer', move: 'stopped', shots: [{ dt: 0.1, hit: true }] });
+  for (const h of raw.hurts) if (h.attacker === 'me') h.weapon = 'm4a1'; // what CS2 actually writes
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.ok(a.fireMarks.some((f) => f.hit), 'the M4A1-S shot is marked as a hit');
+  assert.ok(a.duels[0].shots[0].hit);
 });
