@@ -123,7 +123,7 @@ $('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`duellens-groups${rule
 $('batchSearch').oninput = () => V.batch && renderBatchTable();
 
 const GROUP_METRICS = [
-  { k: 'inaccuratePct', title: 'Bullets fired while running', sub: 'share of all bullets fired above 34% of max speed', kind: 'p' },
+  { k: 'inaccuratePct', title: 'Bullets fired while running', sub: 'share of measured bullets above 34% of max speed', kind: 'p' },
   { k: 'firstShotInaccuratePct', title: 'First bullet fired while running', sub: 'share of duels', kind: 'p' },
   { k: 'inaccurateHitPct', title: 'Lucky shots', sub: 'running bullets that still did damage', kind: 'p' },
   { k: 'adadPct', title: 'AD-AD strafing', sub: 'duels with 2+ left/right reversals', kind: 'p' },
@@ -155,6 +155,7 @@ function speedHistChart(container, hist) {
   for (const p of [0, 34, 100]) svgEl('text', { x: m.l + (p / 100) * (W - m.l - m.r), y: H - 4, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
 }
 function bulletsGrid(r) {
+  if (r.inaccuratePct == null) return { cells: '', running: '–', lucky: '–' };
   // 100 bullets: how many were fired while running and how many of those did damage
   const running = Math.round((r.inaccuratePct || 0) * 100);
   const lucky = Math.round(running * (r.inaccurateHitPct || 0));
@@ -242,7 +243,7 @@ function renderBatch() {
   GROUP_METRICS.forEach((m, i) => hbars($('gm' + i), groups.map((g) => ({ name: g.name, value: g[rk][m.k], n: g.demos })), m.kind === 'p' ? 'p' : 'ms'));
   requestAnimationFrame(() => groups.forEach((g, i) => speedHistChart($('gh' + i), g[rk].speedHist || [])));
   renderSpeedDist('batch');
-  $('bulletsCard').innerHTML = `<div class="card-head"><h2>100 bullets</h2><div class="legend"><span><i class="b-acc"></i>fired at accurate speed</span><span><i class="b-run"></i>fired while running, no damage</span><span><i class="b-lucky"></i>fired while running, did damage</span></div></div>
+  $('bulletsCard').innerHTML = `<div class="card-head"><h2>Per 100 bullets with known speed</h2><div class="legend"><span><i class="b-acc"></i>fired at accurate speed</span><span><i class="b-run"></i>fired while running, no damage</span><span><i class="b-lucky"></i>fired while running, did damage</span></div></div>
     <div class="bullets">${groups.map((g) => { const b = bulletsGrid(g[rk]); return `<div class="bgroup"><div class="hist-name">${F.esc(g.name)}</div><div class="bgrid">${b.cells}</div><div class="bcap"><b>${b.running}</b> fired while running · <b>${b.lucky}</b> did damage</div></div>`; }).join('')}</div>`;
   renderBatchTable();
 }
