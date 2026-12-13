@@ -67,6 +67,10 @@ node scripts/analyze-cli.js match.dem --player "name or steamid64" --json out.js
 ```
 
 
+### Overlay frame pacing reference
+
+For a repeatable live check on the Spirit–Nemiga Cache recording, use donk at tick 18413 (4:47), 1× speed, the detailed overlay and the same CS2 video settings. Compare overlay animation-frame intervals over ticks 18420–19040 with those over 19360–19680 after the smoke. Keep CS2 in the foreground and compare the same COPE rendering setting across runs. On the reference machine, software rendering previously sustained about 60 frames/s through both intervals.
+
 ## How the overlay stays in sync
 
 With the CS2 console connection enabled, COPE reads the active demo filename and tick four times per second. Use the same demo filename in COPE and CS2. During a seek the overlay waits for the destination tick, or for CS2 to finish the requested jump and report its new position. A missing reply, a different file or closed playback clears the playhead. If the console uses a password, set `COPE_NETCON_PASSWORD` in the environment before launching COPE.

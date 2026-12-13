@@ -369,6 +369,7 @@ function openSettings() {
   $('optPreRoll').value = s.preRollSec ?? 2;
   $('optScale').value = s.overlayScale ?? 1;
   $('optOpacity').value = s.overlayOpacity ?? 0.95;
+  $('optSoftwareRendering').checked = s.softwareRendering === true;
   $('settings').showModal();
 }
 $('optFollow').onchange = e => setFollow(e.target.checked);
@@ -379,6 +380,7 @@ $('optPreRoll').onchange = (e) => api.setSettings({ preRollSec: +e.target.value 
 $('btnResetLayout').onclick = () => api.resetOverlayLayout();
 $('optScale').oninput = (e) => api.setSettings({ overlayScale: +e.target.value });
 $('optOpacity').oninput = (e) => api.setSettings({ overlayOpacity: +e.target.value });
+$('optSoftwareRendering').onchange = e => api.setSettings({ softwareRendering: e.target.checked });
 $('btnInstallGsi').onclick = async () => {
   const r = await api.installGsi();
   S.gsiCfg = r;
