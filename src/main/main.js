@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
 const { GsiServer } = require('./gsi-server');
+const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
@@ -13,6 +14,7 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
+  softwareRendering: false,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
@@ -49,6 +51,10 @@ function deepMerge(a, b) {
   return o;
 }
 
+// Electron selects its compositor before the first window is created.
+loadSettings();
+if (settings.softwareRendering === true) app.disableHardwareAcceleration();
+
 // ---------------------------------------------------------------- session
 // Where the user left off, restored on the next start: the open demo and its player
 // (their analyses come back from analysis-cache, so nothing is re-analyzed), and the
@@ -71,7 +77,7 @@ async function restoreSession() {
   const { demo, player } = session;
   if (!demo || !fs.existsSync(demo)) return;
   const r = await loadDemo(demo);
-  if (r.ok && player && state.header && state.header.players.some((p) => p.steamid === player)) await selectPlayer(player);
+  if (r.ok && !state.selected && player && state.header && state.header.players.some((p) => p.steamid === player)) await selectPlayer(player);
 }
 
 // ------------------------------------------------------------------ state
@@ -84,10 +90,79 @@ let gsi = null, netcon = null, fgWatch = null;
 
 // ----------------------------------------------------------------- worker
 // workerData.cacheDir: saved analyses (analysis-cache.js), kept between sessions
-const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
+const selection = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+const playerDetails = new Map();
+const recentTimelines = new Map();
+const preparedCurves = new Map();
+let cachedInWindow = new WeakMap();
+// Defer the ordinary foreground decode while the importer prepares the
+// camera player's curve. Both renderers acknowledge the packed result.
+let choosingFirstPlayer = false, cameraWait = null;
+function releaseCameraWait() {
+  cameraWait?.resolve();
+  cameraWait = null;
+}
+// Each load owns its own slot. Zero means normal roster order. The worker
+// can see the newest choice even while a synchronous native read is running.
+function updateImportCamera(id) {
+  releaseCameraWait();
+  if (!state.importCamera) return;
+  const index = id ? state.header.players.findIndex(p => p.steamid === id) : -1;
+  Atomics.store(state.importCamera, 0, index + 1);
+  if (index < 0 || preparedCurves.has(id) ||
+      (state.header.movementRoster && !state.header.movementRoster.includes(id))) return;
+  const wait = { id };
+  wait.ready = new Promise(resolve => { wait.resolve = resolve; });
+  cameraWait = wait;
+}
+function sendPreparedPlayer(win, steamid) {
+  if (!win || win.isDestroyed()) return;
+  const details = playerDetails.get(steamid);
+  const analysis = win === overlay ? { ...details, timeline: preparedCurves.get(steamid) } : details;
+  win.webContents.send('player:prepare', { loadId: state.loadId, analysis });
+}
+ipcMain.on('player:cached', (event, loadId, steamid) => {
+  if (state.loadId !== loadId || !preparedCurves.has(steamid)) return;
+  if (!cachedInWindow.has(event.sender)) cachedInWindow.set(event.sender, new Set());
+  cachedInWindow.get(event.sender).add(steamid);
+  if (cameraWait?.id === steamid &&
+      [dashboard, overlay].every(win => cachedInWindow.get(win?.webContents)?.has(steamid))) releaseCameraWait();
+});
+function rememberDetails(details) {
+  for (const analysis of details) playerDetails.set(analysis.player.steamid, analysis);
+}
+const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
 worker.on('message', (m) => {
+  if (m.preparedCurve) {
+    if (m.loadId === state.loadId) {
+      const id = m.details.player.steamid;
+      playerDetails.set(id, m.details);
+      recentTimelines.delete(id);
+      preparedCurves.set(id, m.preparedCurve);
+      for (const win of [dashboard, overlay]) sendPreparedPlayer(win, id);
+    }
+    return;
+  }
+  if (m.preparation) {
+    if (m.preparation.loadId === state.loadId) {
+      state.preparation = m.preparation;
+      const { ready, total, failed, error } = m.preparation;
+      if (m.preparation.roster) state.header.movementRoster = m.preparation.roster;
+      if (error || ready + failed >= total) {
+        state.importCamera = null;
+        releaseCameraWait();
+      } else if (cameraWait && !state.header.movementRoster?.includes(cameraWait.id)) {
+        releaseCameraWait();
+      }
+  if (m.preparation) {
+    if (m.preparation.loadId === state.loadId) {
+      state.preparation = m.preparation;
+      dashboard?.webContents.send('timeline:progress', m.preparation);
+    }
+    return;
+  }
   if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
   const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
 const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
@@ -99,9 +174,17 @@ function broadcast(channel, payload) {
 async function loadDemo(file) {
   broadcast('status', { busy: true, text: `Parsing ${path.basename(file)}…` });
   try {
-    const r = await ask({ type: 'load', file });
-    onLoaded(r.header, r.fromDisk);
+    const importCamera = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+    const r = await ask({ type: 'load', file, waitForCamera: true, importCamera });
+    if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
+    state.importCamera = importCamera;
+    state.loadId = r.loadId;
+    state.preparation = null;
+    choosingFirstPlayer = true;
+    releaseCameraWait();
+    onLoaded(r.header, r.fromDisk, r.details);
     saveSession({ demo: path.resolve(file), player: null });
+    await startCameraPreparation(r.loadId, file);
     return { ok: true, header: r.header };
   } catch (e) {
     broadcast('status', { busy: false, error: e.message });
@@ -109,28 +192,140 @@ async function loadDemo(file) {
   }
 }
 
-function onLoaded(header, fromDisk) {
-  state.header = header; state.analysis = null; state.selected = null;
+function onLoaded(header, fromDisk, details) {
+  Atomics.add(selection, 0, 1);
+  cancelPlayerSwitch();
+  playerDetails.clear();
+  recentTimelines.clear();
+  preparedCurves.clear();
+  cachedInWindow = new WeakMap();
+  rememberDetails(details);
+  state.header = header; state.analysis = null; state.selected = null; state.loading = null;
+  playback?.reset();
+  clock.offsetTicks = 0;
   clock.tr = header.meta.tickrate || 64;
   broadcast('demo:loaded', header);
   broadcast('status', { busy: false, text: `${header.meta.map} · ${header.rounds.length} rounds · ${header.players.length} players${fromDisk ? ' · saved analysis' : ''}` });
 }
 
-async function selectPlayer(steamid) {
+function cameraPlayer() {
+  const sid = state.spectating;
+  return settings.followSpectated && sid && state.header && Date.now() - state.gsiSeen <= 3000 &&
+    state.cameraMap === state.header.meta.map && state.header.players.some(p => p.steamid === sid) ? sid : null;
+}
+
+async function startCameraPreparation(loadId, file) {
+  // Read the latest GSI update after parsing. Two recordings can share both
+  // a map and players, so confirm the filename when the console is available.
+  let id = cameraPlayer();
+  if (id && netcon.connected) {
+    try { id = readPosition(await netcon.readDemoPosition(), file) ? cameraPlayer() : null; }
+    catch { id = null; } // A closing console connection must not block import.
+  }
+  if (state.loadId !== loadId) return;
+  choosingFirstPlayer = false;
+  if (id) selectPlayer(id, true);
+  worker.postMessage({ type: 'firstPlayer', loadId, steamid: id });
+  if (!id) followCamera();
+}
+
+function followCamera() {
+  const sid = cameraPlayer();
+  if (choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (netcon?.connected && !playback?.previous) return;
+  selectPlayer(sid, true);
+}
+
+// Each renderer receives a different payload. Publish the selection only once
+// both have unpacked it, so a large movement curve cannot trail the duel card.
+let switching = null;
+function cancelPlayerSwitch() {
+  switching?.finish(false);
+  switching = null;
+}
+function stagePlayerIn(win) {
+  if (!switching || !win || win.isDestroyed()) return;
+  switching.waiting.add(win.webContents);
+  win.webContents.send('player:stage', { generation: switching.generation,
+    analysis: win === overlay ? switching.analysis : switching.details });
+}
+function restoreWindowPlayers(win) {
+  const contents = win.webContents;
+  contents.on('did-start-loading', () => cachedInWindow.delete(contents));
+  contents.on('did-finish-load', () => {
+    for (const id of preparedCurves.keys()) sendPreparedPlayer(win, id);
+    stagePlayerIn(win);
+  });
+}
+ipcMain.on('player:ready', (event, generation) => {
+  if (switching?.generation !== generation || !switching.waiting.delete(event.sender) || switching.waiting.size) return;
+  state.analysis = switching.analysis;
+  state.loading = null;
+  broadcast('player:commit', { generation, sync: syncPayload() });
+  switching.finish(true);
+  switching = null;
+});
+
+async function selectPlayer(steamid, fromCamera = false) {
   if (!state.header) return { ok: false, error: 'No demo loaded' };
+  const generation = Atomics.add(selection, 0, 1) + 1;
+  cancelPlayerSwitch();
+  const stale = () => Atomics.load(selection, 0) !== generation;
+  updateImportCamera(fromCamera ? steamid : null);
   state.selected = steamid;
-  const p = state.header.players.find((x) => x.steamid === steamid);
-  broadcast('status', { busy: true, text: `Analyzing duels for ${p ? p.name : steamid}…` });
+  const player = state.header.players.find(p => p.steamid === steamid) || { steamid };
+  if (!preparedCurves.has(steamid) || state.loading) {
+    state.loading = preparedCurves.has(steamid) ? null : player;
+    broadcast('player:loading', state.loading);
+  }
   try {
-    const r = await ask({ type: 'analyze', steamid });
-    if (state.selected !== steamid) return { ok: true, stale: true };
-    state.analysis = r.analysis;
+    if (cameraWait?.id === steamid) {
+      await cameraWait.ready;
+      if (stale()) return { ok: true, stale: true };
+    }
+    const prepared = preparedCurves.has(steamid);
+    let details = playerDetails.get(steamid);
+    if (!details) {
+      broadcast('status', { busy: true, text: `Analyzing duels for ${player.name || steamid}…` });
+      const r = await ask({ type: 'playerDetails', steamid, generation });
+      if (stale()) return { ok: true, stale: true };
+      details = r.details;
+      playerDetails.set(steamid, details);
+    }
+    let timeline = preparedCurves.get(steamid) || recentTimelines.get(steamid);
+    if (!timeline) {
+      broadcast('status', { busy: true, text: `Loading movement for ${details.player.name}…` });
+      const r = await ask({ type: 'timeline', steamid, generation });
+      if (stale()) return { ok: true, stale: true };
+      timeline = r.timeline;
+    }
+    if (!prepared) {
+      recentTimelines.delete(steamid);
+      recentTimelines.set(steamid, timeline);
+      if (recentTimelines.size > 3) recentTimelines.delete(recentTimelines.keys().next().value);
+    }
+    const analysis = { ...details, timeline };
+    if (prepared && [dashboard, overlay].every(win => cachedInWindow.get(win?.webContents)?.has(steamid))) {
+      state.analysis = analysis;
+      state.loading = null;
+      broadcast('player:commit', { generation, steamid, sync: syncPayload() });
+    } else {
+      const committed = await new Promise(finish => {
+        switching = { generation, details, prepared, analysis, waiting: new Set(), finish };
+        stagePlayerIn(dashboard);
+        stagePlayerIn(overlay);
+      });
+      if (!committed || stale()) return { ok: true, stale: true };
+    }
     saveSession({ player: steamid });
-    broadcast('analysis', r.analysis);
-    broadcast('status', { busy: false, text: `${r.analysis.duels.length} duels for ${r.analysis.player.name}` });
+    broadcast('status', { busy: false, text: `${details.duels.length} duels for ${details.player.name}` });
     return { ok: true };
   } catch (e) {
-    broadcast('status', { busy: false, error: e.message });
+    if (!stale()) {
+      state.loading = null;
+      broadcast('player:loading', null);
+      broadcast('status', { busy: false, error: e.message });
+    }
     return { ok: false, error: e.message };
   }
 }
@@ -138,35 +333,31 @@ async function selectPlayer(steamid) {
 // ------------------------------------------------------------------- sync
 function syncPayload() {
   return {
-    anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
+    anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
-let syncTimer = null;
-function pushSync() { broadcast('sync', syncPayload()); }
+let syncTimer = null, playback = null;
+function pushSync() {
+  followCamera();
+  if (!switching?.prepared) broadcast('sync', syncPayload());
+}
 
 function onGsi(data, at) {
   state.gsiSeen = at;
-  if (data.player && data.player.steamid) {
-    const sid = String(data.player.steamid);
-    if (sid !== state.spectating) {
-      state.spectating = sid;
-      if (settings.followSpectated && state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
-    }
-  }
+  state.gameMenu = !data.map && data.player?.activity === 'menu';
+  state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
+  state.cameraMap = data.map?.name;
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
   const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  if (est) clock.update(est.tick, at);
+  clock.update(est ? est.tick : null, at);
   pushSync();
 }
 
-function jumpTo(tick, { preRoll = true } = {}) {
+function jumpTo(tick, { preRoll = true, pauseAtTarget = false } = {}) {
   const t = Math.max(0, tick - (preRoll ? settings.preRollSec * clock.tr : 0));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), clock.rate || 1);
-  pushSync();
-  return { ok: !!sent, tick: t, netcon: !!sent };
+  return playback ? playback.seek(Math.round(t), { pauseAtTarget }) : { ok: false, tick: null };
 }
 
 function stepDuel(dir) {
@@ -186,6 +377,7 @@ function createDashboard() {
     width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'DuelLens',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  restoreWindowPlayers(dashboard);
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));
   dashboard.on('closed', () => { dashboard = null; app.quit(); });
 }
@@ -201,6 +393,7 @@ function createOverlay() {
   overlay.setAlwaysOnTop(true, 'screen-saver');
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlay.setIgnoreMouseEvents(true, { forward: true });
+  restoreWindowPlayers(overlay);
   overlay.loadFile(path.join(__dirname, '../renderer/overlay/index.html'));
   overlay.on('closed', () => { overlay = null; });
 }
@@ -255,7 +448,7 @@ function registerShortcuts() {
 
 // --------------------------------------------------------------------- IPC
 ipcMain.handle('demo:open', async () => {
-   try {
+  try {
     const r = await dialog.showOpenDialog(dashboard, { title: 'Open CS2 demo', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
     return loadDemo(r.filePaths[0]);
@@ -266,7 +459,15 @@ ipcMain.handle('demo:open', async () => {
 ipcMain.handle('demo:openPath', (_e, file) => (typeof file === 'string' && file.toLowerCase().endsWith('.dem') ? loadDemo(file) : { ok: false, error: 'Not a .dem file' }));
 ipcMain.handle('player:select', (_e, steamid) => selectPlayer(String(steamid)));
 ipcMain.handle('players:all', async () => {
-  try { const r = await ask({ type: 'analyzeAll' }); broadcast('status', { busy: false, text: `Analyzed ${r.rows.length} players` }); return { ok: true, rows: r.rows }; }
+  const header = state.header;
+  try {
+    const r = await ask({ type: 'analyzeAll' });
+    if (state.header === header) {
+      rememberDetails(r.details);
+      broadcast('status', { busy: false, text: `Analyzed ${r.rows.length} players` });
+    }
+    return { ok: true, rows: r.rows };
+  }
   catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
 });
 ipcMain.handle('batch:pick', async () => {
@@ -299,13 +500,13 @@ ipcMain.handle('demo:seek', (_e, deltaSec) => {
 });
 ipcMain.handle('demo:step', (_e, ticks) => {
   const now = clock.tick(Date.now()); if (now == null) return { ok: false };
-  netcon && netcon.pause();
   const t = Math.max(0, now + Number(ticks));
-  const sent = netcon && netcon.gotoTick(t);
-  clock.set(t, Date.now(), 0); pushSync();
-  return { ok: !!sent, tick: t };
+  return jumpTo(t, { preRoll: false, pauseAtTarget: true });
 });
-ipcMain.handle('state:get', () => ({ header: state.header, analysis: state.analysis, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg }));
+ipcMain.handle('state:get', (_event, detailsOnly) => {
+  const analysis = detailsOnly && state.analysis ? playerDetails.get(state.analysis.player.steamid) : state.analysis;
+  return { header: state.header, preparation: state.preparation, analysis: analysis || null, loading: state.loading, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg };
+});
 // every overlay box back to its default spot (or just one: key)
 ipcMain.handle('overlay:resetLayout', (_e, key) => {
   const keys = key ? [key] : Object.keys(DEFAULT_SETTINGS.widgets);
@@ -314,10 +515,10 @@ ipcMain.handle('overlay:resetLayout', (_e, key) => {
   settings = deepMerge(settings, { widgets }); saveSettings(); broadcast('settings', settings);
   return settings;
 });
-ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); return settings; });
+ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); if (patch.followSpectated) followCamera(); else if (patch.followSpectated === false) updateImportCamera(null); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
-ipcMain.handle('demo:goto', (_e, tick, preRoll = true) => jumpTo(Number(tick), { preRoll }));
+ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {
@@ -333,7 +534,18 @@ ipcMain.handle('sync:nudge', (_e, sec) => { clock.nudge(Number(sec) || 0); pushS
 ipcMain.handle('sync:manual', (_e, tick, rate = 1) => { clock.set(Number(tick), Date.now(), rate); pushSync(); });
 ipcMain.handle('gsi:install', () => { state.gsiCfg = installCfg({ port: settings.gsiPort, token: settings.gsiToken }); return state.gsiCfg; });
 ipcMain.handle('recent:list', async () => { try { return (await ask({ type: 'recent', limit: 8 })).recent; } catch { return []; } });
-ipcMain.handle('cache:clear', async () => { await ask({ type: 'clearCache' }); try { fs.unlinkSync(batchResultFile()); } catch { /* none */ } return true; });
+ipcMain.handle('cache:clear', async () => {
+  const loadId = state.loadId;
+  await ask({ type: 'clearCache' });
+  if (state.loadId === loadId) {
+    state.preparation = null;
+    state.importCamera = null;
+    releaseCameraWait();
+    dashboard?.webContents.send('timeline:progress', null);
+  }
+  try { fs.unlinkSync(batchResultFile()); } catch { /* none */ }
+  return true;
+});
 ipcMain.handle('session:get', () => ({ batchFiles: session.batchFiles || [], batch: readBatchResult() }));
 ipcMain.handle('session:batchFiles', (_e, files) => { saveSession({ batchFiles: Array.isArray(files) ? files : [] }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
@@ -349,7 +561,6 @@ ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shel
 
 // --------------------------------------------------------------- lifecycle
 app.whenReady().then(() => {
-  loadSettings();
   loadSession();
   createDashboard();
   createOverlay();
@@ -368,9 +579,13 @@ app.whenReady().then(() => {
   gsi.on('state', onGsi);
   gsi.on('error', (e) => broadcast('status', { error: `GSI listener: ${e.message}` }));
   netcon = new Netcon({ port: settings.netconPort });
-  netcon.on('status', (on) => { state.netcon = on; pushSync(); });
+  playback = new PlaybackMonitor(netcon, clock, pushSync);
+  netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
   netcon.connect();
-  syncTimer = setInterval(pushSync, 1000);
+  syncTimer = setInterval(() => {
+    if (netcon.connected && state.header) playback.poll(state.header.meta.file);
+    else pushSync();
+  }, 250);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
   else dashboard.webContents.once('did-finish-load', () => restoreSession());
@@ -380,7 +595,7 @@ let flushed = false;
 app.on('before-quit', (e) => {
   if (flushed) return;
   e.preventDefault();
-  Promise.race([ask({ type: 'flush' }), new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
+  Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());

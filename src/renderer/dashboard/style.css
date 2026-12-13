@@ -30,7 +30,9 @@ select, input[type=number] { background: var(--surface-2); color: var(--ink); bo
 .pill { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; color: var(--ink-3); border: 1px solid var(--line); }
 .pill::before { content: '●'; margin-right: 5px; }
 .pill.on { color: var(--good); border-color: #0aac2355; }
-.statusbar { padding: 4px 18px; font-size: 12px; color: var(--ink-3); background: var(--surface); border-bottom: 1px solid var(--line); min-height: 25px; }
+.status-line { display: flex; align-items: center; background: var(--surface); border-bottom: 1px solid var(--line); }
+#timelineProgress { padding-right: 18px; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.statusbar { flex: 1; padding: 4px 18px; font-size: 12px; color: var(--ink-3); min-height: 25px; }
 .statusbar.busy { color: var(--accent); }
 .statusbar.busy::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; }
 .statusbar.error { color: #f06a6b; }
