@@ -8,7 +8,11 @@ const path = require('path');
 
 let parser = null;
 function dp() {
-  if (!parser) parser = require('@laihoe/demoparser2');
+  if (!parser) {
+    parser = process.platform === 'win32' && process.arch === 'x64'
+      ? require('../native/demoparser2.win32-x64-msvc.node')
+      : require('@laihoe/demoparser2');
+  }
   return parser;
 }
 
@@ -25,7 +29,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
   try {
     return dp().parseEvent(file, name, playerExtra, otherExtra) || [];
   } catch (e) {
-    return [];
+    throw new Error('Cannot read demo event ' + name + ': ' + e.message, { cause: e });
   }
 }
 
@@ -116,7 +120,7 @@ function buildRounds(starts, freezeEnds, ends, plants) {
 function normState(row) {
   return {
     x: row.X, y: row.Y, z: row.Z,
-    vx: row.velocity_X ?? 0, vy: row.velocity_Y ?? 0, vz: row.velocity_Z ?? 0,
+    vx: row.velocity_X, vy: row.velocity_Y, vz: row.velocity_Z,
     yaw: row.yaw ?? 0, pitch: row.pitch ?? 0,
     team: row.team_num, alive: row.is_alive !== false, health: row.health,
     duck: row.duck_amount ?? 0, scoped: !!row.is_scoped, airborne: !!row.is_airborne,
@@ -205,11 +209,6 @@ function timelineRow(t, s) {
   return [t, known ? Math.round(Math.hypot(s.vx, s.vy)) : null, s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
     lat, (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
-function movementColumns(buf, ids, ticks, buttonsProp, withHealth = false) {
-  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', 'X', 'Y', 'Z', ...(buttonsProp ? [buttonsProp] : [])];
-  if (withHealth) props.push('health');
-  return dp().parseTicks(buf, props, ticks, ids, true, true) || {};
-}
 
 // Ask the parser for columns grouped by player. A small group shares one scan
 // of the recording and avoids allocating a JS object for every native sample.
@@ -255,4 +254,4 @@ function speedTimeline(buf, steamid, ...args) {
   return speedTimelines(buf, [steamid], ...args).get(steamid);
 }
 
-module.exports = { movementColumns, velocityBetween, loadDemo, buildRounds, speedTimeline, speedTimelines, timelineRow, TIMELINE_EVERY, TICK_PROPS };
+module.exports = { velocityBetween, loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };

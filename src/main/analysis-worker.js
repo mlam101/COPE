@@ -2,8 +2,8 @@
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
-const { parentPort, workerData, Worker } = require('worker_threads');
-const { once } = require('node:events');
+const { parentPort, workerData } = require('worker_threads');
+const fs = require('fs');
 const path = require('path');
 const fs = require('fs');
 const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
@@ -32,8 +32,6 @@ function ensureParsed(demo) {
 
 function timelineFor(demo, steamid) {
   const meta = demo.header.meta;
-  const samples = demo.samples?.get(steamid);
-  if (samples) return samples.timeline(meta.lastTick, TIMELINE_EVERY);
   demo.buffer ??= fs.readFileSync(demo.file);
   return speedTimeline(demo.buffer, steamid, meta.lastTick, TIMELINE_EVERY, meta.buttonsProp, meta.tickrate || 64);
 }
@@ -60,13 +58,7 @@ function saveNow(demo) {
 function playerAnalysis(demo, steamid, options) {
   if (!demo.cache.has(steamid)) {
     ensureParsed(demo);
-    const sparse = sharedTs(demo);
-    const source = (ticks, ids) => {
-      if (!ids || !demo.samples || ticks.at(-1) > demo.sampleEnd || !ids.every(id => demo.samples.has(id)))
-        return sparse(ticks, ids);
-      return { get: tick => ({ get: id => demo.samples.get(id)?.at(tick) }) };
-    };
-    demo.cache.set(steamid, { ...analyzePlayer(demo.raw, steamid, source, options), timeline: null });
+    demo.cache.set(steamid, { ...analyzePlayer(demo.raw, steamid, sharedTs(demo), options), timeline: null });
   }
   return demo.cache.get(steamid);
 }
@@ -334,14 +326,8 @@ parentPort.on('message', async (msg) => {
     if (msg.type === 'load') {
       const t0 = Date.now();
       const next = openDemo(msg.file);
-      stopPreparation(current);
       current = next;
       reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
-      if (workerData?.prepareTimelines) {
-        next.loadId = msg.id;
-        next.preparationTask = prepareTimelines(next, msg.id).catch(error =>
-          parentPort.postMessage({ preparation: { loadId: msg.id, error: error.message } }));
-      }
     } else if (['playerDetails', 'timeline', 'analyze'].includes(msg.type)) {
       if (!current) throw new Error('No demo loaded');
       const superseded = () => msg.generation != null && msg.generation !== Atomics.load(workerData.selection, 0);
@@ -355,10 +341,6 @@ parentPort.on('message', async (msg) => {
       }
       if (superseded()) return reply({ ok: true, stale: true });
       if (!analysis.timeline) {
-        if (demo.inFlight?.group.includes(msg.steamid)) {
-          await demo.inFlight.result;
-          if (current !== demo || superseded()) return reply({ ok: true, stale: true });
-        }
         analysis.timeline ??= timelineFor(demo, msg.steamid);
         analysis.ms = Date.now() - t0;
         scheduleSave(current);
