@@ -84,27 +84,27 @@ function matchShotsToHits(fires, hurts, steamid, opts) {
   const shots = fires
     .filter((f) => f.steamid === steamid && W.isGun(f.weapon))
     .sort((a, b) => a.tick - b.tick)
-    .map((f) => ({ tick: f.tick, weapon: W.weaponKey(f.weapon), hits: [] }));
+    .map((f) => ({ tick: f.tick, weapon: W.weaponKey(f.weapon), fam: W.weaponFamily(f.weapon), hits: [] }));
   const myHurts = hurts
     .filter((h) => h.attacker === steamid && W.isGun(h.weapon))
     .sort((a, b) => a.tick - b.tick);
   let lo = 0;
   for (const h of myHurts) {
-    const wk = W.weaponKey(h.weapon);
+    const wk = W.weaponFamily(h.weapon);
     while (lo < shots.length && shots[lo].tick < h.tick - opts.hitWindowTicks) lo++;
     let best = null;
     for (let i = lo; i < shots.length && shots[i].tick <= h.tick; i++) {
       const s = shots[i];
-      if (s.weapon !== wk) continue;
+      if (s.fam !== wk) continue;
       // prefer the earliest shot that hasn't hit anything yet; shotgun pellets
       // and wallbangs through several players can share a shot.
       if (!s.hits.length) { best = s; break; }
-      if (W.isShotgun(wk) || s.hits.every((x) => x.victim !== h.victim)) best = best || s;
+      if (W.isShotgun(s.weapon) || s.hits.every((x) => x.victim !== h.victim)) best = best || s;
     }
     if (!best) {
       // walk back to the latest candidate regardless (packet / subtick slop)
       for (let i = Math.min(shots.length - 1, lo + 8); i >= 0 && shots[i].tick >= h.tick - opts.hitWindowTicks; i--) {
-        if (shots[i].tick <= h.tick && shots[i].weapon === wk) { best = shots[i]; break; }
+        if (shots[i].tick <= h.tick && shots[i].fam === wk) { best = shots[i]; break; }
       }
     }
     if (best) best.hits.push(h);

@@ -129,3 +129,17 @@ test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging
   assert.ok(h.dmg > 0);
   assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
 });
+
+test('hits named by the slot base gun (M4A1-S hit says "m4a1") still count as hits', () => {
+  const W = require('../src/core/weapons');
+  assert.equal(W.weaponFamily('weapon_m4a1_silencer'), W.weaponFamily('m4a1'));
+  assert.equal(W.weaponFamily('weapon_usp_silencer'), W.weaponFamily('hkp2000'));
+  assert.equal(W.weaponFamily('weapon_cz75a'), W.weaponFamily('p250'));
+  assert.equal(W.weaponFamily('weapon_revolver'), W.weaponFamily('deagle'));
+  assert.notEqual(W.weaponFamily('m4a1'), W.weaponFamily('ak47'));
+  const { raw, tickSource } = match({ weapon: 'm4a1_silencer', move: 'stopped', shots: [{ dt: 0.1, hit: true }] });
+  for (const h of raw.hurts) if (h.attacker === 'me') h.weapon = 'm4a1'; // what CS2 actually writes
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.ok(a.fireMarks.some((f) => f.hit), 'the M4A1-S shot is marked as a hit');
+  assert.ok(a.duels[0].shots[0].hit);
+});
