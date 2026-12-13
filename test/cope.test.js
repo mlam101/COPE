@@ -15,6 +15,20 @@ test('tagging slowdown: running player becomes accurate only because he was hit'
   assert.equal(s.accurate, true);
   assert.equal(s.taggedSlowdown, true);
   assert.equal(d.taggedShots, 1);
+  assert.equal(d.counterStrafe, 'braked-hit');
+});
+
+test('braking with released or missing inputs does not count as a confirmed counter-strafe', () => {
+  const { raw, tickSource } = match({ move: 'counter', shots: [{ dt: 0, hit: true }], enemyShots: [] });
+  for (const [buttons, label] of [[0, 'braked'], [null, 'braked-no-input']]) {
+    const result = analyzePlayer(raw, 'me', (ticks, ids) => {
+      const frames = tickSource(ticks, ids);
+      for (const frame of frames.values()) if (frame.has('me')) frame.get('me').buttons = buttons;
+      return frames;
+    });
+    assert.equal(result.duels[0].counterStrafe, label);
+    assert.equal(result.summary.counterStrafeRate, buttons == null ? null : 0);
+  }
 });
 
 test('accurate-for-ms and over-limit per shot', () => {

@@ -67,7 +67,7 @@
       <div class="tt-row"><span>Speed</span><b>${s.speed == null ? 'Unknown' : Math.round(s.speed) + ' u/s'}</b></div>
       ${s.accurateForMs != null ? `<div class="tt-row"><span>Accurate for</span><b>+${s.accurateForMs} ms</b></div>` : ''}
       ${s.hit ? `<div class="tt-row"><span>Damage</span><b>${s.damage} · ${F.esc(s.hitgroups.join(', '))}</b></div>` : ''}
-      ${s.taggedSlowdown ? '<div class="tt-row"><span>Note</span><b>accurate only because you were tagged</b></div>' : ''}
+      ${s.taggedSlowdown ? '<div class="tt-row"><span>Note</span><b>within the movement limit after a hit</b></div>' : ''}
       ${s.lucky ? '<div class="tt-row"><span>Note</span><b>running shot that hit (lucky)</b></div>' : ''}`;
   }
 

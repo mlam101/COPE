@@ -120,7 +120,7 @@ function renderKpis() {
     { label: 'Headshot %', value: F.pct(s.hsRate), sub: `${s.headshots} headshot hits` },
     { label: 'Bullets fired running', value: F.pct(c.inaccuratePct), sub: `${F.pct(c.inaccurateHitPct)} of them hit (lucky)`, tip: 'Shots above 34% of max speed' },
     { label: 'First bullet running', value: F.pct(c.firstShotInaccuratePct), sub: `fully stopped on ${F.pct(c.firstShotStoppedPct)}` },
-    { label: 'Counter-strafe rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
+    { label: 'Opposite-key rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
     { label: 'Still before shot', value: F.ms(c.medianStillMs), sub: `median · 2 s avg ${F.num(c.avgSpeed2s)} u/s` },
     { label: 'AD-AD strafing', value: F.pct(c.adadPct), sub: S.analysis.hasButtons ? `APM ${F.num(c.apmAvg)} in duels` : 'duels with 2+ reversals' },
     { label: 'Median time to kill', value: F.ms(s.medianTimeToKillMs), sub: `first shot → kill · stop ${F.ms(s.medianStopTimeMs)}` },
@@ -206,7 +206,7 @@ function selectDuel(id) {
           <div class="legend"><span><i class="line"></i>Speed</span><span><i class="zone"></i>Accurate (≤34%)</span></div></div>
         <div id="dChart" class="chart-box"></div>
 <div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
-        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>accurate only because tagged</span></div></div>
+        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>within speed limit</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within limit after a hit</span></div></div>
       </div>
       <div>
         <div class="sub-head"><h3>Positions</h3></div>
@@ -220,7 +220,7 @@ function selectDuel(id) {
       ${metric('Shot first', d.shotFirst ? 'Yes' : 'No', d.shotFirst ? 'ok' : '')}
       ${metric('First shot', d.firstShotHit == null ? '–' : d.firstShotHit ? 'Hit' : 'Miss', d.firstShotHit ? 'ok' : 'bad')}
       ${metric('Speed at 1st shot', d.firstShotSpeed != null ? `${d.firstShotSpeed} u/s` : '–', d.firstShotAccurate === false ? 'bad' : 'ok')}
-      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms stop)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
+      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms since last tick above limit)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
       ${metric('Crosshair error', d.crosshairErrorDeg != null ? d.crosshairErrorDeg + '°' : '–')}
       ${metric('Time to damage', F.ms(d.timeToDamageMs))}
       ${metric('Time to kill', F.ms(d.timeToKillMs))}

@@ -90,7 +90,7 @@ Between GSI packets, `DemoClock` (`src/core/sync.js`) extrapolates using the pla
 3. A duel needs the player to have shot or been hit. An enemy shooting near you alone does not count.
 4. **Shot → hit**: `player_hurt` events are matched to the `weapon_fire` of the same weapon within 4 ticks. Shotgun pellets and wallbangs through several players can share one shot.
 5. **Accurate speed**: horizontal speed ≤ 34% of the weapon's max speed. Scoped AWP / SCAR-20 / G3SG1 use their scoped max speed.
-6. **Counter-strafe**: the first shot was at accurate speed, and the player was moving faster than 1.5× the limit in the 350 ms before it.
+6. **First-shot braking** uses the 350 ms before the shot. COPE looks for a transition from above 1.5 times the movement limit to within the limit. It labels an opposite key only when a recorded press opposes measured ground movement around the deceleration. A bullet hit around the slowdown is shown separately, including when both signals occur. Missing button data is shown explicitly. These labels describe evidence available at demo-tick resolution.
 
 ## Project layout
 

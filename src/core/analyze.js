@@ -43,6 +43,46 @@ const isHead = (hg) => hitgroupName(hg) === 'head';
 
 const speed2d = (s) => (s && Number.isFinite(s.vx) && Number.isFinite(s.vy) ? Math.hypot(s.vx, s.vy) : null);
 
+// Only classify a key press when it opposes measured motion in the player's
+// view coordinates. A short gap in button data must not manufacture an edge.
+function firstShotMovement(shot, trace, traceAt, getState, incoming, look, tr) {
+  if (!shot || shot.speed == null) return null;
+  if (!shot.accurate) return 'moving';
+  const window = trace.filter(p => p.tick >= shot.tick - look && p.tick <= shot.tick);
+  const lastPeak = window.findLast(p => p.speed > shot.limit * 1.5);
+  if (!lastPeak) return window.length === look + 1 && window.every(p => p.speed != null) ? 'stationary' : null;
+  const lastFast = window.findLast(p => p.speed > shot.limit);
+  const cross = lastFast.tick + 1;
+  const segment = window.filter(p => p.tick >= lastPeak.tick);
+  if (segment.length !== shot.tick - lastPeak.tick + 1 || segment.some(p => p.speed == null)) return null;
+  shot.stopTimeMs = Math.round((shot.tick - lastFast.tick) * 1000 / tr);
+  const tagged = incoming.some(h => h.tick >= lastPeak.tick && h.tick <= cross &&
+    traceAt.get(h.tick - 1)?.speed > shot.limit && W.isGun(h.weapon));
+  // Include the start of a deceleration that takes several ticks above the peak threshold.
+  let start = lastPeak.tick;
+  while (start > shot.tick - look && traceAt.get(start - 1)?.speed >= traceAt.get(start).speed) start--;
+  let completeInputs = true, opposite = false;
+  for (let t = start; t <= cross; t++) {
+    const prev = getState(t - 1), cur = getState(t);
+    if (prev?.buttons == null || cur?.buttons == null || !Number.isFinite(cur.yaw) ||
+        !Number.isFinite(prev.vx) || !Number.isFinite(prev.vy)) { completeInputs = false; continue; }
+    const speeds = [traceAt.get(t)?.speed, t < cross ? traceAt.get(t + 1)?.speed : null].filter(Number.isFinite);
+    if (prev.airborne || cur.airborne || !speeds.some(v => v < traceAt.get(t - 1)?.speed)) continue;
+    const mask = Number(cur.buttons), pressed = mask & ~Number(prev.buttons);
+    const yaw = cur.yaw * Math.PI / 180;
+    const lateral = -prev.vx * Math.sin(yaw) + prev.vy * Math.cos(yaw);
+    const forward = prev.vx * Math.cos(yaw) + prev.vy * Math.sin(yaw);
+    const against = (component, positive, negative) => Math.abs(component) > shot.limit / 2 &&
+      (component > 0 ? (pressed & negative) && !(mask & positive) : (pressed & positive) && !(mask & negative));
+    if (against(lateral, 512, 1024) || against(forward, 8, 16)) opposite = true;
+  }
+  shot.movementInputsMissing = !completeInputs;
+  if (opposite && tagged) return 'braked-mixed';
+  if (opposite) return 'counter-strafed';
+  if (tagged) return 'braked-hit';
+  return completeInputs ? 'braked' : 'braked-no-input';
+}
+
 function eyePos(s) {
   const crouch = s.duck || 0; // 0..1
   return [s.x, s.y, s.z + 64 - 18 * crouch];
@@ -121,6 +161,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   const tr = raw.meta.tickrate || 64;
   const nameOf = new Map(raw.players.map((p) => [p.steamid, p.name]));
   const me = String(steamid);
+  const incoming = raw.hurts.filter(h => h.victim === me && h.attackerTeam !== h.victimTeam);
 
   // --- 1. shots of the player, with hits ------------------------------------
   const myShots = matchShotsToHits(raw.fires, raw.hurts, me, opts);
@@ -281,25 +322,9 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       if (e && e.alive !== false && (t - d.startTick) % 4 === 0) enTrail.push([round1(e.x), round1(e.y), round1(e.yaw)]);
     }
 
-    // counter-strafe: was the player moving fast just before the first shot, and slow at the shot?
-    let counterStrafe = null;
-    if (s0 && s0.speed != null) {
-      const look = Math.round(opts.counterStrafeLookbackSec * tr);
-      const before = speedTrace.filter((p) => p.tick >= s0.tick - look && p.tick < s0.tick);
-      const peak = before.length ? Math.max(...before.map((p) => p.speed)) : null;
-      if (peak == null) counterStrafe = null;
-      else if (s0.accurate && peak > s0.limit * 1.5) counterStrafe = 'counter-strafed';
-      else if (s0.accurate) counterStrafe = 'stationary';
-      else counterStrafe = 'moving';
-      if (counterStrafe === 'counter-strafed') {
-        // time from leaving accurate speed... to being accurate again
-        const lastFast = [...before].reverse().find((p) => p.speed > p.limit);
-        s0.stopTimeMs = lastFast ? Math.round(((s0.tick - lastFast.tick) / tr) * 1000) : null;
-      }
-    }
-
-    // --- COPE-style metrics ---------------------------------------------------
-    const traceAt = new Map(speedTrace.map((p) => [p.tick, p]));
+    const traceAt = new Map(speedTrace.map(p => [p.tick, p]));
+    const counterStrafe = firstShotMovement(s0, speedTrace, traceAt, t => dense.get(t)?.get(me),
+      incoming, Math.round(opts.counterStrafeLookbackSec * tr), tr);
     const enemyHitTicks = enemyHits.map((c) => c.tick);
     for (const s of shots) {
       // how long the player had been continuously at accurate speed when the bullet left the gun ("+42 ms")
@@ -461,7 +486,7 @@ function summarize(duels, allShots) {
     if (s.speed != null) { w.measured++; w.speedSum += s.speed; }
   }
   const accAcc = shots.filter((s) => s.accurate), accMov = shots.filter((s) => s.accurate === false);
-  const cs = firsts.filter((d) => d.counterStrafe === 'counter-strafed');
+  const cs = firsts.filter((d) => ['counter-strafed', 'braked-mixed'].includes(d.counterStrafe));
   return {
     duels: duels.length, won, lost, traded,
     unresolved: duels.length - decided,
@@ -482,7 +507,7 @@ function summarize(duels, allShots) {
     accuracyWhenMoving: pct(accMov.filter((s) => s.hit).length, accMov.length),
     avgShotSpeed: round1(mean(measured.map((s) => s.speed))),
     medianFirstShotSpeed: round1(median(firsts.map((d) => d.firstShotSpeed).filter(Number.isFinite))),
-    counterStrafeRate: pct(cs.length, firsts.length),
+    counterStrafeRate: pct(cs.length, firsts.filter(d => d.counterStrafe && d.counterStrafe !== 'braked-no-input' && !(d.counterStrafe === 'braked-hit' && d.shots[0]?.movementInputsMissing)).length),
     movingFirstShotRate: pct(firsts.filter((d) => d.counterStrafe === 'moving').length, firsts.filter((d) => d.counterStrafe != null).length),
     medianStopTimeMs: median(cs.map((d) => d.stopTimeMs).filter((x) => x != null)),
     medianTimeToKillMs: median(duels.map((d) => d.timeToKillMs).filter((x) => x != null)),
