@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Deterministic synthetic match. Used by the tests and the "Load sample"
- * button, so the UI can be explored without a demo file. It is NOT real data.
+ * Deterministic generated match for the tests and scripts/preview.js (screenshots).
+ * It is NOT real data and is not part of the app.
  */
-const W = require('./weapons');
+const W = require('../../src/core/weapons');
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -81,7 +81,8 @@ function buildMatch(spec) {
       // AD-AD spam: lateral direction flips every ~0.2 s
       const dir = d.adad ? (Math.sin((t - from) / 12) >= 0 ? 1 : -1) : 1;
       v *= dir;
-      const buttons = (v > 30 ? 512 : v < -30 ? 1024 : 0) | (shotTicks.has(t) ? 1 : 0) | (d.move === 'still' ? 65536 : 0);
+      const braking = d.move === 'counter' && t === firstShot - 6;
+      const buttons = (braking ? (dir > 0 ? 1024 : 512) : v > 30 ? 512 : v < -30 ? 1024 : 0) | (shotTicks.has(t) ? 1 : 0) | (d.move === 'still' ? 65536 : 0);
       const err = aimErrs.get(t) ?? 3;
       return { x: myPos.x, y: myPos.y + (t - from) * 0.5, z: 0, vx: 0, vy: v, vz: 0, yaw: yawToEnemy + err * 0.5, pitch: err * 0.3 - 3,
         team: teamOf(me), alive: deadAt == null || t < deadAt, health: deadAt != null && t >= deadAt ? 0 : 100, duck: 0, scoped: false, airborne: false, weapon: wk, shotsFired: 0, flash: 0, walking: d.move === 'still', buttons };
@@ -92,7 +93,7 @@ function buildMatch(spec) {
   // round ends 20 s after the last duel of each round (or 60 s in)
   for (const r of rounds) r.endTick = r.freezeEndTick + 60 * tr;
 
-  const raw = { meta: { file: 'synthetic-sample.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, synthetic: true, hasButtons: true },
+  const raw = { meta: { file: 'generated-match.dem', map: spec.map || 'de_mirage', tickrate: tr, lastTick: rounds[rounds.length - 1].nextStartTick, hasButtons: true },
     players: players.map((p) => ({ steamid: p.steamid, name: p.name, team: p.team })), rounds, fires, hurts, deaths };
 
   function tickSource(ticks, steamids) {
@@ -112,9 +113,9 @@ function buildMatch(spec) {
   return { raw, tickSource };
 }
 
-/** A believable 24-round sample for the UI. */
+/** A believable 24-round match for tests and screenshots. */
 /** skill (0..1, optional) shifts how often duels are taken while moving, for the batch demo groups. */
-function sampleMatch(seed = 7, skill = null) {
+function generateMatch(seed = 7, skill = null) {
   const r = rng(seed);
   const pCounter = skill == null ? 0.55 : 0.3 + 0.5 * skill;
   const pMoving = skill == null ? 0.6 : 0.8 - 0.5 * skill;
@@ -153,4 +154,4 @@ function sampleMatch(seed = 7, skill = null) {
   return buildMatch({ players, me: players[0].steamid, rounds: 24, duels, map: 'de_mirage' });
 }
 
-module.exports = { buildMatch, sampleMatch };
+module.exports = { buildMatch, generateMatch };

@@ -9,19 +9,37 @@
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
     "preview": "node scripts/preview.js",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win portable",
+    "smoke": "node scripts/smoke-electron.js"
   },
   "dependencies": {
     "@laihoe/demoparser2": "^0.42.3"
   },
   "devDependencies": {
     "electron": "^45.0.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^27.0.0-alpha.17",
+    "playwright": "^1.66.0"
   },
   "build": {
     "appId": "dev.duellens.app",
     "productName": "DuelLens",
-    "files": ["src/**/*", "config/**/*", "package.json"],
-    "asarUnpack": ["node_modules/@laihoe/**"]
+    "asar": {
+      "unpack": [
+        "node_modules/@laihoe/**",
+        "src/native/*.node"
+      ]
+    },
+    "fileOptions": {
+      "files": [
+        "src/**/*",
+        "config/**/*",
+        "package.json"
+      ]
+    }
+  },
+  "overrides": {
+    "node-gyp": {
+      "tar": "8.1.6"
+    }
   }
 }

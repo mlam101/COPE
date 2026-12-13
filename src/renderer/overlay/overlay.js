@@ -1,17 +1,20 @@
 'use strict';
-/* global window, document, F, requestAnimationFrame, getComputedStyle */
-const api = window.api;
+/* global window, document, F, requestAnimationFrame, getComputedStyle, api, performance */
+// `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const pageReaders = new WeakMap();
+const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
 const AFTERGLOW_SEC = 3;
+const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
 api.getState().then((st) => {
-  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis; O.sync = st.sync;
-  applySettings(); buildTimeline(); renderSummary();
+  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
+  applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; buildTimeline(); renderSummary(); });
-api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; buildTimeline(); renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; renderSummary(); });
+api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; O.lastLimit = null; renderSummary(); });
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
@@ -25,12 +28,18 @@ function applySettings() {
   root.style.width = 100 / (s.overlayScale || 1) + 'vw'; root.style.height = 100 / (s.overlayScale || 1) + 'vh';
   root.style.opacity = s.overlayOpacity ?? 0.95;
   const W = window.innerWidth / (s.overlayScale || 1);
+  const H = window.innerHeight / (s.overlayScale || 1);
   for (const [key, pos] of Object.entries(s.widgets || {})) {
-    const el = document.querySelector(`.w[data-key="${key}"]`);
+    const el = document.querySelector(`[data-key="${key}"]`);
     if (!el) continue;
-    const w = el.offsetWidth || 300;
-    const x = pos.x ?? (key === 'timeline' ? (W - w) / 2 : W - w - 24);
-    const y = pos.y ?? (window.innerHeight / (s.overlayScale || 1) - 170);
+    const w = el.offsetWidth || 300, h = el.offsetHeight || 40;
+    // defaults: movement HUD centred, HUD_BOTTOM px above the bottom edge; keys bottom-right, level with it; chip top-left
+    const hud = document.getElementById('w-speed');
+    const hudY = H - (hud.offsetHeight || 280) - HUD_BOTTOM;
+    let x = pos.x ?? (key === 'speed' ? (W - w) / 2 : key === 'chip' ? 10 : W - w - 24);
+    let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 280) - (el.offsetHeight || 200) : key === 'chip' ? 10 : H - 170);
+    // keep at least part of every box on screen (a saved spot from a bigger monitor)
+    x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
     el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   applyDensity();
@@ -38,7 +47,8 @@ function applySettings() {
 
 function applyDensity() {
   // 0 = everything, 1 = duel + speed only, 2 = chip only
-  const vis = { duel: O.density < 2, speed: O.density < 2, summary: O.density === 0, timeline: O.density === 0 };
+  const vis = { duel: O.density < 2, speed: O.density < 2, keys: O.density < 2, summary: O.density === 0 };
+  lastFrameTick = undefined;
   for (const el of document.querySelectorAll('.w')) {
     const k = el.dataset.key;
     const userOn = !O.settings || !O.settings.widgets[k] || O.settings.widgets[k].visible !== false;
@@ -47,33 +57,76 @@ function applyDensity() {
   $('w-duel').classList.toggle('compact', O.density === 1);
 }
 
-// drag in edit mode
+// Moving boxes: every box (and the status chip) has a ⠿ handle, so it can be dragged at
+// any time. The overlay stays click-through except while the mouse is over a handle.
+// In edit mode (Ctrl+Shift+E) the whole box drags. Double-click a handle, or
+// "Reset to default" in edit mode, to put boxes back.
+for (const el of document.querySelectorAll('[data-key]')) {
+  const h = document.createElement('div');
+  h.className = 'w-handle'; h.textContent = '⠿'; h.title = 'Drag to move · double-click for the default spot';
+  el.appendChild(h);
+  h.addEventListener('mouseenter', () => { if (!O.edit) api.setInteractive(true); });
+  h.addEventListener('mouseleave', () => { if (!O.edit && !drag) api.setInteractive(false); });
+  h.addEventListener('dblclick', (e) => { e.stopPropagation(); api.resetOverlayLayout(el.dataset.key); });
+}
+$('resetLayout').addEventListener('click', (e) => { e.stopPropagation(); api.resetOverlayLayout(); });
+
 let drag = null;
 document.addEventListener('pointerdown', (e) => {
-  if (!O.edit) return;
-  const w = e.target.closest('.w'); if (!w) return;
+  if (e.button !== 0 || e.target.closest('button')) return;
+  const handle = e.target.closest('.w-handle');
+  if (!O.edit && !handle) return;
+  const w = e.target.closest('[data-key]'); if (!w) return;
   const sc = (O.settings && O.settings.overlayScale) || 1;
-  drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc };
+  drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc, moved: false };
+  w.classList.add('dragging');
   w.setPointerCapture(e.pointerId);
+  e.preventDefault();
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag) return;
+  drag.moved = true;
   drag.w.style.left = Math.round(e.clientX / drag.sc - drag.dx) + 'px';
   drag.w.style.top = Math.round(e.clientY / drag.sc - drag.dy) + 'px';
 });
-document.addEventListener('pointerup', () => {
+function endDrag(e) {
   if (!drag) return;
-  const k = drag.w.dataset.key;
-  api.setSettings({ widgets: { [k]: { x: drag.w.offsetLeft, y: drag.w.offsetTop } } });
+  const { w, moved } = drag;
   drag = null;
-});
+  w.classList.remove('dragging');
+  if (moved) api.setSettings({ widgets: { [w.dataset.key]: { x: w.offsetLeft, y: w.offsetTop } } });
+  // give the mouse back to CS2 unless it is still on a handle
+  const over = e && document.elementFromPoint(e.clientX, e.clientY);
+  if (!O.edit && !(over && over.closest('.w-handle'))) api.setInteractive(false);
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
-function nowTick() {
+// the synced clock from main (anchor + rate, never past maxTick)
+function syncedTick() {
   const s = O.sync;
   if (!s || s.anchorTick == null) return null;
-  return s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr() + (s.offsetTicks || 0);
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr();
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return t + (s.offsetTicks || 0);
+}
+// What the overlay draws: runs at the playback rate and eases toward the synced clock
+// instead of jumping to it, so GSI corrections (big at slow timescales) don't show as
+// nudges. It never runs backwards while playing; a real seek (> 0.5 s off) snaps.
+let shown = null;
+function nowTick() {
+  const target = syncedTick(), now = performance.now();
+  if (target == null) { shown = null; return null; }
+  const rate = O.sync.rate || 0;
+  if (!shown || Math.abs(target - shown.tick) > 0.5 * tr()) { shown = { tick: target, time: now }; return target; }
+  const dt = Math.min(0.1, (now - shown.time) / 1000);
+  const pred = shown.tick + rate * tr() * dt;
+  let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
+  if (rate > 0 && next < shown.tick) next = shown.tick;
+  shown = { tick: next, time: now };
+  return next;
 }
 
 function roundAt(tick) {
@@ -83,21 +136,32 @@ function roundAt(tick) {
   return r;
 }
 
-// speed at a tick: duel trace (every tick) when available, otherwise the 4-tick timeline
-function speedAt(tick, duel) {
-  if (duel && duel.speedTrace.length) {
-    const tr0 = duel.speedTrace[0].tick;
-    const p = duel.speedTrace[Math.round(tick) - tr0];
-    if (p && p.tick === Math.round(tick)) return { speed: p.speed, limit: p.limit, weapon: duel.weapon, point: p };
+function movementRow(tl, t) {
+  if (!tl?.length) return null;
+  if (tl.pages) {
+    if (!pageReaders.has(tl)) pageReaders.set(tl, MovementPages.reader(tl));
+    return pageReaders.get(tl)(t);
   }
-  const tl = O.analysis && O.analysis.timeline;
-  if (!tl || !tl.length) return null;
   let lo = 0, hi = tl.length - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= tick) lo = m; else hi = m - 1; }
-  const row = tl[lo];
-  if (!row[2]) return { speed: 0, limit: null, dead: true };
-  return { speed: row[1], limit: limitFor(row[3], row[4]), weapon: row[3] };
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= t) lo = m; else hi = m - 1; }
+  return tl[lo][0] === t ? tl[lo] : null;
 }
+
+// speed at a tick: duel trace (every tick) when available, otherwise the always-on timeline
+// (every recorded tick). `point` carries the key / stance data for the key panel.
+function speedAt(tick, duel) {
+  const t = Math.floor(tick);
+  if (duel && duel.speedTrace.length) {
+    const p = duel.speedTrace[t - duel.speedTrace[0].tick];
+    if (p && p.tick === t) return { speed: p.speed, limit: p.limit, weapon: duel.weapon, point: p };
+  }
+  const row = movementRow(O.analysis?.timeline, t);
+  if (!row) return null;
+  if (!row[2]) return { speed: 0, limit: null, dead: true, weapon: row[3] };
+  return { speed: row[1], limit: limitFor(row[3], row[4]), weapon: row[3],
+    point: { lat: row[5] || 0, crouch: !!row[6], air: !!row[7], walk: !!row[8], buttons: row[9] ?? null } };
+}
+const speedNow = (t) => speedAt(t, traceDuelAt(t));
 
 const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
   deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
@@ -112,32 +176,30 @@ function limitFor(weapon, scoped) {
 }
 
 function duelState(tick) {
-  const ds = (O.analysis && O.analysis.duels) || [];
-  let active = null, recent = null, next = null;
-  for (const d of ds) {
-    if (tick >= d.startTick && tick <= d.endTick) active = d;
-    else if (tick > d.endTick && tick <= d.endTick + AFTERGLOW_SEC * tr()) recent = d;
-    else if (d.startTick > tick && !next) next = d;
-  }
-  return { active, recent, next };
+  return window.DemoSync.duelCardAt(O.analysis?.duels || [], tick, tr());
+}
+function traceDuelAt(tick) {
+  for (const d of (O.analysis && O.analysis.duels) || []) if (tick >= d.startTick && tick <= d.endTick) return d;
+  return null;
 }
 
 // ------------------------------------------------------------------ render
 function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
-  if (!O.header) text = 'No demo loaded in DuelLens';
-  else if (!O.analysis) text = 'Pick a player in DuelLens';
+  if (!O.header) text = 'No demo loaded in COPE';
+  else if (!O.analysis) text = 'Pick a player in COPE';
   else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
     if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
     else text = 'Waiting for CS2 · start the demo';
   } else {
     const r = roundAt(tick);
-    text = `${O.analysis.player.name} · R${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '×'}${s.offsetTicks ? ` · ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    // player · round · demo playback speed · manual sync nudge (only when not zero)
+    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
   }
   chip.className = 'chip ' + cls;
-  $('chipText').innerHTML = `<span class="brand">DuelLens</span> ${F.esc(text)}`;
+  $('chipText').innerHTML = `<span class="brand">COPE</span> ${F.esc(text)}`;
 }
 
 function renderDuel(tick, st) {
@@ -168,11 +230,11 @@ function renderDuel(tick, st) {
     <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
     <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
     <div class="d-wp"><span>${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</span><span>${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</span></div>
-    <div class="shots">${shown.map((s) => s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
+    <div class="shots">${shown.map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
     <div class="d-stats">
       <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
       <div class="st"><span>Accuracy</span><b>${shown.length ? Math.round((hits / shown.length) * 100) + '%' : '–'}</b></div>
-      <div class="st"><span>1st shot spd</span><b class="${fsShown ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown ? Math.round(s0.speed) : '–'}</b></div>
+      <div class="st"><span>1st shot spd</span><b class="${fsShown && s0.speed != null ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown && s0.speed != null ? Math.round(s0.speed) : '–'}</b></div>
       <div class="st"><span>Movement</span><b class="${fsShown && d.counterStrafe === 'moving' ? 'bad' : fsShown && d.counterStrafe === 'counter-strafed' ? 'good' : ''}" style="font-size:12px">${fsShown && d.counterStrafe ? F.csLabel[d.counterStrafe] : '–'}</b></div>
       <div class="st"><span>Dmg dealt</span><b id="liveDmg">–</b></div>
       <div class="st"><span>${resolved && d.timeToKillMs != null ? 'TTK' : 'Elapsed'}</span><b id="liveT">–</b></div>
@@ -197,18 +259,22 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 const COL = {};
 function renderSpeed(tick, st) {
   const d = st.active;
-  const cur = speedAt(tick, d);
+  const cur = speedNow(tick);
   const max = 260;
   if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = '–'; $('spdState').className = 'spd-state'; return; }
   const sp = Math.round(cur.speed);
   $('spdVal').textContent = cur.dead ? '–' : sp;
+  if (cur.limit != null) O.lastLimit = cur.limit;
   const limit = cur.limit;
-  $('gZone').style.width = limit ? (limit / max) * 100 + '%' : '0';
-  $('gLimit').style.left = limit ? (limit / max) * 100 + '%' : '-10px';
+  // knife / grenade out: keep showing the last gun's green zone so it doesn't blink away
+  const zoneLim = limit ?? (cur.dead ? null : O.lastLimit);
+  $('gZone').style.width = zoneLim ? (zoneLim / max) * 100 + '%' : '0';
+  $('gLimit').style.left = zoneLim ? (zoneLim / max) * 100 + '%' : '-10px';
   const fill = $('gFill');
   fill.style.width = Math.min(100, (sp / max) * 100) + '%';
   let state = 'mov', label = '✕ MOVING';
   if (cur.dead) { state = ''; label = 'DEAD'; }
+  else if (cur.speed == null) { state = ''; label = 'UNKNOWN SPEED'; }
   else if (limit == null) { state = ''; label = 'NO GUN'; }
   else if (sp <= limit) {
     state = 'acc'; label = '✔ ACCURATE';
@@ -224,50 +290,89 @@ function renderSpeed(tick, st) {
   fill.className = 'g-fill ' + (state === 'cs' ? 'acc' : state);
   const se = $('spdState'); se.textContent = label; se.className = 'spd-state ' + state;
 
-  // sparkline: last 3 s
-  if (!COL.ink) Object.assign(COL, { ink: css('--ink'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss') });
+  // graph: last 4 s, always on (in and out of duels)
+  if (!COL.ink) Object.assign(COL, { ink: css('--ink'), ink3: css('--ink-3'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss'), serious: css('--serious'), critical: css('--critical'), font: css('--font') });
   const dpr = window.devicePixelRatio || 1, W = spark.clientWidth, H = spark.clientHeight;
-  if (spark.width !== W * dpr) { spark.width = W * dpr; spark.height = H * dpr; }
+  if (spark.width !== Math.round(W * dpr) || spark.height !== Math.round(H * dpr)) { spark.width = Math.round(W * dpr); spark.height = Math.round(H * dpr); }
   sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   sctx.clearRect(0, 0, W, H);
-  const span = 3 * tr(), t0 = tick - span;
-  const X = (t) => ((t - t0) / span) * W, Y = (v) => H - 4 - (Math.min(v, max) / max) * (H - 8);
+  const m = { l: 30, r: 6, t: 8, b: 16 };
+  const span = 4 * tr(), t1 = Math.round(tick), t0 = t1 - span;
+  const X = (t) => m.l + ((t - t0) / span) * (W - m.l - m.r), Y = (v) => H - m.b - (Math.min(v, max) / max) * (H - m.t - m.b);
+  // speed grid
+  sctx.font = '600 10px ' + COL.font; sctx.textAlign = 'right'; sctx.fillStyle = COL.ink3;
+  for (const v of [0, 100, 200]) { sctx.fillText(v, m.l - 5, Y(v) + 3); sctx.fillStyle = 'rgba(255,255,255,.06)'; sctx.fillRect(m.l, Y(v), W - m.l - m.r, 1); sctx.fillStyle = COL.ink3; }
+  // one sample per tick, from the same function the shot markers use, so they sit on the line
+  const at = (t) => speedNow(t);
   const pts = [];
-  for (let t = t0; t <= tick; t += 2) { const p = speedAt(t, d) || speedAt(t, null); if (p) pts.push([t, p.speed, p.limit]); }
+  // a knife, grenade or bomb has no limit: carry the last gun's limit so the green zone stays continuous
+  let carry = null;
+  for (let t = t0 - 1; t >= t0 - 30 * tr() && carry == null; t -= 4) { const p = at(t); if (p && p.limit != null) carry = p.limit; }
+  if (carry == null) carry = O.lastLimit ?? null;
+  for (let t = t0; t <= t1; t++) {
+    const p = at(t); if (!p) continue;
+    if (p.limit != null) carry = p.limit;
+    pts.push([t, p.dead ? 0 : p.speed, p.dead ? null : carry]);
+  }
   if (pts.length) {
     sctx.fillStyle = COL.zone;
-    sctx.beginPath(); sctx.moveTo(X(pts[0][0]), H);
+    sctx.beginPath(); sctx.moveTo(X(pts[0][0]), Y(0));
     for (const p of pts) sctx.lineTo(X(p[0]), Y(p[2] || 0));
-    sctx.lineTo(X(pts[pts.length - 1][0]), H); sctx.fill();
+    sctx.lineTo(X(pts[pts.length - 1][0]), Y(0)); sctx.fill();
     sctx.strokeStyle = COL.ink; sctx.lineWidth = 2; sctx.lineJoin = 'round';
     sctx.beginPath();
     pts.forEach((p, i) => (i ? sctx.lineTo(X(p[0]), Y(p[1])) : sctx.moveTo(X(p[0]), Y(p[1]))));
     sctx.stroke();
   }
-  // dashed limit line at the current limit
   const lim = pts.length ? pts[pts.length - 1][2] : null;
-  if (lim) { sctx.setLineDash([4, 3]); sctx.strokeStyle = COL.edge; sctx.lineWidth = 1; sctx.beginPath(); sctx.moveTo(0, Y(lim)); sctx.lineTo(W, Y(lim)); sctx.stroke(); sctx.setLineDash([]); }
+  if (lim) { sctx.setLineDash([5, 4]); sctx.strokeStyle = COL.edge; sctx.lineWidth = 1.2; sctx.beginPath(); sctx.moveTo(m.l, Y(lim)); sctx.lineTo(W - m.r, Y(lim)); sctx.stroke(); sctx.setLineDash([]); }
   // tick axis
-  sctx.font = '600 9px ' + css('--font'); sctx.fillStyle = css('--ink-3');
-  sctx.textAlign = 'left'; sctx.fillText(Math.round(t0), 2, H - 1);
-  sctx.textAlign = 'right'; sctx.fillText(Math.round(tick), W - 2, H - 1);
-  // shots in window (from any duel): ● accurate / ✕ moving, blue hit / grey miss
-  let last = null;
-  for (const du of (O.analysis && O.analysis.duels) || []) {
-    if (du.endTick < t0 || du.startTick > tick) continue;
-    for (const s of du.shots) {
-      if (s.tick < t0 || s.tick > tick) continue;
-      const x = X(s.tick), y = Y(s.speed), col = s.hit ? COL.hit : COL.miss;
-      sctx.beginPath(); sctx.arc(x, y, 7, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.9)'; sctx.fill();
-      if (s.accurate) { sctx.beginPath(); sctx.arc(x, y, 4.5, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
-      else { sctx.strokeStyle = col; sctx.lineWidth = 2.4; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 4, y - 4); sctx.lineTo(x + 4, y + 4); sctx.moveTo(x + 4, y - 4); sctx.lineTo(x - 4, y + 4); sctx.stroke(); }
-      if (s.headshot) { sctx.beginPath(); sctx.arc(x, y, 7.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.4; sctx.stroke(); }
-      last = { s, x, y };
+  sctx.fillStyle = COL.ink3; sctx.font = '600 10px ' + COL.font;
+  for (let k = 0; k <= 4; k++) { const t = t0 + (span * k) / 4; sctx.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center'; sctx.fillText(Math.round(t), X(t), H - 3); }
+  // hits taken: ▼ at the hit, and when the bullet slowed the player (tagging) the speed
+  // lost is shaded red between the speed before the hit and the line, until it recovers
+  for (const hm of O.analysis.hurtMarks || []) {
+    if (hm.tick < t0 + 1 || hm.tick > t1) continue;
+    const before = at(hm.tick - 1); if (!before || before.dead) continue;
+    const v0 = before.speed, x = X(hm.tick);
+    let tMin = hm.tick, vMin = Infinity;
+    const lookEnd = Math.min(t1, hm.tick + Math.round(0.4 * tr()));
+    for (let t = hm.tick; t <= lookEnd; t++) { const p = at(t); if (p && !p.dead && p.speed < vMin) { vMin = p.speed; tMin = t; } }
+    const drop = vMin === Infinity ? 0 : Math.round(v0 - vMin);
+    const slowed = v0 >= 40 && drop >= 25;
+    sctx.strokeStyle = COL.critical; sctx.globalAlpha = 0.55; sctx.lineWidth = 1; sctx.setLineDash([3, 3]);
+    sctx.beginPath(); sctx.moveTo(Math.round(x) + 0.5, m.t + 6); sctx.lineTo(Math.round(x) + 0.5, Y(0)); sctx.stroke(); sctx.setLineDash([]); sctx.globalAlpha = 1;
+    if (slowed) {
+      let tEnd = tMin;
+      const recEnd = Math.min(t1, hm.tick + Math.round(0.8 * tr()));
+      while (tEnd < recEnd) { const p = at(tEnd + 1); if (!p || p.dead || p.speed >= v0 - 5) break; tEnd++; }
+      sctx.beginPath(); sctx.moveTo(x, Y(v0));
+      for (let t = hm.tick; t <= tEnd; t++) { const p = at(t); if (p) sctx.lineTo(X(t), Y(p.dead ? 0 : p.speed)); }
+      sctx.lineTo(X(tEnd), Y(v0)); sctx.closePath();
+      sctx.fillStyle = 'rgba(229,72,77,.30)'; sctx.fill();
+      sctx.strokeStyle = COL.critical; sctx.lineWidth = 1.5; sctx.beginPath(); sctx.moveTo(x, Y(v0)); sctx.lineTo(X(tEnd), Y(v0)); sctx.stroke();
     }
+    sctx.fillStyle = COL.critical; sctx.beginPath(); sctx.moveTo(x - 4, m.t); sctx.lineTo(x + 4, m.t); sctx.lineTo(x, m.t + 6); sctx.closePath(); sctx.fill();
   }
-  if (last) {
-    const t = last.s.accurate ? (last.s.accurateForMs != null ? `+${last.s.accurateForMs} ms` : '') : `+${Math.round(last.s.overLimit)} u/s`;
-    if (t) { sctx.font = '800 10px ' + css('--font'); sctx.fillStyle = last.s.accurate ? COL.edge : css('--serious'); sctx.textAlign = last.x > W - 50 ? 'right' : 'left'; sctx.fillText(t, last.x + (last.x > W - 50 ? -9 : 9), Math.max(10, last.y - 8)); }
+  // every shot of the match in the window: ● accurate / ✕ moving, blue hit / grey miss.
+  // Placed at the line's value at that tick (no guide line or text label: kept clean).
+  const duelShot = new Map();
+  for (const du of O.analysis.duels) if (du.endTick >= t0 && du.startTick <= t1) for (const x of du.shots) duelShot.set(x.tick, x);
+  for (const f of O.analysis.fireMarks || []) {
+    if (f.tick < t0 || f.tick > t1) continue;
+    const ds = duelShot.get(f.tick);
+    if (f.speed == null || f.limit == null) {
+      const x = X(f.tick), y = m.t + 6;
+      sctx.textAlign = 'center'; sctx.fillStyle = COL.ink; sctx.fillText('?', x, y + 4);
+      continue;
+    }
+    const accurate = f.speed <= f.limit;
+    const x = X(f.tick), y = Y(f.speed), col = f.hit ? COL.hit : COL.miss;
+    // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
+    sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
+    if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
+    else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
+    if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
   }
 }
 
@@ -287,15 +392,16 @@ function renderKeys(tick, d, cur) {
     kb.classList.toggle('on', on);
     kb.classList.toggle('inferred', on && k.inferred);
   }
-  note.textContent = !k ? 'keys are shown during duels' : k.inferred ? 'no key data in this demo · A/D, duck, jump inferred from movement' : '';
+  note.textContent = !k ? '' : k.inferred ? 'no key data in this demo · A/D, duck, jump inferred from movement' : '';
   // "HOLDING A" annotation: how long the current strafe key has been held
   let hold = '';
-  if (k && d) {
+  if (k) {
     const key = k.on.A && !k.on.D ? 'A' : k.on.D && !k.on.A ? 'D' : null;
     if (key) {
       let n = 0;
-      for (let t = Math.round(tick) - 1; t >= d.speedTrace[0].tick; t--) {
-        const kk = keysAt(d.speedTrace[t - d.speedTrace[0].tick]);
+      for (let t = Math.round(tick) - 1; n < 4 * tr(); t--) {
+        const p = speedNow(t);
+        const kk = p && p.point ? keysAt(p.point) : null;
         if (!kk || !kk.on[key]) break;
         n++;
       }
@@ -318,7 +424,7 @@ pb.addEventListener('click', (e) => {
 
 function renderSummary() {
   const el = $('sumBody');
-  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in DuelLens.</div>'; return; }
+  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in COPE.</div>'; return; }
   const s = O.analysis.summary;
   el.innerHTML = `<div class="s-name">${F.esc(O.analysis.player.name)}</div><div class="s-sub">${s.duels} duels this match</div>
     <div class="s-row"><span>Duels W–L–T</span><b>${s.won}–${s.lost}–${s.traded}</b></div>
@@ -328,54 +434,34 @@ function renderSummary() {
     <div class="s-row"><span>First-shot acc.</span><b>${F.pct(s.firstShotAccuracy)}</b></div>
     <div class="s-sep"></div>
     <div class="s-row"><span>Shots at accurate spd</span><b>${F.pct(s.accurateShotPct)}</b></div>
-    <div class="s-row"><span>Counter-strafed</span><b>${F.pct(s.counterStrafeRate)}</b></div>
+    <div class="s-row"><span>Opposite-key rate</span><b>${F.pct(s.counterStrafeRate)}</b></div>
     <div class="s-row"><span>Bullets fired running</span><b>${F.pct(s.cope && s.cope.all.inaccuratePct)}</b></div>
     <div class="s-row"><span>1st bullet running</span><b>${F.pct(s.cope && s.cope.all.firstShotInaccuratePct)}</b></div>
     <div class="s-row"><span>Still before shot</span><b>${F.ms(s.cope && s.cope.all.medianStillMs)}</b></div>
     <div class="s-row"><span>Median TTK</span><b>${F.ms(s.medianTimeToKillMs)}</b></div>`;
 }
 
-// timeline
-let tlScale = null;
-function buildTimeline() {
-  const rounds = O.header ? O.header.rounds : [];
-  $('tlRounds').innerHTML = ''; $('tlDuels').innerHTML = '';
-  if (!rounds.length) { tlScale = null; return; }
-  const a = rounds[0].startTick, b = rounds[rounds.length - 1].nextStartTick || rounds[rounds.length - 1].endTick || O.header.meta.lastTick;
-  tlScale = (t) => Math.max(0, Math.min(100, ((t - a) / (b - a)) * 100));
-  $('tlRounds').innerHTML = rounds.map((r, i) => {
-    const end = r.nextStartTick || r.endTick || b;
-    return `<div data-i="${i}" style="width:${tlScale(end) - tlScale(r.startTick)}%"></div>`;
-  }).join('');
-  if (O.analysis) $('tlDuels').innerHTML = O.analysis.duels.map((d) => `<i data-id="${d.id}" class="${F.outcome(d.outcome).cls}" style="left:${tlScale(d.firstContactTick)}%"></i>`).join('');
-}
-
-function renderTimeline(tick, st) {
-  if (!tlScale) { $('tlLeft').textContent = ''; $('tlRight').textContent = ''; return; }
-  $('tlHead').style.left = tlScale(tick) + '%';
-  const r = roundAt(tick);
-  document.querySelectorAll('#tlRounds div').forEach((el) => el.classList.toggle('cur', r && +el.dataset.i === O.header.rounds.indexOf(r)));
-  document.querySelectorAll('#tlDuels i').forEach((el) => el.classList.toggle('active', st.active && +el.dataset.id === st.active.id));
-  const inRound = r && r.freezeEndTick != null ? (tick - r.freezeEndTick) / tr() : null;
-  $('tlLeft').innerHTML = r ? `Round <b>${r.index + 1}</b> / ${O.header.rounds.length}${inRound != null && inRound >= 0 ? ` · ${F.clock(inRound)}` : ' · freeze time'}` : '';
-  const done = O.analysis ? O.analysis.duels.filter((d) => d.endTick < tick) : [];
-  $('tlRight').innerHTML = O.analysis ? `Duels so far <b>${done.filter((d) => d.outcome === 'won').length}W ${done.filter((d) => d.outcome === 'lost').length}L</b> of ${done.length}` : '';
-}
-
-function frame() {
+let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
+function renderFrame() {
   const tick = nowTick();
-  renderChip(tick);
-  if (tick != null && O.analysis) {
+  if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
+  lastFrameSync = O.sync;
+  if (tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
+  lastNoTarget = O.sync?.noCameraTarget;
+  lastLoading = O.loading;
+  lastFrameTick = tick; lastFrameAnalysis = O.analysis;
+  if (tick != null && O.analysis && !O.loading && !O.sync?.noCameraTarget) {
     const st = duelState(tick);
     renderDuel(tick, st);
     renderSpeed(tick, st);
-    renderTimeline(tick, st);
-  } else if (!O.analysis) {
-    $('duelBody').innerHTML = '<div class="d-idle">Waiting for analysis…</div>';
   } else {
-    $('duelBody').innerHTML = '<div class="d-idle">Start the demo in CS2 to sync.</div>';
+    O.lastKey = null;
+    $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
-  setTimeout(() => requestAnimationFrame(frame), 33); // ~30 fps is plenty
+  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
 }
-window.addEventListener('resize', applySettings);
-frame();
+window.addEventListener('resize', () => { lastFrameTick = undefined; applySettings(); });
+requestAnimationFrame(function frame() {
+  renderFrame();
+  requestAnimationFrame(frame);
+});

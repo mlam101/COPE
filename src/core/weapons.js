@@ -78,4 +78,10 @@ function isCopeWeapon(raw) { const w = weaponInfo(raw); return w.cls === 'rifle'
 const SHOTGUNS = new Set(['nova', 'xm1014', 'mag7', 'sawedoff']);
 function isShotgun(raw) { return SHOTGUNS.has(weaponKey(raw)); }
 
-module.exports = { isCopeWeapon, WEAPONS, ACCURATE_RATIO, weaponKey, weaponInfo, isGun, maxSpeedFor, accurateSpeed, isShotgun };
+// player_hurt names some guns by the base item of their loadout slot, not the gun that fired:
+// an M4A1-S hit says "m4a1", USP-S "hkp2000", CZ75 "p250", R8 "deagle", MP5-SD "mp7".
+// Shots and hits are paired by family so those hits are not lost.
+const FAMILY = { m4a1_silencer: 'm4a1', usp_silencer: 'hkp2000', cz75a: 'p250', revolver: 'deagle', mp5sd: 'mp7' };
+function weaponFamily(raw) { const k = weaponKey(raw); return FAMILY[k] || k; }
+
+module.exports = { weaponFamily, isCopeWeapon, WEAPONS, ACCURATE_RATIO, weaponKey, weaponInfo, isGun, maxSpeedFor, accurateSpeed, isShotgun };

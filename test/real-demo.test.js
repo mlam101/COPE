@@ -1,0 +1,137 @@
+'use strict';
+// Runs only with a real CS2 demo: DUELLENS_TEST_DEMO=/path/to/match.dem npm test
+// (demoparser2's own test demo works: github.com/LaihoE/demoparser, src/parser/test_demo.dem)
+const test = require('node:test');
+const assert = require('node:assert');
+const file = process.env.DUELLENS_TEST_DEMO;
+
+test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, () => {
+  const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../src/core/demo-loader');
+  const { analyzePlayer } = require('../src/core/analyze');
+  const d = loadDemo(file);
+  assert.ok(d.raw.rounds.length > 0, 'rounds');
+  const p = d.raw.players.find((x) => d.raw.fires.filter((f) => f.steamid === x.steamid).length > 20);
+  const a = analyzePlayer(d.raw, p.steamid, d.tickSource);
+  assert.ok(a.duels.length > 0, 'duels found');
+  const shots = a.duels.flatMap((x) => x.shots);
+  // velocity must come from one-tick position changes: nothing faster than a player can move
+  assert.ok(shots.every((s) => s.speed <= 400), 'shot speeds <= 400 u/s, max ' + Math.max(...shots.map((s) => s.speed)));
+  assert.ok(a.summary.cope.all.firstShotSpeedAvg < 200, 'first-shot speed avg ' + a.summary.cope.all.firstShotSpeedAvg);
+  assert.ok(shots.some((s) => s.speed > 1), 'shot speeds are not all zero');
+  const tl = speedTimeline(d.buffer, p.steamid, d.raw.meta.lastTick, TIMELINE_EVERY, d.raw.meta.buttonsProp);
+  assert.ok(tl.every((r) => r[1] <= 400), 'timeline speeds <= 400');
+  if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
+});
+
+test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, async () => {
+  const { Worker } = require('worker_threads');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));
+  const session = () => {
+    const selection = new Int32Array(new SharedArrayBuffer(4));
+    const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir, selection } });
+    let id = 0; const pending = new Map(); const progress = [];
+    w.on('message', (m) => { if (m.progress) return progress.push(m.progress.text); const p = pending.get(m.id); pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); });
+    const ask = (msg) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); w.postMessage({ ...msg, id: i }); });
+    return { ask, progress, end: () => w.terminate() };
+  };
+  const s1 = session();
+  const l1 = await s1.ask({ type: 'load', file });
+  assert.equal(l1.fromDisk, false);
+  const sid = l1.header.players.find((p) => p.name).steamid;
+  const a1 = (await s1.ask({ type: 'analyze', steamid: sid })).analysis;
+  const all1 = (await s1.ask({ type: 'analyzeAll' })).rows;
+  await s1.ask({ type: 'flush' });
+  await s1.end();
+
+  const s2 = session();
+  const t0 = Date.now();
+  const l2 = await s2.ask({ type: 'load', file });
+  assert.equal(l2.fromDisk, true);
+  assert.ok(l2.details.some(d => d.player.steamid === sid && !('timeline' in d)));
+  const stale = await s2.ask({ type: 'timeline', steamid: sid, generation: 1 });
+  assert.equal(stale.stale, true);
+  assert.equal(stale.timeline, undefined);
+  const a2 = (await s2.ask({ type: 'analyze', steamid: sid })).analysis;
+  const all2 = (await s2.ask({ type: 'analyzeAll' })).rows;
+  const ms = Date.now() - t0;
+  assert.equal(a2.duels.length, a1.duels.length);
+  assert.equal(a2.timeline.length, a1.timeline.length);
+  assert.deepEqual(JSON.parse(JSON.stringify(all2)), JSON.parse(JSON.stringify(all1)));
+  assert.ok(!s2.progress.some((t) => /Parsing|Analyzing/.test(t)), 'second session did not re-parse: ' + s2.progress.join(' | '));
+  // another player's timeline was not saved yet: computed on demand (needs a parse), then saved too
+  const other = all1.find((r) => r.steamid !== sid).steamid;
+  const detail = await s2.ask({ type: 'playerDetails', steamid: other, generation: 0 });
+  assert.equal(detail.details.player.steamid, other);
+  assert.equal(detail.details.timeline, undefined);
+  const full = await s2.ask({ type: 'timeline', steamid: other, generation: 0 });
+  assert.ok(full.timeline.length > 0);
+  assert.ok(!s2.progress.some(t => /Parsing/.test(t)), 'movement should not require reparsing events');
+  const recent = (await s2.ask({ type: 'recent' })).recent;
+  assert.equal(recent[0].file, path.resolve(file));
+  await s2.end();
+  console.log(`# second session: load + analysis + all players in ${ms} ms`);
+});
+
+test('opening a demo prepares its movement curves and resumes a partial cache', { skip: !file, timeout: 180000 }, async t => {
+  const { Worker } = require('node:worker_threads');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { AnalysisCache } = require('../src/main/analysis-cache');
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cope-prepare-'));
+  const worker = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), {
+    workerData: { cacheDir, prepareTimelines: true },
+  });
+  t.after(async () => { await worker.terminate(); fs.rmSync(cacheDir, { recursive: true, force: true }); });
+  const updates = new Map(), pending = new Map();
+  let id = 0;
+  function ask(type) {
+    const next = ++id;
+    const result = new Promise((resolve, reject) => pending.set(next, { resolve, reject }));
+    worker.postMessage({ id: next, type, file });
+    return result;
+  }
+  let reopen, durableAtInterruption;
+  worker.on('message', msg => {
+    if (msg.preparation) {
+      const p = msg.preparation;
+      const list = updates.get(p.loadId) || [];
+      list.push(p);
+      updates.set(p.loadId, list);
+      if (!reopen && p.ready > 0 && p.ready < p.total) {
+        const snapshot = new AnalysisCache(cacheDir).read(file);
+        durableAtInterruption = Object.values(snapshot?.players ?? {}).filter(a => a.timeline).length;
+        reopen = ask('load');
+      }
+      return;
+    }
+    const job = pending.get(msg.id);
+    if (!job) return;
+    pending.delete(msg.id);
+    if (msg.ok) job.resolve(msg); else job.reject(new Error(msg.error));
+  });
+  async function waitFor(test) {
+    const end = Date.now() + 60000;
+    while (!test()) {
+      if (Date.now() > end) throw new Error('Movement preparation timed out: ' + JSON.stringify([...updates]));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+  }
+  const first = await ask('load');
+  assert.equal(first.fromDisk, false);
+  await waitFor(() => reopen);
+  assert.ok(durableAtInterruption > 0, 'progress was saved before advertising a prepared curve');
+  const resumed = await reopen;
+  assert.equal(resumed.fromDisk, true);
+  await waitFor(() => updates.get(resumed.loadId)?.some(p => p.error || p.failed || p.total > 0 && p.ready === p.total));
+  const history = updates.get(resumed.loadId);
+  assert.ok(history[0].ready > 0, 'completed players survived the switch');
+  assert.equal(history.at(-1).failed, 0);
+  assert.equal(history.at(-1).ready, history.at(-1).total);
+  await ask('flush');
+  const saved = new AnalysisCache(cacheDir).read(file);
+  assert.equal(saved.header.movementRoster.length, history.at(-1).total);
+  for (const sid of saved.header.movementRoster) assert.ok(Array.isArray(saved.players[sid].timeline));
+  const hot = await ask('load');
+  await waitFor(() => updates.has(hot.loadId));
+  assert.equal(updates.get(hot.loadId)[0].ready, history.at(-1).total);
+});

@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildMatch } = require('../src/core/synthetic');
+const { buildMatch } = require('./fixtures/match-generator');
 const { analyzePlayer } = require('../src/core/analyze');
 const Stats = require('../src/core/stats');
 
@@ -15,6 +15,20 @@ test('tagging slowdown: running player becomes accurate only because he was hit'
   assert.equal(s.accurate, true);
   assert.equal(s.taggedSlowdown, true);
   assert.equal(d.taggedShots, 1);
+  assert.equal(d.counterStrafe, 'braked-hit');
+});
+
+test('braking with released or missing inputs does not count as a confirmed counter-strafe', () => {
+  const { raw, tickSource } = match({ move: 'counter', shots: [{ dt: 0, hit: true }], enemyShots: [] });
+  for (const [buttons, label] of [[0, 'braked'], [null, 'braked-no-input']]) {
+    const result = analyzePlayer(raw, 'me', (ticks, ids) => {
+      const frames = tickSource(ticks, ids);
+      for (const frame of frames.values()) if (frame.has('me')) frame.get('me').buttons = buttons;
+      return frames;
+    });
+    assert.equal(result.duels[0].counterStrafe, label);
+    assert.equal(result.summary.counterStrafeRate, buttons == null ? null : 0);
+  }
 });
 
 test('accurate-for-ms and over-limit per shot', () => {
@@ -53,9 +67,9 @@ test('counters merge across demos and the COPE weapon filter excludes SMGs', () 
 });
 
 test('analyzeAllPlayers + aggregate by group', () => {
-  const { sampleMatch } = require('../src/core/synthetic');
+  const { generateMatch } = require('./fixtures/match-generator');
   const B = require('../src/core/batch');
-  const m = sampleMatch();
+  const m = generateMatch();
   let calls = 0;
   const counting = (t, s) => { calls++; return m.tickSource(t, s); };
   const analyses = B.analyzeAllPlayers(m.raw, counting);
@@ -89,4 +103,57 @@ test('spread model reproduces the reference numbers (AK-47 at shift-walk speed)'
   const close = S.simulate(radii[0]);
   assert.ok(Math.abs(close.head - 0.16) < 0.04, `head ${close.head}`);
   assert.ok(S.penaltyFraction(35) > 0.2, 'penalty is front-loaded');
+});
+
+test('speed distribution of first bullets and every bullet, in 5% steps', () => {
+  const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }, { dt: 0.1, hit: false }], enemyShots: [] });
+  const b = match({ move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] });
+  const ra = analyzePlayer(a.raw, 'me', a.tickSource), rb = analyzePlayer(b.raw, 'me', b.tickSource);
+  const c = Stats.mergeCounters(ra.summary.counters.all, rb.summary.counters.all);
+  assert.equal(c.firstSpeedDist.length, Stats.DIST_BUCKETS);
+  assert.equal(c.firstSpeedDist.reduce((x, y) => x + y, 0), 2, 'one first bullet per duel');
+  assert.equal(c.shotSpeedDist.reduce((x, y) => x + y, 0), 3, 'every bullet');
+  const r = Stats.rates(c);
+  assert.ok(Math.abs(r.firstSpeedDist.reduce((x, y) => x + y, 0) - 1) < 1e-9);
+  assert.ok(Math.abs(r.shotSpeedDist.reduce((x, y) => x + y, 0) - 1) < 1e-9);
+  const still = Stats.rates(rb.summary.counters.all);
+  assert.ok(still.firstSpeedDist.slice(0, 2).reduce((x, y) => x + y, 0) === 1, 'standing shot lands in the 0-10% buckets');
+  // counters saved before this field existed still merge
+  const old = { ...ra.summary.counters.all }; delete old.firstSpeedDist; delete old.shotSpeedDist;
+  assert.equal(Stats.mergeCounters(old, rb.summary.counters.all).firstSpeedDist.reduce((x, y) => x + y, 0), 1);
+});
+
+test('pro reference speed distributions line up with the COPE buckets', () => {
+  const Ref = require('../src/renderer/shared/pro-speed-reference');
+  assert.ok(Ref.sets.some((s) => s.id === 'donk') && Ref.sets.some((s) => s.id === 'cs2-pro'));
+  for (const s of Ref.sets) {
+    for (const k of ['first', 'every']) {
+      assert.equal(s[k].length, Stats.DIST_BUCKETS, `${s.id} ${k} has one value per bucket`);
+      assert.ok(Math.abs(s[k].reduce((a, b) => a + b, 0) - 1) < 0.01, `${s.id} ${k} shares add up to 1`);
+    }
+  }
+});
+
+test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging marker', () => {
+  const { raw, tickSource } = match({ move: 'moving', shots: [{ dt: 0.15, hit: true }], enemyShots: [{ dt: 0.05, hit: true }] });
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.equal(a.hurtMarks.length, 1);
+  const [h] = a.hurtMarks;
+  assert.equal(h.attacker, raw.players.find((p) => p.steamid === 'a').name);
+  assert.ok(h.dmg > 0);
+  assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
+});
+
+test('hits named by the slot base gun (M4A1-S hit says "m4a1") still count as hits', () => {
+  const W = require('../src/core/weapons');
+  assert.equal(W.weaponFamily('weapon_m4a1_silencer'), W.weaponFamily('m4a1'));
+  assert.equal(W.weaponFamily('weapon_usp_silencer'), W.weaponFamily('hkp2000'));
+  assert.equal(W.weaponFamily('weapon_cz75a'), W.weaponFamily('p250'));
+  assert.equal(W.weaponFamily('weapon_revolver'), W.weaponFamily('deagle'));
+  assert.notEqual(W.weaponFamily('m4a1'), W.weaponFamily('ak47'));
+  const { raw, tickSource } = match({ weapon: 'm4a1_silencer', move: 'stopped', shots: [{ dt: 0.1, hit: true }] });
+  for (const h of raw.hurts) if (h.attacker === 'me') h.weapon = 'm4a1'; // what CS2 actually writes
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.ok(a.fireMarks.some((f) => f.hit), 'the M4A1-S shot is marked as a hit');
+  assert.ok(a.duels[0].shots[0].hit);
 });

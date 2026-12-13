@@ -10,6 +10,7 @@ const COLUMNS = [
   ['won', 'Won', 'n', 'Duels the player won (killed the opponent; trades count as half)'],
   ['winPct', 'Win %', 'p', 'Won / decided duels'],
   ['shotsFired', 'Shots fired', 'n', 'Gun shots fired during duels'],
+  ['unknownSpeedShots', 'Unknown speed', 'n', 'Shots excluded from movement statistics'],
   ['shotsHit', 'Shots hit', 'n', 'Shots that damaged the duel opponent'],
   ['shotsMissed', 'Shots missed', 'n', ''],
   ['hitPct', 'Hit %', 'p', 'Shots hit / shots fired'],
@@ -27,8 +28,14 @@ const COLUMNS = [
 
 function emptyCounters() {
   return { duels: 0, won: 0, decided: 0, shotsFired: 0, shotsHit: 0, inaccurate: 0, inaccurateHit: 0, accurate: 0, tagged: 0,
-    firstShots: 0, firstInaccurate: 0, firstStopped: 0, firstSpeedSum: 0, avg2sSum: 0, avg2sN: 0, adad: 0, apmSum: 0, apmN: 0, stillMs: [], speedHist: new Array(10).fill(0) };
+    firstShots: 0, firstInaccurate: 0, firstStopped: 0, firstSpeedSum: 0, avg2sSum: 0, avg2sN: 0, adad: 0, apmSum: 0, apmN: 0, stillMs: [], speedHist: new Array(10).fill(0),
+    // speed when the bullet left the gun, in 5% steps of the weapon's max speed (last bucket also holds anything faster)
+    firstSpeedDist: new Array(DIST_BUCKETS).fill(0), shotSpeedDist: new Array(DIST_BUCKETS).fill(0) };
 }
+const DIST_BUCKETS = 20;
+const distBucket = (ratio) => Math.max(0, Math.min(DIST_BUCKETS - 1, Math.floor((ratio || 0) * DIST_BUCKETS)));
+// fixed-length numeric arrays that merge element-wise
+const HIST_KEYS = ['speedHist', 'firstSpeedDist', 'shotSpeedDist'];
 
 /**
  * filter: 'all'  -> every duel, every shot
@@ -50,11 +57,14 @@ function countersFromDuels(duels, filter = 'all', tickrate = 64) {
     for (const s of d.shots) {
       c.shotsFired++;
       if (s.hit) c.shotsHit++;
+      if (s.speedRatio == null) continue;
       c.speedHist[Math.max(0, Math.min(9, Math.floor((s.speedRatio || 0) * 10)))]++;
+      c.shotSpeedDist[distBucket(s.speedRatio)]++;
       if (s.accurate) { c.accurate++; if (s.taggedSlowdown) c.tagged++; } else { c.inaccurate++; if (s.hit) c.inaccurateHit++; }
     }
-    if (d.shots.length) {
+    if (d.shots.length && d.shots[0].speed != null) {
       c.firstShots++;
+      c.firstSpeedDist[distBucket(d.shots[0].speedRatio)]++;
       if (!d.shots[0].accurate) c.firstInaccurate++;
       if (d.firstShotStopped) c.firstStopped++;
       c.firstSpeedSum += d.shots[0].speed;
@@ -70,7 +80,7 @@ function countersFromDuels(duels, filter = 'all', tickrate = 64) {
 function mergeCounters(a, b) {
   const o = emptyCounters();
   for (const k of Object.keys(o)) {
-    if (k === 'speedHist') o[k] = o[k].map((_, i) => (a[k] ? a[k][i] : 0) + (b[k] ? b[k][i] : 0));
+    if (HIST_KEYS.includes(k)) o[k] = o[k].map((_, i) => ((a[k] && a[k][i]) || 0) + ((b[k] && b[k][i]) || 0));
     else o[k] = Array.isArray(o[k]) ? [...a[k], ...b[k]] : a[k] + b[k];
   }
   return o;
@@ -79,11 +89,18 @@ function mergeCounters(a, b) {
 const r = (n, d) => (d ? n / d : null);
 function median(a) { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
+function shares(hist) {
+  if (!hist) return null;
+  const n = hist.reduce((a, b) => a + b, 0);
+  return n ? hist.map((v) => v / n) : null;
+}
+
 function rates(c) {
   return {
     duels: c.duels, won: c.won, winPct: r(c.won, c.decided),
     shotsFired: c.shotsFired, shotsHit: c.shotsHit, shotsMissed: c.shotsFired - c.shotsHit, hitPct: r(c.shotsHit, c.shotsFired),
-    inaccuratePct: r(c.inaccurate, c.shotsFired), inaccurateHitPct: r(c.inaccurateHit, c.inaccurate),
+    unknownSpeedShots: c.shotsFired - c.accurate - c.inaccurate,
+    inaccuratePct: r(c.inaccurate, c.accurate + c.inaccurate), inaccurateHitPct: r(c.inaccurateHit, c.inaccurate),
     firstShotInaccuratePct: r(c.firstInaccurate, c.firstShots),
     firstShotSpeedAvg: c.firstShots ? c.firstSpeedSum / c.firstShots : null,
     firstShotStoppedPct: r(c.firstStopped, c.firstShots),
@@ -92,17 +109,26 @@ function rates(c) {
     adadPct: r(c.adad, c.duels), taggedPct: r(c.tagged, c.accurate),
     apmAvg: c.apmN ? c.apmSum / c.apmN : null,
     speedHist: c.speedHist ? c.speedHist.slice() : null,
+    // share of first bullets / of all bullets per 5% speed bucket (0..1), null without data
+    firstSpeedDist: shares(c.firstSpeedDist),
+    shotSpeedDist: shares(c.shotSpeedDist),
   };
 }
 
 function toCsv(rows, extraCols = []) {
   const cols = [...extraCols, ...COLUMNS.map((c) => c[0])];
   const head = [...extraCols, ...COLUMNS.map((c) => c[1])];
-  const esc = (v) => (v == null ? '' : typeof v === 'number' ? String(Math.round(v * 10000) / 10000) : /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  const esc = (value) => {
+    if (value == null) return '';
+    if (typeof value === 'number') return String(Math.round(value * 10000) / 10000);
+    let text = String(value);
+    if (/^\s*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
+    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  };
   return [head.map(esc).join(','), ...rows.map((row) => cols.map((k) => esc(row[k])).join(','))].join('\n');
 }
 
-const StatsApi = { COLUMNS, emptyCounters, countersFromDuels, mergeCounters, rates, toCsv };
+const StatsApi = { COLUMNS, DIST_BUCKETS, emptyCounters, countersFromDuels, mergeCounters, rates, toCsv };
 if (typeof module === 'object' && module.exports) module.exports = StatsApi;
 else window.Stats = StatsApi; // also loaded by the dashboard for column labels and CSV
 })();

@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // Headless analysis:  node scripts/analyze-cli.js match.dem [--player <name|steamid>] [--json out.json]
-//                     node scripts/analyze-cli.js --sample
 const fs = require('fs');
 const { loadDemo } = require('../src/core/demo-loader');
-const { sampleMatch } = require('../src/core/synthetic');
 const { analyzePlayer } = require('../src/core/analyze');
 
 const args = process.argv.slice(2);
@@ -12,9 +10,8 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : nu
 const file = args.find((a) => !a.startsWith('--') && a !== opt('--player') && a !== opt('--json'));
 
 let src;
-if (args.includes('--sample')) src = sampleMatch();
-else if (file) { const t = Date.now(); src = loadDemo(file); console.error(`parsed events in ${Date.now() - t} ms`); }
-else { console.error('usage: analyze-cli.js <demo.dem> [--player name|steamid] [--json out.json] | --sample'); process.exit(2); }
+if (file) { const t = Date.now(); src = loadDemo(file); console.error(`parsed events in ${Date.now() - t} ms`); }
+else { console.error('usage: analyze-cli.js <demo.dem> [--player name|steamid] [--json out.json]'); process.exit(2); }
 
 const { raw, tickSource } = src;
 console.log(`${raw.meta.file} · ${raw.meta.map} · ${raw.rounds.length} rounds`);

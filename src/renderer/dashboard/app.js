@@ -1,6 +1,6 @@
 'use strict';
-/* global window, document, F, Charts */
-const api = window.api;
+/* global window, document, F, Charts, api */
+// `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 const tip = Charts.makeTooltip();
 
@@ -26,7 +26,6 @@ async function openDemo() {
     showStatus(e.message || String(e), { error: true });
   }
 }
-
 async function openDemoFile(file) {
   showStatus(`Opening ${file.name || 'demo'}…`, { busy: true });
   try {
@@ -36,12 +35,25 @@ async function openDemoFile(file) {
     showStatus(e.message || String(e), { error: true });
   }
 }
-
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
 $('btnSample').onclick = $('btnSample2').onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
-$('playerSelect').onchange = (e) => api.selectPlayer(e.target.value);
+$('playerSelect').onchange = async (e) => {
+  const sid = e.target.value;
+  if (followingPlayback()) await setFollow(false);
+  return api.selectPlayer(sid);
+};
+function applyFollow(settings) {
+  S.settings = settings;
+  $('followCs2').checked = $('optFollow').checked = !!settings.followSpectated;
+  syncDuel();
+}
+function setFollow(on) {
+  $('followCs2').checked = on;
+  return api.setSettings({ followSpectated: on });
+}
+$('followCs2').onchange = e => setFollow(e.target.checked);
 
 function setOverlayBtn(on) { $('btnOverlay').textContent = on ? 'Hide overlay' : 'Show overlay'; $('btnOverlay').classList.toggle('on', !!on); }
 
@@ -56,23 +68,54 @@ api.on('status', (s) => {
   el.className = 'statusbar' + (s.busy ? ' busy' : '') + (s.error ? ' error' : '');
   el.textContent = s.error || s.text || '';
 });
+function showPreparation(p) {
+  const label = $('timelineProgress');
+  label.hidden = !p;
+  if (!p) return;
+  label.textContent = p.error ? 'Movement preparation interrupted' :
+    `Movement ready · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} failed` : '');
+}
+api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
-api.on('analysis', (a) => onAnalysis(a));
+function setLoadingPlayer(p) {
+  S.loading = p;
+  if (S.analysis) $('playerSelect').value = S.analysis.player.steamid;
+  $('app').hidden = !!p;
+}
+api.on('player:loading', setLoadingPlayer);
+onPlayerSelection((analysis, sync) => {
+  S.sync = sync;
+  onAnalysis(analysis);
+});
 api.on('sync', (s) => onSync(s));
-api.on('settings', (s) => { S.settings = s; });
+api.on('settings', applyFollow);
 api.on('overlay:visible', setOverlayBtn);
 
-api.getState().then((st) => {
-  S.settings = st.settings;
+// demos analyzed before (also in earlier sessions): one click, no re-analysis
+async function renderRecent() {
+  const r = await api.recentDemos();
+  const list = Array.isArray(r) ? r : [];
+  $('recent').hidden = !list.length;
+  $('recentList').innerHTML = list.map((r, i) => `<li><button class="link" data-i="${i}"><b>${F.esc(String(r.file).split(/[\\/]/).pop())}</b></button> <span class="dim">${F.esc(r.map || '')} · ${r.rounds} rounds · ${new Date(r.savedAt).toLocaleDateString()}</span></li>`).join('');
+  $('recentList').querySelectorAll('button[data-i]').forEach((b) => (b.onclick = () => api.openRecent(list[+b.dataset.i].file)));
+}
+renderRecent();
+
+api.getState(true).then((st) => {
+  applyFollow(st.settings);
+  S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
   if (st.header) onHeader(st.header);
+  showPreparation(st.preparation);
   if (st.analysis) onAnalysis(st.analysis);
+  if (st.loading) setLoadingPlayer(st.loading);
   onSync(st.sync);
 });
 
 function onHeader(h) {
-  S.header = h; S.analysis = null; S.selectedDuel = null;
-  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds${h.meta.synthetic ? ' · <span class="synthetic">synthetic sample</span>' : ''}`;
+  showPreparation(null);
+  S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
+  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');
   const teams = { 2: 'T side at start', 3: 'CT side at start' };
   sel.innerHTML = '<option value="" disabled selected>Select a player…</option>' + [2, 3].map((t) => {
@@ -85,23 +128,26 @@ function onHeader(h) {
   $('kpis').innerHTML = '<div class="kpi-empty">Select a player to analyze their duels.</div>';
   $('duelTable').querySelector('tbody').innerHTML = '';
   $('detail').innerHTML = '';
-  if (h.players[0] && h.meta.synthetic) api.selectPlayer(h.players[0].steamid);
 }
 
 function onAnalysis(a) {
-  S.analysis = a;
+  S.loading = null; $('app').hidden = false; S.analysis = a;
   $('playerSelect').value = a.player.steamid;
   const weapons = [...new Set(a.duels.map((d) => d.weapon).filter(Boolean))];
   $('fWeapon').innerHTML = '<option value="">All weapons</option>' + weapons.map((w) => `<option value="${w}">${F.weapon(w)}</option>`).join('');
-  S.filters.weapon = '';
+  // a restored session brings back its weapon filter and chosen duel (session.js)
+  const back = window.Session ? window.Session.forPlayer(a.player.steamid) : null;
+  S.filters.weapon = back && weapons.includes(back.weapon) ? back.weapon : '';
+  $('fWeapon').value = S.filters.weapon;
   renderKpis(); renderDuelTable(); renderBuckets(); renderRounds(); renderWeapons();
-  selectDuel(a.duels[0] ? a.duels[0].id : null);
+  const keep = back && a.duels.some((d) => d.id === back.duel) ? back.duel : null;
+  if (!syncDuel(true)) selectDuel(keep ?? (a.duels[0] ? a.duels[0].id : null));
 }
 
 // ------------------------------------------------------------- KPIs
 function renderKpis() {
   const s = S.analysis.summary;
-  const rules = typeof V !== 'undefined' ? V.rules : 'all';
+  const rules = typeof V !== 'undefined' ? V.rules : 'cope';
   const c = (s.cope && s.cope[rules]) || {};
   const tiles = [
     { label: 'Duel win rate', value: F.pct(s.winRate), sub: `${s.won}W · ${s.lost}L · ${s.traded}T · ${s.unresolved} no kill`, hero: true },
@@ -109,7 +155,7 @@ function renderKpis() {
     { label: 'Headshot %', value: F.pct(s.hsRate), sub: `${s.headshots} headshot hits` },
     { label: 'Bullets fired running', value: F.pct(c.inaccuratePct), sub: `${F.pct(c.inaccurateHitPct)} of them hit (lucky)`, tip: 'Shots above 34% of max speed' },
     { label: 'First bullet running', value: F.pct(c.firstShotInaccuratePct), sub: `fully stopped on ${F.pct(c.firstShotStoppedPct)}` },
-    { label: 'Counter-strafe rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
+    { label: 'Opposite-key rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
     { label: 'Still before shot', value: F.ms(c.medianStillMs), sub: `median · 2 s avg ${F.num(c.avgSpeed2s)} u/s` },
     { label: 'AD-AD strafing', value: F.pct(c.adadPct), sub: S.analysis.hasButtons ? `APM ${F.num(c.apmAvg)} in duels` : 'duels with 2+ reversals' },
     { label: 'Median time to kill', value: F.ms(s.medianTimeToKillMs), sub: `first shot → kill · stop ${F.ms(s.medianStopTimeMs)}` },
@@ -151,7 +197,7 @@ function renderDuelTable() {
   document.querySelectorAll('#duelTable th').forEach((th) => th.classList.toggle('sorted', th.dataset.k === k));
   $('duelTable').querySelector('tbody').innerHTML = rows.map((d) => {
     const o = F.outcome(d.outcome);
-    const pips = d.shots.slice(0, 12).map((s) => s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
+    const pips = d.shots.slice(0, 12).map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
     return `<tr data-id="${d.id}" class="${S.selectedDuel === d.id ? 'sel' : ''}">
       <td class="dim">${d.id}</td><td>${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
       <td class="name">${F.esc(d.enemyName)}</td><td>${F.weapon(d.weapon)}</td>
@@ -162,12 +208,17 @@ function renderDuelTable() {
       <td>${d.counterStrafe ? `<span class="mv ${d.counterStrafe}" title="${F.csLabel[d.counterStrafe]}">${F.csShort[d.counterStrafe]}</span>` : '<span class="dim">–</span>'}</td>
       <td class="num">${F.ms(d.timeToKillMs)}</td></tr>`;
   }).join('') || '<tr><td colspan="10" class="dim center">No duels match these filters</td></tr>';
-  $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => selectDuel(+tr.dataset.id));
+  $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => inspectDuel(+tr.dataset.id));
 }
 
 // ------------------------------------------------------------- duel detail
 let detailChart = null;
+function inspectDuel(id) {
+  if (followingPlayback()) setFollow(false);
+  selectDuel(id);
+}
 function selectDuel(id) {
+  detailChart = null;
   S.selectedDuel = id;
   document.querySelectorAll('#duelTable tbody tr').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.id === id));
   const d = S.analysis && S.analysis.duels.find((x) => x.id === id);
@@ -194,9 +245,8 @@ function selectDuel(id) {
         <div class="sub-head"><h3>Movement speed &amp; shots</h3>
           <div class="legend"><span><i class="line"></i>Speed</span><span><i class="zone"></i>Accurate (≤34%)</span></div></div>
         <div id="dChart" class="chart-box"></div>
-        <div class="sub-head"><h3>Firing sequence</h3>
-          <div class="legend"><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>accurate only because tagged</span></div></div>
-        <div id="dSeq" class="chart-box seq"></div>
+<div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
+        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>within speed limit</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within limit after a hit</span></div></div>
       </div>
       <div>
         <div class="sub-head"><h3>Positions</h3></div>
@@ -210,7 +260,7 @@ function selectDuel(id) {
       ${metric('Shot first', d.shotFirst ? 'Yes' : 'No', d.shotFirst ? 'ok' : '')}
       ${metric('First shot', d.firstShotHit == null ? '–' : d.firstShotHit ? 'Hit' : 'Miss', d.firstShotHit ? 'ok' : 'bad')}
       ${metric('Speed at 1st shot', d.firstShotSpeed != null ? `${d.firstShotSpeed} u/s` : '–', d.firstShotAccurate === false ? 'bad' : 'ok')}
-      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms stop)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
+      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms since last tick above limit)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
       ${metric('Crosshair error', d.crosshairErrorDeg != null ? d.crosshairErrorDeg + '°' : '–')}
       ${metric('Time to damage', F.ms(d.timeToDamageMs))}
       ${metric('Time to kill', F.ms(d.timeToKillMs))}
@@ -222,12 +272,12 @@ function selectDuel(id) {
       <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>State</th><th>Hitgroup</th><th class="num">Dmg</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Still for</th><th>Notes</th><th></th></tr></thead>
       <tbody>${d.shots.map((s, i) => `<tr>
         <td class="dim">${i + 1}</td><td>${s.tick} <span class="dim">+${s.t.toFixed(2)}s</span></td>
-        <td class="num">${Math.round(s.speed)} <span class="dim">${s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
-        <td><span class="state ${s.accurate ? 'acc' : 'mov'}">${s.accurate ? '● ACCURATE' : '✕ MOVING'}</span></td>
+        <td class="num">${F.num(s.speed)} <span class="dim">${s.overLimit == null ? '' : s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
+        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? 'UNKNOWN SPEED' : s.accurate ? '● WITHIN LIMIT' : '✕ ABOVE LIMIT'}</span></td>
         <td><span class="res ${s.hit ? 'hit' : 'miss'}">${s.hit ? F.esc((s.hitgroups || []).join(', ') || 'hit') : 'miss'}</span>${s.otherHit ? ' <span class="dim" title="also hit another player">+other</span>' : ''}</td>
         <td class="num">${s.damage || ''}</td>
         <td class="num">${s.accurate && s.accurateForMs != null ? '+' + s.accurateForMs + ' ms' : '<span class="dim">–</span>'}</td>
-        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Only accurate because an enemy hit slowed the player down">tagged</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
+        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
         <td><button class="link" data-tick="${s.tick}" title="Jump CS2 to this shot">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">No shots by this player in the duel</td></tr>'}</tbody>
     </table></div>`;
 
@@ -239,23 +289,23 @@ function selectDuel(id) {
       playhead: currentTick() != null && currentTick() >= d.startTick && currentTick() <= d.endTick ? currentTick() : null,
       onClick: (tick) => api.gotoTick(tick, false) });
     Charts.trails($('dTrails'), d, { height: 230, meName: S.analysis.player.name });
-    Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip });
+    Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
-  requestAnimationFrame(draw);
-  $('watch').onclick = () => api.gotoTick(d.startTick); // main adds the pre-roll
+  requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
+  $('watch').onclick = () => api.gotoTick(d.firstContactTick); // main adds the pre-roll
   const list = filteredDuels();
   const idx = list.findIndex((x) => x.id === d.id);
-  $('prevDuel').onclick = () => list[idx - 1] && selectDuel(list[idx - 1].id);
-  $('nextDuel').onclick = () => list[idx + 1] && selectDuel(list[idx + 1].id);
+  $('prevDuel').onclick = () => list[idx - 1] && inspectDuel(list[idx - 1].id);
+  $('nextDuel').onclick = () => list[idx + 1] && inspectDuel(list[idx + 1].id);
   el.querySelectorAll('button.link[data-tick]').forEach((b) => b.onclick = () => api.gotoTick(+b.dataset.tick, true));
 }
 window.addEventListener('resize', () => S.selectedDuel != null && !$('tab-player').hidden && selectDuel(S.selectedDuel));
 document.addEventListener('keydown', (e) => {
   if (!S.analysis || $('tab-player').hidden || e.target.closest('input,select,dialog')) return;
   const list = filteredDuels(), idx = list.findIndex((x) => x.id === S.selectedDuel);
-  if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && selectDuel(list[idx + 1].id); }
-  if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && selectDuel(list[idx - 1].id); }
-  if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.startTick); }
+  if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && inspectDuel(list[idx + 1].id); }
+  if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && inspectDuel(list[idx - 1].id); }
+  if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.firstContactTick); }
 });
 
 // ------------------------------------------------------------- bottom row
@@ -278,7 +328,7 @@ function renderRounds() {
     h += `<div class="rcol${r === 13 ? ' half' : ''}"><div class="cells">${ds.map((d) => `<button class="cell ${F.outcome(d.outcome).cls}" data-id="${d.id}" title="Duel ${d.id}: vs ${F.esc(d.enemyName)} - ${F.outcome(d.outcome).label}">${F.outcome(d.outcome).icon}</button>`).join('')}</div><div class="rnum">${r}</div></div>`;
   }
   $('roundStrip').innerHTML = h;
-  $('roundStrip').querySelectorAll('.cell').forEach((c) => c.onclick = () => selectDuel(+c.dataset.id));
+  $('roundStrip').querySelectorAll('.cell').forEach((c) => c.onclick = () => inspectDuel(+c.dataset.id));
 }
 
 function renderWeapons() {
@@ -291,11 +341,14 @@ function renderWeapons() {
 function currentTick() {
   const s = S.sync;
   if (!s || s.anchorTick == null) return null;
-  return Math.round(s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64 + (s.offsetTicks || 0));
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64;
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return Math.round(t + (s.offsetTicks || 0));
 }
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   $('pillGsi').className = 'pill ' + (live ? 'on' : '');
   $('pillGsi').textContent = live ? `GSI · ${s.rate === 0 ? 'paused' : s.rate + '×'}` : 'GSI';
@@ -303,25 +356,35 @@ function onSync(s) {
 }
 setInterval(() => {
   if (!detailChart || !S.analysis || S.selectedDuel == null) return;
-  const t = currentTick();
-  if (t != null) detailChart.setPlayhead(t);
+  detailChart.setPlayhead?.(currentTick());
 }, 100);
 
 // ------------------------------------------------------------- settings
 function openSettings() {
   const s = S.settings || {};
   $('optFollow').checked = !!s.followSpectated;
+  $('optAutoHide').checked = s.autoHideOverlay !== false;
+  $('optAutoGsi').checked = s.autoInstallGsi !== false;
+  const g = S.gsiCfg;
+  $('gsiAuto').textContent = !g ? 'Automatic install is off.' : g.ok ? `Installed: ${g.file}` : g.error;
   $('optPreRoll').value = s.preRollSec ?? 2;
   $('optScale').value = s.overlayScale ?? 1;
   $('optOpacity').value = s.overlayOpacity ?? 0.95;
+  $('optSoftwareRendering').checked = s.softwareRendering === true;
   $('settings').showModal();
 }
-$('optFollow').onchange = (e) => api.setSettings({ followSpectated: e.target.checked });
+$('optFollow').onchange = e => setFollow(e.target.checked);
+$('optAutoHide').onchange = (e) => api.setSettings({ autoHideOverlay: e.target.checked });
+$('optAutoGsi').onchange = (e) => api.setSettings({ autoInstallGsi: e.target.checked });
+$('btnClearSaved').onclick = async () => { await api.clearSaved(); $('savedResult').textContent = 'Cleared.'; renderRecent(); };
 $('optPreRoll').onchange = (e) => api.setSettings({ preRollSec: +e.target.value });
+$('btnResetLayout').onclick = () => api.resetOverlayLayout();
 $('optScale').oninput = (e) => api.setSettings({ overlayScale: +e.target.value });
 $('optOpacity').oninput = (e) => api.setSettings({ overlayOpacity: +e.target.value });
+$('optSoftwareRendering').onchange = e => api.setSettings({ softwareRendering: e.target.checked });
 $('btnInstallGsi').onclick = async () => {
   const r = await api.installGsi();
+  S.gsiCfg = r;
   $('gsiResult').textContent = r.ok ? `Installed: ${r.file}. Restart CS2.` : r.error;
 };
 $('btnExport').onclick = () => api.exportJson();

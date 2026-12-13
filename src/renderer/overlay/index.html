@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
-  <title>DuelLens overlay</title>
+  <title>COPE overlay</title>
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="overlay.css">
 </head>
 <body>
   <div id="root">
-    <div class="chip" id="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
-    <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
+    <div class="chip" id="chip" data-key="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
+    <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <button id="resetLayout">Reset to default</button> · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
 
     <section class="w" id="w-duel" data-key="duel">
       <div class="w-grip">Duel</div>
@@ -18,30 +18,39 @@
     </section>
 
     <section class="w" id="w-speed" data-key="speed">
-      <div class="w-grip">COPE HUD</div>
-      <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
-      <div class="spd-top">
-        <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
-        <div class="spd-right"><div class="spd-state" id="spdState">–</div><div class="spd-over" id="spdOver"></div></div>
-      </div>
-      <div class="gauge"><div class="g-zone" id="gZone"></div><div class="g-fill" id="gFill"></div><div class="g-limit" id="gLimit"></div></div>
-      <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
-      <canvas id="spark" width="300" height="96"></canvas>
-      <div class="spark-legend"><span><i class="dot"></i>accurate</span><span><b class="xk">✕</b>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span class="dim">last 3 s · ticks</span></div>
-      <div class="keys-row">
-        <div class="keys" id="keys">
-          <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
-          <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
-          <span></span><span></span><span></span><kbd data-k="JUMP" class="w2 span2">JUMP</kbd>
+      <div class="w-grip">Movement HUD</div>
+      <div class="hud">
+        <div class="hud-graph">
+          <canvas id="spark"></canvas>
+          <div class="spark-legend"><span><i class="dot"></i>accurate shot</span><span><b class="xk">✕</b>moving shot</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="lim"></i>limit</span><span><b class="hk">▼</b>you got hit</span><span><i class="tagz"></i>slowed by the hit</span><span class="dim">last 4 s · ticks</span></div>
         </div>
-        <div class="hold" id="hudHold"></div>
+        <div class="hud-speed">
+          <div class="hud-wp"><b id="hudWeapon">–</b><span id="hudLimit"></span></div>
+          <div class="spd-num"><span id="spdVal">–</span><small>u/s</small></div>
+          <div class="spd-state" id="spdState">–</div>
+          <div class="spd-over" id="spdOver"></div>
+          <div class="gauge"><div class="g-zone" id="gZone"></div><div class="g-fill" id="gFill"></div><div class="g-limit" id="gLimit"></div></div>
+          <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
+        </div>
       </div>
+      <div class="hud-bottom">
+        <div class="pb" id="pb">
+          <button data-seek="-10">−10s</button><button data-seek="-5">−5</button><button data-seek="-2">−2</button>
+          <button data-step="-1" title="One tick back">◀</button><button data-toggle title="Pause / play">❚❚</button><button data-step="1" title="One tick forward">▶</button>
+          <button data-seek="2">+2</button><button data-seek="5">+5</button><button data-seek="10">+10s</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="w" id="w-keys" data-key="keys">
+      <div class="w-grip">Keys</div>
+      <div class="keys" id="keys">
+        <span></span><kbd data-k="W">W</kbd><span></span><kbd data-k="M1" class="m">M1</kbd><kbd data-k="M2" class="m">M2</kbd>
+        <kbd data-k="A">A</kbd><kbd data-k="S">S</kbd><kbd data-k="D">D</kbd><kbd data-k="WALK" class="w2">WALK</kbd><kbd data-k="DUCK" class="w2">DUCK</kbd>
+        <kbd data-k="JUMP" class="space">JUMP</kbd>
+      </div>
+      <div class="hold" id="hudHold"></div>
       <div class="keys-note" id="keysNote"></div>
-      <div class="pb" id="pb">
-        <button data-seek="-10">−10s</button><button data-seek="-5">−5</button><button data-seek="-2">−2</button>
-        <button data-step="-1" title="One tick back">◀</button><button data-toggle title="Pause / play">❚❚</button><button data-step="1" title="One tick forward">▶</button>
-        <button data-seek="2">+2</button><button data-seek="5">+5</button><button data-seek="10">+10s</button>
-      </div>
     </section>
 
     <section class="w" id="w-summary" data-key="summary">
@@ -49,14 +58,12 @@
       <div id="sumBody"></div>
     </section>
 
-    <section class="w" id="w-timeline" data-key="timeline">
-      <div class="w-grip">Timeline</div>
-      <div class="tl-info"><span id="tlLeft"></span><span id="tlRight"></span></div>
-      <div class="tl" id="tl"><div class="tl-rounds" id="tlRounds"></div><div class="tl-duels" id="tlDuels"></div><div class="tl-head" id="tlHead"></div></div>
-    </section>
   </div>
+  <script src="../../core/sync.js"></script>
+  <script src="../../core/movement-pages.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
+  <script src="../shared/player-selection.js"></script>
   <script src="overlay.js"></script>
 </body>
 </html>

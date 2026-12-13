@@ -48,53 +48,115 @@ function estimateTickFromGsi(rounds, gsi, tickrate = 64, hintTick = null) {
 
 const RATE_SNAPS = [0, 0.1, 0.25, 0.5, 1, 1.5, 2, 4, 8];
 
+// GSI countdowns have 0.1 s resolution: at slow timescales a new value only arrives every
+// 0.1 / rate s (0.4 s at 0.25x, 1 s at 0.1x). Treating each packet as a fresh fix made the
+// clock step back and forth there. Instead:
+//  - only packets where the countdown CHANGED are measurements (that is when the true tick
+//    sits at the bucket edge); repeats carry no new information,
+//  - the rate comes from a few seconds of those change points, not from the last pair,
+//  - "paused" waits longer than a slow timescale's normal gap between changes,
+//  - once the same countdown value repeats, the clock may run at most one bucket (plus packet
+//    slack) past the last change (maxTick), so it stops instead of overshooting and snapping back.
+const QUANTUM_SEC = 0.1;
+const RATE_WINDOW_MS = 4000;
+
 class DemoClock {
   constructor(tickrate = 64) {
     this.tr = tickrate;
     this.anchorTick = null;
     this.anchorTime = 0;
     this.rate = 1;
+    this.lastRate = 1;        // last non-zero rate, used when playback resumes
     this.offsetTicks = 0;     // user nudges
     this.last = null;         // last raw estimate {tick, time}
     this.stillSince = null;
+    this.changes = [];        // recent change points [{tick, time}]
   }
 
   /** feed a fresh estimate; now = ms timestamp */
   update(tick, now) {
-    if (tick == null) return;
+    // no countdown in this packet (warmup, timeout...): keep extrapolating, unclamped
+    if (tick == null) { this.stillSince = null; return; }
+    const Q = QUANTUM_SEC * this.tr;
     const predicted = this.anchorTick == null ? null : this.rawTick(now);
-    if (this.last) {
-      const dt = (now - this.last.time) / 1000;
-      const dTick = tick - this.last.tick;
-      if (dTick === 0) {
-        // GSI countdowns have 0.1 s resolution; unchanged for a while => paused
-        if (this.stillSince == null) this.stillSince = this.last.time;
-        if (now - this.stillSince > 450) { this.rate = 0; this.anchor(tick, now); }
-        return;
+    if (this.last && tick === this.last.tick) {
+      // unchanged countdown: playing slowly, or paused
+      if (this.stillSince == null) this.stillSince = this.last.time;
+      // maxTick already stops the clock within one bucket, so "paused" can wait well past the
+      // normal gap between changes at slow timescales (1 s at 0.1x) without overshooting
+      const gap = this.rate > 0 ? (QUANTUM_SEC / this.rate) * 1000 : 0;
+      if (this.rate !== 0 && now - this.stillSince > Math.max(1200, gap * 2.5)) {
+        this.lastRate = this.rate; this.rate = 0;
+        this.anchor(Math.round(Math.min(Math.max(predicted ?? tick, tick), tick + Q)), now);
+        this.changes = [];
       }
-      this.stillSince = null;
-      if (dt >= 0.15 && dTick > 0 && dTick / this.tr / dt < 20) {
-        const measured = dTick / this.tr / dt;
-        // a big change means demo_timescale changed: jump; otherwise smooth out GSI jitter
-        let r = this.rate === 0 || Math.abs(measured - this.rate) / Math.max(this.rate, 0.1) > 0.25
-          ? measured : this.rate * 0.6 + measured * 0.4;
+      return;
+    }
+    this.stillSince = null;
+    const first = !this.last; // first packet after a hard set (seek / step / Watch)
+    // a seek: the countdown went backwards, or moved further than any timescale could since the
+    // last packet. A far-off value at a believable pace is a timescale change, measured below.
+    const dtLast = this.last ? (now - this.last.time) / 1000 : 0;
+    const pace = this.last && dtLast > 0 ? (tick - this.last.tick) / this.tr / dtLast : Infinity;
+    const jumped = predicted == null || (this.last && tick < this.last.tick)
+      || (Math.abs(predicted - tick) > this.tr * 0.5 && !(pace > 0 && pace <= 10));
+    this.last = { tick, time: now };
+    if (jumped) {
+      // seek / round skip: snap, keep the rate we had
+      this.changes = [{ tick, time: now }];
+      if (this.rate === 0 && predicted == null) this.rate = this.lastRate;
+      this.anchor(tick, now);
+      return;
+    }
+    // a hard set already knows the tick better than a mid-bucket packet: wait for a change
+    if (first) return;
+    this.changes.push({ tick, time: now });
+    while (this.changes.length > 2 && now - this.changes[0].time > RATE_WINDOW_MS) this.changes.shift();
+    const n = this.changes.length;
+    if (this.rate === 0) this.rate = this.lastRate; // resumed: assume the old timescale until measured
+    if (n >= 2) {
+      const a = this.changes[0], b = this.changes[n - 1];
+      const dt = (b.time - a.time) / 1000;
+      if (dt >= 0.3 && b.tick > a.tick) {
+        let r = (b.tick - a.tick) / this.tr / dt;
+        // timescale changed: the last two change points disagree with the window -> restart it
+        const p = this.changes[n - 2], pdt = (b.time - p.time) / 1000;
+        if (pdt >= 0.3) {
+          const short = (b.tick - p.tick) / this.tr / pdt;
+          if (Math.abs(short - r) / Math.max(r, 0.1) > 0.3) { r = short; this.changes = [p, b]; }
+        }
         const snap = RATE_SNAPS.find((s) => s > 0 && Math.abs(r - s) / s < 0.08);
         if (snap) r = snap;
-        this.rate = Math.max(0, Math.min(10, r));
+        if (r > 0 && r < 20) { this.rate = Math.min(10, r); this.lastRate = this.rate; }
       }
     }
-    this.last = { tick, time: now };
-    // big jump (seek / round skip) -> snap, otherwise blend to avoid jitter
-    if (predicted == null || Math.abs(predicted - tick) > this.tr * 0.5) this.anchor(tick, now);
-    else this.anchor(Math.round(predicted + (tick - predicted) * 0.35), now);
+    // inside the bucket the countdown names, keep the running clock (no step back);
+    // outside it, move to the nearest edge
+    const half = Q / 2;
+    const at = predicted == null ? tick : Math.min(tick + half, Math.max(tick - half, predicted));
+    this.anchor(at, now);
   }
 
   anchor(tick, now) { this.anchorTick = tick; this.anchorTime = now; }
-  rawTick(now) { return this.anchorTick + ((now - this.anchorTime) / 1000) * this.rate * this.tr; }
+  /** the furthest the clock may run before the next countdown change must have arrived */
+  maxTick() {
+    if (this.anchorTick == null) return null;
+    // only once a repeated countdown shows the clock may be getting ahead of the demo
+    if (this.rate === 0 || !this.last || this.stillSince == null) return null;
+    return this.last.tick + QUANTUM_SEC * this.tr + this.rate * this.tr * 0.3;
+  }
+  rawTick(now) {
+    const t = this.anchorTick + ((now - this.anchorTime) / 1000) * this.rate * this.tr;
+    const mx = this.maxTick();
+    return mx == null ? t : Math.min(t, mx);
+  }
   tick(now) { return this.anchorTick == null ? null : Math.round(this.rawTick(now) + this.offsetTicks); }
   nudge(seconds) { this.offsetTicks += Math.round(seconds * this.tr); }
   /** hard set (e.g. after demo_gototick via netcon) */
-  set(tick, now, rate = this.rate) { this.anchor(tick, now); this.rate = rate; this.last = { tick, time: now }; }
+  set(tick, now, rate = this.rate) {
+    this.anchor(tick, now); this.rate = rate; if (rate > 0) this.lastRate = rate;
+    this.last = null; this.changes = []; this.stillSince = null;
+  }
 }
 
 /** Find the duel active at a tick (or the next one). */
@@ -107,4 +169,16 @@ function duelAt(duels, tick) {
   return { active, next };
 }
 
-module.exports = { estimateTickFromGsi, DemoClock, duelAt };
+function duelCardAt(duels, tick, tickrate) {
+  let active = null, recent = null, next = null;
+  for (const d of duels) {
+    const start = Math.max(d.startTick, d.firstContactTick - 2 * tickrate);
+    if (tick >= start && tick <= d.endTick) active = d;
+    else if (tick > d.endTick && tick <= d.endTick + 3 * tickrate) recent = d;
+    else if (start > tick && !next) next = d;
+  }
+  return { active, recent, next };
+}
+
+if (typeof module !== 'undefined') module.exports = { estimateTickFromGsi, DemoClock, duelAt, duelCardAt };
+if (typeof window !== 'undefined') window.DemoSync = { duelCardAt };

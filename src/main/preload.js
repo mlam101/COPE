@@ -1,29 +1,37 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'analysis', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
+const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
 
 contextBridge.exposeInMainWorld('api', {
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
-  loadSample: () => ipcRenderer.invoke('demo:sample'),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
-  getState: () => ipcRenderer.invoke('state:get'),
+  playerReady: (generation) => ipcRenderer.send('player:ready', generation),
+  playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),
+  getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
   setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
-  gotoTick: (tick, preRoll) => ipcRenderer.invoke('demo:goto', tick, preRoll),
+  gotoTick: (tick, preRoll, pauseAtTarget) => ipcRenderer.invoke('demo:goto', tick, preRoll, pauseAtTarget),
   demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
   nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),
   installGsi: () => ipcRenderer.invoke('gsi:install'),
+  recentDemos: () => ipcRenderer.invoke('recent:list'),
+  clearSaved: () => ipcRenderer.invoke('cache:clear'),
+  openRecent: (file) => ipcRenderer.invoke('demo:openPath', file),
   exportJson: () => ipcRenderer.invoke('export:json'),
   analyzeAll: () => ipcRenderer.invoke('players:all'),
   pickBatch: () => ipcRenderer.invoke('batch:pick'),
-  runBatch: (files, sample) => ipcRenderer.invoke('batch:run', files, sample),
+  runBatch: (files) => ipcRenderer.invoke('batch:run', files),
   exportCsv: (name, csv) => ipcRenderer.invoke('export:csv', name, csv),
   setInteractive: (on) => ipcRenderer.invoke('overlay:interactive', on),
   seek: (sec) => ipcRenderer.invoke('demo:seek', sec),
+  openExternal: (url) => ipcRenderer.invoke('open:external', url),
+  getSession: () => ipcRenderer.invoke('session:get'),
+  resetOverlayLayout: (key) => ipcRenderer.invoke('overlay:resetLayout', key),
+  saveBatchFiles: (files) => ipcRenderer.invoke('session:batchFiles', files),
   step: (ticks) => ipcRenderer.invoke('demo:step', ticks),
   on: (channel, fn) => {
     if (!CHANNELS.includes(channel)) throw new Error('bad channel ' + channel);

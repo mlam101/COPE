@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildMatch, sampleMatch } = require('../src/core/synthetic');
+const { buildMatch, generateMatch } = require('./fixtures/match-generator');
 const { analyzePlayer, matchShotsToHits, aimError, DEFAULTS } = require('../src/core/analyze');
 
 const players = [
@@ -100,9 +100,21 @@ test('aimError is ~0 when looking straight at chest height', () => {
   assert.ok(Math.abs(off - 10) < 0.01);
 });
 
-test('sample match produces a realistic number of duels', () => {
-  const { raw, tickSource } = sampleMatch();
+test('generated match produces a realistic number of duels', () => {
+  const { raw, tickSource } = generateMatch();
   const res = analyzePlayer(raw, raw.players[0].steamid, tickSource);
   assert.ok(res.duels.length >= 24, `got ${res.duels.length}`);
   assert.ok(res.summary.accuracy > 0 && res.summary.accuracy < 1);
+});
+
+test('fights before the first real round (warmup, "round 0") are not duels', () => {
+  const { raw, tickSource } = generateMatch();
+  const sid = raw.players[0].steamid;
+  const all = analyzePlayer(raw, sid, tickSource);
+  const inFirst = all.duels.filter((d) => d.round === 1).length;
+  assert.ok(inFirst > 0);
+  const noFirst = { ...raw, rounds: raw.rounds.slice(1) }; // round 1's fights now fall before any round
+  const res = analyzePlayer(noFirst, sid, tickSource);
+  assert.equal(res.duels.length, all.duels.length - inFirst);
+  assert.ok(res.duels.every((d) => d.round >= 1));
 });

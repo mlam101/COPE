@@ -2,48 +2,57 @@
 'use strict';
 /**
  * Renders the dashboard and overlay in Chromium (Playwright) with a mocked
- * Electron bridge and the synthetic sample match, and writes screenshots to
+ * Electron bridge and a generated test match (test/fixtures), and writes screenshots to
  * docs/. Useful for UI work without launching Electron or CS2.
  *   node scripts/preview.js            (needs `playwright` available)
  */
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
-const { sampleMatch } = require('../src/core/synthetic');
+const { generateMatch } = require('../test/fixtures/match-generator');
 const { analyzePlayer } = require('../src/core/analyze');
 const B = require('../src/core/batch');
 
-const out = path.join(__dirname, '..', 'docs');
+// DEMO=path/to/match.dem renders a real demo into a separate folder instead of docs/
+const demoFile = process.env.DEMO;
+const out = demoFile ? path.join(require('os').tmpdir(), 'duellens-preview') : path.join(__dirname, '..', 'docs');
 fs.mkdirSync(out, { recursive: true });
 
-const { raw, tickSource } = sampleMatch();
-const me = raw.players[0].steamid;
+const { timelineRow, TIMELINE_EVERY, loadDemo, speedTimeline } = require('../src/core/demo-loader');
+const loaded = demoFile ? loadDemo(demoFile) : generateMatch();
+const { raw, tickSource } = loaded;
+const me = demoFile ? (raw.players.find((p) => p.name === process.env.PLAYER) || raw.players.find((p) => raw.fires.some((f) => f.steamid === p.steamid))).steamid : raw.players[0].steamid;
 const analysis = analyzePlayer(raw, me, tickSource);
-const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += 4) ticks.push(t);
-const m = tickSource(ticks, [me]);
-analysis.timeline = ticks.map((t) => { const s = m.get(t).get(me); return [t, Math.round(Math.hypot(s.vx, s.vy)), s.alive ? 1 : 0, s.weapon, 0]; });
+if (demoFile) analysis.timeline = speedTimeline(loaded.buffer, me, raw.meta.lastTick, TIMELINE_EVERY, raw.meta.buttonsProp, raw.meta.tickrate || 64);
+else {
+  const ticks = []; for (let t = 0; t <= raw.meta.lastTick; t += TIMELINE_EVERY) ticks.push(t);
+  const m = tickSource(ticks, [me]);
+  analysis.timeline = ticks.map((t) => timelineRow(t, m.get(t).get(me)));
+}
 const header = { meta: raw.meta, players: raw.players, rounds: raw.rounds };
 const allRows = B.playerRows(B.analyzeAllPlayers(raw, tickSource), { demo: raw.meta.file });
 const batchItems = [];
 [['faceit lvl 5', 3, 0.1], ['faceit lvl 10', 11, 0.5], ['pro', 29, 0.9]].forEach(([group, seed, skill]) => {
-  for (let k = 0; k < 2; k++) { const mm = sampleMatch(seed + k, skill); batchItems.push({ file: `${group}/m${k}.dem`, group, analyses: B.analyzeAllPlayers(mm.raw, mm.tickSource) }); }
+  for (let k = 0; k < 2; k++) { const mm = generateMatch(seed + k, skill); batchItems.push({ file: `${group}/m${k}.dem`, group, analyses: B.analyzeAllPlayers(mm.raw, mm.tickSource) }); }
 });
 const batch = { ...B.aggregate(batchItems), demos: batchItems.map((i) => ({ file: i.file, group: i.group, ok: true })) };
 const settings = { followSpectated: true, preRollSec: 2, overlayScale: 1, overlayOpacity: 0.95,
-  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: 24, y: 470, visible: true }, timeline: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
+  widgets: { duel: { x: 24, y: 120, visible: true }, speed: { x: null, y: null, visible: true }, keys: { x: null, y: null, visible: true }, summary: { x: null, y: 120, visible: true } } };
 
 function mockApi(state) {
   // runs in the page
   const listeners = {};
   window.__emit = (ch, p) => (listeners[ch] || []).forEach((f) => f(p));
-  window.api = new Proxy({
+  // like contextBridge.exposeInMainWorld: a non-configurable, read-only global, so a `const api` in a page script fails here too
+  Object.defineProperty(window, 'api', { configurable: false, enumerable: true, writable: false, value: new Proxy({
     getState: async () => state,
     on: (ch, fn) => { (listeners[ch] = listeners[ch] || []).push(fn); return () => {}; },
     selectPlayer: async () => ({ ok: true }),
     analyzeAll: async () => ({ ok: true, rows: state.allRows }),
     runBatch: async () => ({ ok: true, result: state.batch }),
     pickBatch: async () => state.batchFiles || [],
-  }, { get: (t, k) => t[k] || (async () => ({ ok: false })) });
+    recentDemos: async () => state.recent || [],
+  }, { get: (t, k) => t[k] || (async () => ({ ok: false })) }) });
 }
 
 (async () => {
@@ -95,16 +104,23 @@ function mockApi(state) {
   await ov.waitForTimeout(600);
   await ov.screenshot({ path: path.join(out, 'overlay.png') });
 
+  // between duels: the HUD keeps running
+  const gap = analysis.duels.find((d, i) => analysis.duels[i + 1] && analysis.duels[i + 1].startTick - d.endTick > 6 * 64);
+  if (gap) {
+    await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, gap.endTick + 2 * 64);
+    await ov.waitForTimeout(300);
+    await ov.screenshot({ path: path.join(out, 'overlay-between-duels.png') });
+  }
   // a moment where the player is strafing with A held (key panel + HOLDING annotation)
   const strafe = analysis.duels.flatMap((d) => d.speedTrace.map((p, i) => ({ d, p, i })))
     .find(({ d, p, i }) => i > 20 && (p.buttons & 512) && d.speedTrace.slice(i - 12, i).every((q) => q.buttons & 512));
   if (strafe) {
     await ov.evaluate((t) => { window.__emit('sync', { anchorTick: t, anchorTime: 0, rate: 0, offsetTicks: 0, gsiAge: 150, netcon: true }); }, strafe.p.tick);
     await ov.waitForTimeout(300);
-    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 0, y: 100, width: 380, height: 760 } });
+    await ov.screenshot({ path: path.join(out, 'overlay-hud.png'), clip: { x: 300, y: 600, width: 1620, height: 420 } });
   }
 
   await browser.close();
   if (errors.length) { console.error('page errors:\n' + errors.join('\n')); process.exit(1); }
-  console.log('wrote docs/*.png');
+  console.log(`wrote ${out}/*.png`);
 })();
