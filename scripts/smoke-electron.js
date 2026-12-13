@@ -3,7 +3,7 @@
 /**
  * Smoke test of the real Electron app (not the mocked preview): launches it,
  * checks both windows load without script errors, clicks the start-screen
- * button and, with DUELLENS_TEST_DEMO=path/to.dem, checks a real demo loads.
+ * button and, with COPE_TEST_DEMO=path/to.dem, checks a real demo loads.
  *   npm run smoke            (Linux without a display: xvfb-run -a npm run smoke)
  */
 const path = require('path');
@@ -18,7 +18,7 @@ const electronPath = require('electron');
   await new Promise((r) => setTimeout(r, 2500));
   const wins = app.windows();
   const titles = await Promise.all(wins.map((w) => w.title()));
-  const dash = wins[titles.indexOf('DuelLens')], ov = wins[titles.indexOf('DuelLens overlay')];
+  const dash = wins[titles.indexOf('COPE')], ov = wins[titles.indexOf('COPE overlay')];
   if (!dash) throw new Error('dashboard window missing: ' + titles.join(', '));
   for (const [w, name] of [[dash, 'dashboard'], [ov, 'overlay']]) {
     if (!w) continue;
@@ -32,7 +32,7 @@ const electronPath = require('electron');
   await dash.click('#btnOpen2');
   await dash.waitForTimeout(300);
   if (await app.evaluate(() => global.__dialogs) !== 1) errors.push('"Choose .dem file" did not open the file dialog');
-  const demo = process.env.DUELLENS_TEST_DEMO;
+  const demo = process.env.COPE_TEST_DEMO;
   if (demo) {
     await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }); }, demo);
     await dash.click('#btnOpen2');

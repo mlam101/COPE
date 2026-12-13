@@ -11,7 +11,7 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
-  gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
+  gsiPort: 3555, gsiToken: 'COPE', netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   widgets: {
     duel: { x: 24, y: 120, visible: true },
@@ -183,7 +183,7 @@ function stepDuel(dir) {
 // ----------------------------------------------------------------- windows
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'DuelLens',
+    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'COPE',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));

@@ -90,7 +90,7 @@ function renderAll() {
 }
 $('btnAllRun').onclick = () => { if (!V.allRunning) { V.allRows = null; runAll(); } };
 $('allSearch').oninput = renderAll;
-$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`duellens-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
+$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`COPE-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
 
 // ------------------------------------------------------------- many demos / groups
 const base = (p) => String(p).split(/[\\/]/).pop();
@@ -119,7 +119,7 @@ $('btnBatchRun').onclick = async () => {
   $('btnBatchCsv').disabled = false;
   renderBatch();
 };
-$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`duellens-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
+$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`COPE-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
 $('batchSearch').oninput = () => V.batch && renderBatchTable();
 
 const GROUP_METRICS = [

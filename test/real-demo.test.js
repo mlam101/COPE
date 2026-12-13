@@ -1,11 +1,11 @@
 'use strict';
-// Runs only with a real CS2 demo: DUELLENS_TEST_DEMO=/path/to/match.dem npm test
+// Runs only with a real CS2 demo: COPE_TEST_DEMO=/path/to/match.dem npm test
 // (demoparser2's own test demo works: github.com/LaihoE/demoparser, src/parser/test_demo.dem)
 const test = require('node:test');
 const assert = require('node:assert');
-const file = process.env.DUELLENS_TEST_DEMO;
+const file = process.env.COPE_TEST_DEMO;
 
-test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, () => {
+test('real demo: key data, plausible speeds, duels', { skip: !file && 'set COPE_TEST_DEMO to run' }, () => {
   const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../src/core/demo-loader');
   const { analyzePlayer } = require('../src/core/analyze');
   const d = loadDemo(file);
@@ -23,10 +23,10 @@ test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELL
   if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
 });
 
-test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, async () => {
+test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set COPE_TEST_DEMO to run' }, async () => {
   const { Worker } = require('worker_threads');
   const fs = require('fs'), os = require('os'), path = require('path');
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'COPE-session-'));
   const session = () => {
     const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir } });
     let id = 0; const pending = new Map(); const progress = [];

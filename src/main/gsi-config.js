@@ -1,11 +1,11 @@
 'use strict';
-// Writes gamestate_integration_duellens.cfg into the CS2 cfg folder.
+// Writes gamestate_integration_COPE.cfg into the CS2 cfg folder.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-function cfgText({ port = 3555, token = 'duellens' } = {}) {
-  return `"DuelLens"
+function cfgText({ port = 3555, token = 'COPE' } = {}) {
+  return `"COPE"
 {
   "uri" "http://127.0.0.1:${port}"
   "timeout" "1.0"
@@ -63,8 +63,8 @@ function findCs2CfgDir() {
 
 function installCfg(opts, dirOverride) {
   const dir = dirOverride || findCs2CfgDir();
-  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_duellens.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
-  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_COPE.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
+  const file = path.join(dir, 'gamestate_integration_COPE.cfg');
   fs.writeFileSync(file, cfgText(opts));
   return { ok: true, file };
 }
@@ -74,7 +74,7 @@ function installCfg(opts, dirOverride) {
 function ensureCfg(opts, dirOverride) {
   const dir = dirOverride || findCs2CfgDir();
   if (!dir) return { ok: false, notFound: true, error: 'CS2 not found in any Steam library, so the GSI config could not be installed automatically.' };
-  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  const file = path.join(dir, 'gamestate_integration_COPE.cfg');
   const want = cfgText(opts);
   let have = null;
   try { have = fs.readFileSync(file, 'utf8'); } catch { /* missing */ }
