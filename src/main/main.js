@@ -141,7 +141,7 @@ async function selectPlayer(steamid) {
 // ------------------------------------------------------------------- sync
 function syncPayload() {
   return {
-    generation: playback?.generation, awaitingSeek: !!playback?.pending, anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks,
+    anchorTick: clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
@@ -165,7 +165,7 @@ function onGsi(data, at) {
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
   const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  if (est && state.cameraMap === state.header.meta.map && !state.netcon) clock.update(est.tick, at);
+  clock.update(est ? est.tick : null, at);
   pushSync();
 }
 
