@@ -144,7 +144,7 @@ function renderKpis() {
     { label: 'Headshot %', value: F.pct(s.hsRate), sub: `${s.headshots} headshot hits` },
     { label: 'Bullets fired running', value: F.pct(c.inaccuratePct), sub: `${F.pct(c.inaccurateHitPct)} of them hit (lucky)`, tip: 'Shots above 34% of max speed' },
     { label: 'First bullet running', value: F.pct(c.firstShotInaccuratePct), sub: `fully stopped on ${F.pct(c.firstShotStoppedPct)}` },
-    { label: 'Counter-strafe rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
+    { label: 'Opposite-key rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
     { label: 'Still before shot', value: F.ms(c.medianStillMs), sub: `median · 2 s avg ${F.num(c.avgSpeed2s)} u/s` },
     { label: 'AD-AD strafing', value: F.pct(c.adadPct), sub: S.analysis.hasButtons ? `APM ${F.num(c.apmAvg)} in duels` : 'duels with 2+ reversals' },
     { label: 'Median time to kill', value: F.ms(s.medianTimeToKillMs), sub: `first shot → kill · stop ${F.ms(s.medianStopTimeMs)}` },
@@ -186,7 +186,7 @@ function renderDuelTable() {
   document.querySelectorAll('#duelTable th').forEach((th) => th.classList.toggle('sorted', th.dataset.k === k));
   $('duelTable').querySelector('tbody').innerHTML = rows.map((d) => {
     const o = F.outcome(d.outcome);
-    const pips = d.shots.slice(0, 12).map((s) => s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
+    const pips = d.shots.slice(0, 12).map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
     return `<tr data-id="${d.id}" class="${S.selectedDuel === d.id ? 'sel' : ''}">
       <td class="dim">${d.id}</td><td>${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
       <td class="name">${F.esc(d.enemyName)}</td><td>${F.weapon(d.weapon)}</td>
@@ -235,7 +235,7 @@ function selectDuel(id) {
           <div class="legend"><span><i class="line"></i>Speed</span><span><i class="zone"></i>Accurate (≤34%)</span></div></div>
         <div id="dChart" class="chart-box"></div>
 <div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
-        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>accurate only because tagged</span></div></div>
+        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>within speed limit</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within limit after a hit</span></div></div>
       </div>
       <div>
         <div class="sub-head"><h3>Positions</h3></div>
@@ -249,7 +249,7 @@ function selectDuel(id) {
       ${metric('Shot first', d.shotFirst ? 'Yes' : 'No', d.shotFirst ? 'ok' : '')}
       ${metric('First shot', d.firstShotHit == null ? '–' : d.firstShotHit ? 'Hit' : 'Miss', d.firstShotHit ? 'ok' : 'bad')}
       ${metric('Speed at 1st shot', d.firstShotSpeed != null ? `${d.firstShotSpeed} u/s` : '–', d.firstShotAccurate === false ? 'bad' : 'ok')}
-      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms stop)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
+      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms since last tick above limit)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
       ${metric('Crosshair error', d.crosshairErrorDeg != null ? d.crosshairErrorDeg + '°' : '–')}
       ${metric('Time to damage', F.ms(d.timeToDamageMs))}
       ${metric('Time to kill', F.ms(d.timeToKillMs))}
@@ -261,12 +261,12 @@ function selectDuel(id) {
       <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>State</th><th>Hitgroup</th><th class="num">Dmg</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Still for</th><th>Notes</th><th></th></tr></thead>
       <tbody>${d.shots.map((s, i) => `<tr>
         <td class="dim">${i + 1}</td><td>${s.tick} <span class="dim">+${s.t.toFixed(2)}s</span></td>
-        <td class="num">${Math.round(s.speed)} <span class="dim">${s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
-        <td><span class="state ${s.accurate ? 'acc' : 'mov'}">${s.accurate ? '● ACCURATE' : '✕ MOVING'}</span></td>
+        <td class="num">${F.num(s.speed)} <span class="dim">${s.overLimit == null ? '' : s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
+        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? 'UNKNOWN SPEED' : s.accurate ? '● WITHIN LIMIT' : '✕ ABOVE LIMIT'}</span></td>
         <td><span class="res ${s.hit ? 'hit' : 'miss'}">${s.hit ? F.esc((s.hitgroups || []).join(', ') || 'hit') : 'miss'}</span>${s.otherHit ? ' <span class="dim" title="also hit another player">+other</span>' : ''}</td>
         <td class="num">${s.damage || ''}</td>
         <td class="num">${s.accurate && s.accurateForMs != null ? '+' + s.accurateForMs + ' ms' : '<span class="dim">–</span>'}</td>
-        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Only accurate because an enemy hit slowed the player down">tagged</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
+        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
         <td><button class="link" data-tick="${s.tick}" title="Jump CS2 to this shot">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">No shots by this player in the duel</td></tr>'}</tbody>
     </table></div>`;
 
@@ -330,37 +330,9 @@ function renderWeapons() {
 function currentTick() {
   const s = S.sync;
   if (!s || s.anchorTick == null) return null;
-  return Math.round(s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * (S.header?.meta.tickrate || 64) + (s.offsetTicks || 0));
-}
-function followingPlayback() {
-  const s = S.sync;
-  return $('followCs2').checked && !!s && !s.awaitingSeek && s.anchorTick != null &&
-    (s.netcon || (s.gsiAge != null && s.gsiAge < 3000));
-}
-function syncDuel(force = false, confirmedTick = null) {
-  if (!S.analysis || S.loading || (confirmedTick == null && !followingPlayback())) return false;
-  if (S.sync.noCameraTarget) {
-    if (S.selectedDuel != null) selectDuel(null);
-    const message = 'Waiting for a player in the CS2 camera';
-    if ($('detail').textContent !== message) $('detail').textContent = message;
-    return true;
-  }
-  const {active, recent, next} = window.DemoSync.duelCardAt(S.analysis.duels, confirmedTick ?? currentTick(), S.analysis.tickrate);
-  const id = (active || recent)?.id ?? null;
-  if (force || S.selectedDuel !== id) {
-    selectDuel(id);
-    const row = $('duelTable').querySelector('tr.sel');
-    if (row && row.offsetParent) {
-      const wrap = row.closest('.table-wrap');
-      const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
-      if (r.top < w.top || r.bottom > w.bottom) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 2;
-    }
-  }
-  if (id == null) {
-    const message = 'Between duels · ' + S.analysis.player.name + (next ? ' · Next: #' + next.id + ' vs ' + next.enemyName : '');
-    if ($('detail').textContent !== message) $('detail').textContent = message;
-  }
-  return true;
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64;
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return Math.round(t + (s.offsetTicks || 0));
 }
 function onSync(s) {
   S.sync = s;
