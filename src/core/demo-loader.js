@@ -8,7 +8,11 @@ const path = require('path');
 
 let parser = null;
 function dp() {
-  if (!parser) parser = require('@laihoe/demoparser2');
+  if (!parser) {
+    parser = process.platform === 'win32' && process.arch === 'x64'
+      ? require('../native/demoparser2.win32-x64-msvc.node')
+      : require('@laihoe/demoparser2');
+  }
   return parser;
 }
 
@@ -25,7 +29,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
   try {
     return dp().parseEvent(file, name, playerExtra, otherExtra) || [];
   } catch (e) {
-    return [];
+    throw new Error('Cannot read demo event ' + name + ': ' + e.message, { cause: e });
   }
 }
 
