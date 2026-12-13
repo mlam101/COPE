@@ -108,6 +108,15 @@ kbd { font-family: var(--mono); font-size: 11px; background: #0003; border-radiu
 .keys [data-k="WALK"] { grid-area: walk; }
 .keys [data-k="DUCK"] { grid-area: duck; }
 .keys [data-k="JUMP"] { grid-area: jump; }
+/* Shot marker hover */
+.hud-graph { position: relative; }
+#shotHover { position: absolute; z-index: 1; pointer-events: none; }
+#shotHover::before { content: ''; position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #121216, inset 0 0 0 1px #121216; }
+.shot-tip { position: absolute; top: 11px; left: 12px; display: grid; gap: 2px; width: max-content; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 4px; background: #171719; color: #ecece8; font: 600 12px/1.35 var(--font); font-variant-numeric: tabular-nums; }
+.shot-tip strong { color: #fff; }
+.shot-tip span:last-child { color: #c8c8c6; }
+#shotHover.to-left .shot-tip { left: auto; right: 12px; }
+#shotHover.above .shot-tip { top: auto; bottom: 11px; }
 /* summary */
 #w-summary { width: 230px; }
 .s-name { font-weight: 800; font-size: 15px; }

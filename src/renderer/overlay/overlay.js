@@ -274,6 +274,81 @@ function updateLiveStats(d, tick) {
 
 // speed widget + sparkline
 const spark = $('spark'), sctx = spark.getContext('2d');
+const shotHover = $('shotHover');
+const visibleShots = [];
+let pointer = null, hoveredShot = null;
+let pressedMarker = null, markerInteractive = false;
+function syncMarkerMouse() {
+  const active = !O.edit && !!(hoveredShot || pressedMarker);
+  if (active === markerInteractive) return;
+  markerInteractive = active;
+  spark.style.cursor = active ? 'pointer' : '';
+  api.setInteractive(active);
+}
+function updateShotHover() {
+  let nearest = null;
+  if (pointer && visibleShots.length && !O.edit && !drag && !$('w-speed').classList.contains('hidden')) {
+    const rect = spark.getBoundingClientRect();
+    const x = (pointer.x - rect.left) * spark.clientWidth / rect.width;
+    const y = (pointer.y - rect.top) * spark.clientHeight / rect.height;
+    let distance = 12 * 12;
+    for (const mark of visibleShots) {
+      const squared = (mark.x - x) ** 2 + (mark.y - y) ** 2;
+      if (squared <= distance) { distance = squared; nearest = mark; }
+    }
+  }
+  if (!nearest) {
+    if (hoveredShot) shotHover.hidden = true;
+    hoveredShot = null;
+    syncMarkerMouse();
+    return;
+  }
+  const { x, y, shot, duelShot } = nearest;
+  if (hoveredShot !== shot) {
+    $('shotTitle').textContent = `${F.weapon(shot.weapon)} · Tick ${shot.tick}`;
+    const outcome = shot.headshot ? 'Headshot' : shot.hit ? 'Hit' : 'Miss';
+    const result = [outcome];
+    if (duelShot?.damage > 0) result.push(`${duelShot.damage} damage`);
+    if (shot.speed != null && shot.limit != null) {
+      result.push(shot.speed <= shot.limit ? 'Within limit' : 'Moving shot');
+      if (duelShot?.accurateForMs != null) result.push(`${duelShot.accurateForMs} ms within limit`);
+    }
+    $('shotResult').textContent = result.join(' · ');
+    const speed = shot.speed == null ? 'Speed unknown' : `${Math.round(shot.speed)} u/s`;
+    const limit = shot.limit == null ? 'limit unknown' : `limit ${Math.round(shot.limit)} u/s`;
+    $('shotSpeed').textContent = speed + ' · ' + limit;
+    hoveredShot = shot;
+  }
+  syncMarkerMouse();
+  shotHover.hidden = false;
+  shotHover.style.left = x + 'px'; shotHover.style.top = y + 'px';
+  shotHover.classList.toggle('to-left', x > spark.clientWidth / 2);
+  shotHover.classList.toggle('above', y > spark.clientHeight / 2);
+}
+// Electron forwards mouse movement even while clicks pass through to CS2.
+spark.addEventListener('mousemove', (e) => {
+  pointer = { x: e.clientX, y: e.clientY };
+  updateShotHover();
+});
+spark.addEventListener('mouseleave', () => { pointer = null; updateShotHover(); });
+spark.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !event.isPrimary || O.edit) return;
+  pointer = { x: event.clientX, y: event.clientY };
+  updateShotHover();
+  if (!hoveredShot) return;
+  pressedMarker = { tick: hoveredShot.tick, analysis: O.analysis, x: event.clientX, y: event.clientY, id: event.pointerId };
+  spark.setPointerCapture(event.pointerId);
+});
+spark.addEventListener('pointerup', (event) => {
+  const mark = pressedMarker;
+  if (!mark || mark.id !== event.pointerId) return;
+  pressedMarker = null;
+  syncMarkerMouse();
+  if (mark.analysis === O.analysis && !O.edit && Math.hypot(event.clientX - mark.x, event.clientY - mark.y) <= 5) {
+    api.gotoTick(mark.tick, false, true);
+  }
+});
+spark.addEventListener('lostpointercapture', () => { pressedMarker = null; syncMarkerMouse(); });
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const COL = {};
 // Give individual impacts two rows above the trace. Only combine the closest
@@ -431,13 +506,15 @@ function renderSpeed(tick, st, cur) {
   for (const f of O.analysis.fireMarks || []) {
     if (f.tick < t0 || f.tick > t1) continue;
     const ds = duelShot.get(f.tick);
+    const known = f.speed != null && f.limit != null;
+    const x = X(f.tick), y = known ? Y(f.speed) : m.t + 6;
+    visibleShots.push({ x, y, shot: f, duelShot: ds });
     if (f.speed == null || f.limit == null) {
-      const x = X(f.tick), y = m.t + 6;
       sctx.textAlign = 'center'; sctx.fillStyle = COL.ink; sctx.fillText('?', x, y + 4);
       continue;
     }
-    const accurate = f.speed <= f.limit;
-    const x = X(f.tick), y = Y(f.speed), col = f.hit ? COL.hit : COL.miss;
+    const accurate = ds ? ds.accurate : f.speed <= f.limit;
+    const col = f.hit ? COL.hit : COL.miss;
     // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
     sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
     if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
@@ -511,6 +588,7 @@ function renderFrame() {
   lastNoTarget = O.sync?.noCameraTarget;
   lastLoading = O.loading;
   lastFrameTick = tick; lastFrameAnalysis = O.analysis;
+  visibleShots.length = 0;
   if (tick != null && O.analysis && !O.loading && !O.sync?.noCameraTarget) {
     const speedVisible = !$('w-speed').classList.contains('hidden');
     const keysVisible = !$('w-keys').classList.contains('hidden');
@@ -525,6 +603,7 @@ function renderFrame() {
     $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
   for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
+  updateShotHover();
 }
 window.addEventListener('resize', () => { lastFrameTick = undefined; applySettings(); });
 requestAnimationFrame(function frame() {
