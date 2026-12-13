@@ -16,10 +16,10 @@ const DEFAULT_SETTINGS = {
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   softwareRendering: false,
   widgets: {
-    duel: { x: 24, y: 120, visible: true },
+    duel: { x: 24, y: 120, visible: false },
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
-    summary: { x: null, y: 120, visible: true },  // null = right edge
+    summary: { x: null, y: 120, visible: false },  // null = right edge
     chip: { x: null, y: null, visible: true },    // null = top-left corner
   },
 };
