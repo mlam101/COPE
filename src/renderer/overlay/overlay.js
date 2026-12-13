@@ -3,6 +3,8 @@
 // `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
+const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const pageReaders = new WeakMap();
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
 const AFTERGLOW_SEC = 3;
 const HUD_BOTTOM = 240; // default gap under the movement HUD (px)

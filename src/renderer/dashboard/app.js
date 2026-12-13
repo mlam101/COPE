@@ -112,6 +112,7 @@ api.getState(true).then((st) => {
 });
 
 function onHeader(h) {
+  showPreparation(null);
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');

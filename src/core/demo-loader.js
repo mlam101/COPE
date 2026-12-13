@@ -209,6 +209,11 @@ function timelineRow(t, s) {
   return [t, known ? Math.round(Math.hypot(s.vx, s.vy)) : null, s.alive === false ? 0 : 1, s.weapon || null, s.scoped ? 1 : 0,
     lat, (s.duck || 0) > 0.5 ? 1 : 0, s.airborne ? 1 : 0, s.walking ? 1 : 0, s.buttons ?? null];
 }
+function movementColumns(buf, ids, ticks, buttonsProp, withHealth = false) {
+  const props = ['yaw', 'is_alive', 'active_weapon_name', 'is_scoped', 'duck_amount', 'is_airborne', 'is_walking', 'X', 'Y', 'Z', ...(buttonsProp ? [buttonsProp] : [])];
+  if (withHealth) props.push('health');
+  return dp().parseTicks(buf, props, ticks, ids, true, true) || {};
+}
 
 // Ask the parser for columns grouped by player. A small group shares one scan
 // of the recording and avoids allocating a JS object for every native sample.
