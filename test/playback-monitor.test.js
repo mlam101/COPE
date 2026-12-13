@@ -6,6 +6,16 @@ const { DemoClock } = require('../src/core/sync');
 const { PlaybackMonitor } = require('../src/main/playback-monitor');
 const { Netcon } = require('../src/main/netcon');
 
+test('bookmark playback starts inside the recording and quotes its name as one console argument', () => {
+  const client = new Netcon(), sent = [];
+  client.send = command => { sent.push(command); return true; };
+  assert.equal(client.playDemo('replays/Cache match.dem', 18285), true);
+  assert.equal(client.playDemo('bad";quit', 0), false);
+  assert.equal(client.playDemo('ok.dem', NaN), false);
+  assert.equal(client.spectate('bad\nname'), false);
+  assert.deepEqual(sent, ['playdemo "replays/Cache match.dem" start=18285']);
+});
+
 const demo = 'mirage.dem';
 const position = (tick, file = demo) => `Currently playing ${tick} of 3000 ticks. Minutes:0.78 File:${file}`;
 

@@ -79,6 +79,10 @@ class Netcon extends EventEmitter {
   togglePause() { return this.send('demo_togglepause'); }
   timescale(x) { return this.send(`demo_timescale ${x}`); }
   spectate(name) { return this.quotedCommand('spec_player', name); }
+  playDemo(file, tick) {
+    if (!Number.isSafeInteger(tick) || tick < 0) return false;
+    return this.quotedCommand('playdemo', file, ' start=' + tick);
+  }
   quotedCommand(command, value, suffix = '') {
     if (typeof value !== 'string' || !value || /[";\r\n\x00]/.test(value)) return false;
     return this.send(command + ' "' + value + '"' + suffix);
