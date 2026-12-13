@@ -1,18 +1,22 @@
 'use strict';
-/* global window, document, F, requestAnimationFrame, getComputedStyle, api */
+/* global window, document, F, requestAnimationFrame, getComputedStyle, api, performance */
 // `api` is window.api from preload (contextBridge). Don't redeclare it: the bridge property is non-configurable, so `const api` here is a SyntaxError in Electron.
 const $ = (id) => document.getElementById(id);
 
-const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null };
+const pageReaders = new WeakMap();
+const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
 const AFTERGLOW_SEC = 3;
-const HUD_BOTTOM = 240; // default gap under the movement HUD (px)
 
 api.getState().then((st) => {
-  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis; O.sync = st.sync;
+  O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
   applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; renderSummary(); });
-api.on('analysis', (a) => { O.analysis = a; O.lastKey = null; renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; renderSummary(); });
+api.on('player:loading', (loading) => { O.loading = loading; });
+onPlayerSelection((analysis, sync) => {
+  O.analysis = analysis; O.sync = sync; O.loading = null; O.lastKey = null; O.lastLimit = null;
+  renderSummary();
+});
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
@@ -33,9 +37,9 @@ function applySettings() {
     const w = el.offsetWidth || 300, h = el.offsetHeight || 40;
     // defaults: movement HUD centred, HUD_BOTTOM px above the bottom edge; keys bottom-right, level with it; chip top-left
     const hud = document.getElementById('w-speed');
-    const hudY = H - (hud.offsetHeight || 280) - HUD_BOTTOM;
-    let x = pos.x ?? (key === 'speed' ? (W - w) / 2 : key === 'chip' ? 10 : W - w - 24);
-    let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY + (hud.offsetHeight || 280) - (el.offsetHeight || 200) : key === 'chip' ? 10 : H - 170);
+    const hudY = H - (hud.offsetHeight || 280) - Math.max(80, 0.14 * H);
+    let x = pos.x ?? ((key === 'speed' || key === 'keys') ? (W - w) / 2 : key === 'chip' ? 10 : W - w - 24);
+    let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY - h - 10 : key === 'chip' ? 10 : H - 170);
     // keep at least part of every box on screen (a saved spot from a bigger monitor)
     x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
     el.style.left = x + 'px'; el.style.top = y + 'px';
@@ -102,31 +106,29 @@ document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
-// Ease sub-tick corrections over successive display frames. A pause or seek
-// always takes effect at its confirmed position.
-let presentation = null;
-function projectedTick(view, now) {
-  const age = Math.max(0, now - view.start);
-  const remaining = Math.max(0, 1 - age / view.duration);
-  return view.tick + age * view.ticksPerMs + remaining * view.correction;
-}
-function nowTick() {
+// the synced clock from main (anchor + rate, never past maxTick)
+function syncedTick() {
   const s = O.sync;
-  if (s?.anchorTick == null) { presentation = null; return null; }
-  const now = performance.timeOrigin + performance.now();
-  if (presentation?.sync !== s) {
-    const ticksPerMs = s.rate * tr() / 1000;
-    const tick = s.anchorTick + (now - s.anchorTime) * ticksPerMs + (s.offsetTicks || 0);
-    let correction = 0;
-    if (ticksPerMs > 0 && presentation?.ticksPerMs > 0 &&
-        presentation.sync.generation === s.generation && presentation.sync.offsetTicks === s.offsetTicks) {
-      const error = projectedTick(presentation, now) - tick;
-      if (Math.abs(error) <= 2) correction = error;
-    }
-    const duration = ticksPerMs ? Math.max(160, 2 * Math.abs(correction) / ticksPerMs) : 1;
-    presentation = { sync: s, start: now, tick, ticksPerMs, duration, correction };
-  }
-  return projectedTick(presentation, now);
+  if (!s || s.anchorTick == null) return null;
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr();
+  if (s.maxTick != null) t = Math.min(t, s.maxTick);
+  return t + (s.offsetTicks || 0);
+}
+// What the overlay draws: runs at the playback rate and eases toward the synced clock
+// instead of jumping to it, so GSI corrections (big at slow timescales) don't show as
+// nudges. It never runs backwards while playing; a real seek (> 0.5 s off) snaps.
+let shown = null;
+function nowTick() {
+  const target = syncedTick(), now = performance.now();
+  if (target == null) { shown = null; return null; }
+  const rate = O.sync.rate || 0;
+  if (!shown || Math.abs(target - shown.tick) > 0.5 * tr()) { shown = { tick: target, time: now }; return target; }
+  const dt = Math.min(0.1, (now - shown.time) / 1000);
+  const pred = shown.tick + rate * tr() * dt;
+  let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
+  if (rate > 0 && next < shown.tick) next = shown.tick;
+  shown = { tick: next, time: now };
+  return next;
 }
 
 function roundAt(tick) {
@@ -136,26 +138,49 @@ function roundAt(tick) {
   return r;
 }
 
+function movementRow(tl, t) {
+  if (!tl?.length) return null;
+  if (tl.pages) {
+    if (!pageReaders.has(tl)) pageReaders.set(tl, MovementPages.reader(tl));
+    return pageReaders.get(tl)(t);
+  }
+  let lo = 0, hi = tl.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= t) lo = m; else hi = m - 1; }
+  return tl[lo][0] === t ? tl[lo] : null;
+}
+
 // speed at a tick: duel trace (every tick) when available, otherwise the always-on timeline
-// (every 2 ticks, interpolated). `point` carries the key / stance data for the key panel.
+// (every recorded tick). `point` carries the key / stance data for the key panel.
 function speedAt(tick, duel) {
-  const t = Math.round(tick);
+  const t = Math.floor(tick);
   if (duel && duel.speedTrace.length) {
     const p = duel.speedTrace[t - duel.speedTrace[0].tick];
     if (p && p.tick === t) return { speed: p.speed, limit: p.limit, weapon: duel.weapon, point: p };
   }
-  const tl = O.analysis && O.analysis.timeline;
-  if (!tl || !tl.length || t < tl[0][0]) return null;
-  let lo = 0, hi = tl.length - 1;
-  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (tl[m][0] <= t) lo = m; else hi = m - 1; }
-  const row = tl[lo], nx = tl[lo + 1];
+  const row = movementRow(O.analysis?.timeline, t);
+  if (!row) return null;
   if (!row[2]) return { speed: 0, limit: null, dead: true, weapon: row[3] };
-  let speed = row[1];
-  if (nx && nx[2] && nx[0] > row[0]) speed += ((nx[1] - row[1]) * (t - row[0])) / (nx[0] - row[0]);
-  return { speed, limit: limitFor(row[3], row[4]), weapon: row[3],
+  return { speed: row[1], limit: limitFor(row[3], row[4]), weapon: row[3],
     point: { lat: row[5] || 0, crouch: !!row[6], air: !!row[7], walk: !!row[8], buttons: row[9] ?? null } };
 }
-const speedNow = (t) => speedAt(t, traceDuelAt(t));
+// Cache integer samples shared by the graph and keyboard across adjacent frames.
+const samples = new Map();
+let sampleAnalysis;
+function speedNow(t) {
+  t = Math.floor(t);
+  if (O.analysis !== sampleAnalysis || samples.size > 2048) {
+    samples.clear();
+    sampleAnalysis = O.analysis;
+  }
+  if (!samples.has(t)) samples.set(t, speedAt(t, traceDuelAt(t)));
+  return samples.get(t);
+}
+function displaySpeed(tick, current) {
+  if (current?.speed == null || current.dead) return current?.speed;
+  const next = speedNow(Math.floor(tick) + 1);
+  if (next?.speed == null || next.dead || next.weapon !== current.weapon) return current.speed;
+  return current.speed + (next.speed - current.speed) * (tick - Math.floor(tick));
+}
 
 const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
   deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
@@ -169,19 +194,8 @@ function limitFor(weapon, scoped) {
   return (scoped && s[1] ? s[1] : s[0]) * 0.34;
 }
 
-// The duel card goes live CARD_LEAD_SEC before first contact; the duel's per-tick data
-// (startTick, several seconds earlier) feeds the graph and keys from further back.
-const CARD_LEAD_SEC = 2;
 function duelState(tick) {
-  const ds = (O.analysis && O.analysis.duels) || [];
-  let active = null, recent = null, next = null;
-  for (const d of ds) {
-    const cardStart = Math.max(d.startTick, d.firstContactTick - CARD_LEAD_SEC * tr());
-    if (tick >= cardStart && tick <= d.endTick) active = d;
-    else if (tick > d.endTick && tick <= d.endTick + AFTERGLOW_SEC * tr()) recent = d;
-    else if (cardStart > tick && !next) next = d;
-  }
-  return { active, recent, next };
+  return window.DemoSync.duelCardAt(O.analysis?.duels || [], tick, tr());
 }
 function traceDuelAt(tick) {
   for (const d of (O.analysis && O.analysis.duels) || []) if (tick >= d.startTick && tick <= d.endTick) return d;
@@ -192,20 +206,19 @@ function traceDuelAt(tick) {
 function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
-  if (!O.header) text = 'No demo loaded in DuelLens';
-  else if (!O.analysis) text = 'Pick a player in DuelLens';
-  else if (s?.awaitingSeek) text = 'Waiting for CS2 to confirm the seek';
-  else if (s?.netcon && tick == null) text = 'Waiting for the selected demo in CS2';
-  else if (!s || (!s.netcon && (s.gsiAge == null || s.gsiAge > 3000))) {
+  if (!O.header) text = 'No demo loaded in COPE';
+  else if (!O.analysis) text = 'Pick a player in COPE';
+  else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
     if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
     else text = 'Waiting for CS2 · start the demo';
   } else {
     const r = roundAt(tick);
-    text = `${O.analysis.player.name} · R${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '×'}${s.offsetTicks ? ` · ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    // player · round · demo playback speed · manual sync nudge (only when not zero)
+    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
   }
   chip.className = 'chip ' + cls;
-  $('chipText').innerHTML = `<span class="brand">DuelLens</span> ${F.esc(text)}`;
+  $('chipText').innerHTML = `<span class="brand">COPE</span> ${F.esc(text)}`;
 }
 
 function renderDuel(tick, st) {
@@ -236,11 +249,11 @@ function renderDuel(tick, st) {
     <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
     <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
     <div class="d-wp"><span>${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</span><span>${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</span></div>
-    <div class="shots">${shown.map((s) => s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
+    <div class="shots">${shown.map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
     <div class="d-stats">
       <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
       <div class="st"><span>Accuracy</span><b>${shown.length ? Math.round((hits / shown.length) * 100) + '%' : '–'}</b></div>
-      <div class="st"><span>1st shot spd</span><b class="${fsShown ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown ? Math.round(s0.speed) : '–'}</b></div>
+      <div class="st"><span>1st shot spd</span><b class="${fsShown && s0.speed != null ? (s0.accurate ? 'good' : 'bad') : ''}">${fsShown && s0.speed != null ? Math.round(s0.speed) : '–'}</b></div>
       <div class="st"><span>Movement</span><b class="${fsShown && d.counterStrafe === 'moving' ? 'bad' : fsShown && d.counterStrafe === 'counter-strafed' ? 'good' : ''}" style="font-size:12px">${fsShown && d.counterStrafe ? F.csLabel[d.counterStrafe] : '–'}</b></div>
       <div class="st"><span>Dmg dealt</span><b id="liveDmg">–</b></div>
       <div class="st"><span>${resolved && d.timeToKillMs != null ? 'TTK' : 'Elapsed'}</span><b id="liveT">–</b></div>
@@ -338,32 +351,66 @@ spark.addEventListener('pointerup', (event) => {
 spark.addEventListener('lostpointercapture', () => { pressedMarker = null; syncMarkerMouse(); });
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const COL = {};
-function renderSpeed(tick, st) {
+// Give individual impacts two rows above the trace. Only combine the closest
+// neighbours when neither row can fit all the labels at their impact positions.
+function layoutImpacts(impacts, left, right) {
+  const groups = impacts.map(({ x, damage, drop }) => ({ x, damage, drop, count: 1 }));
+  while (groups.length) {
+    const ends = [left - 4, left - 4];
+    let fits = true;
+    for (const g of groups) {
+      const hits = g.count === 1 ? 'Hit' : g.count + ' hits';
+      const loss = g.drop ? ' · ' + (g.count === 1 ? 'slowed ' : 'max slowdown ') + g.drop + ' u/s' : '';
+      g.text = hits + ' −' + g.damage + ' HP' + loss;
+      g.width = Math.ceil(sctx.measureText(g.text).width) + 10;
+      g.left = Math.max(left, Math.min(g.x - g.width / 2, right - g.width));
+      g.row = ends.findIndex(end => end + 4 <= g.left);
+      if (g.row < 0) { fits = false; break; }
+      ends[g.row] = g.left + g.width;
+    }
+    if (fits || groups.length === 1) return groups;
+    let pair = 0;
+    for (let i = 1; i < groups.length - 1; i++) {
+      if (groups[i + 1].x - groups[i].x < groups[pair + 1].x - groups[pair].x) pair = i;
+    }
+    const a = groups[pair], b = groups[pair + 1];
+    a.x = (a.x * a.count + b.x * b.count) / (a.count + b.count);
+    a.count += b.count; a.damage += b.damage; a.drop = Math.max(a.drop, b.drop);
+    groups.splice(pair + 1, 1);
+  }
+  return groups;
+}
+function renderSpeed(tick, st, cur) {
   const d = st.active;
-  const cur = speedNow(tick);
   const max = 260;
-  if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = '–'; $('spdState').className = 'spd-state'; return; }
-  const sp = Math.round(cur.speed);
-  $('spdVal').textContent = cur.dead ? '–' : sp;
+  if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = 'NO SAMPLE'; $('spdState').className = 'spd-state'; $('hudWeapon').textContent = $('hudLimit').textContent = $('spdOver').textContent = ''; $('gFill').style.width = $('gZone').style.width = '0'; $('gLimit').style.left = '-10px'; sctx.clearRect(0, 0, spark.width, spark.height); return; }
+  const speed = displaySpeed(tick, cur);
+  const sp = speed == null ? 0 : Math.round(speed);
+  $('spdVal').textContent = cur.dead || cur.speed == null ? '–' : sp;
+  if (cur.limit != null) O.lastLimit = cur.limit;
   const limit = cur.limit;
-  $('gZone').style.width = limit ? (limit / max) * 100 + '%' : '0';
-  $('gLimit').style.left = limit ? (limit / max) * 100 + '%' : '-10px';
+  // knife / grenade out: keep showing the last gun's green zone so it doesn't blink away
+  const zoneLim = limit ?? (cur.dead ? null : O.lastLimit);
+  $('gZone').style.width = zoneLim ? (zoneLim / max) * 100 + '%' : '0';
+  $('gLimit').style.left = zoneLim ? (zoneLim / max) * 100 + '%' : '-10px';
   const fill = $('gFill');
   fill.style.width = Math.min(100, (sp / max) * 100) + '%';
   let state = 'mov', label = '✕ MOVING';
   if (cur.dead) { state = ''; label = 'DEAD'; }
+  else if (cur.speed == null) { state = ''; label = 'UNKNOWN SPEED'; }
   else if (limit == null) { state = ''; label = 'NO GUN'; }
-  else if (sp <= limit) {
-    state = 'acc'; label = '✔ ACCURATE';
+  else if (cur.point?.air) { state = 'mov'; label = '↑ IN AIR'; }
+  else if (speed != null && speed <= limit) {
+    state = 'acc'; label = '✔ WITHIN LIMIT';
     const before = speedAt(tick - 0.25 * tr(), d);
     if (before && before.limit && before.speed > before.limit * 1.6) { state = 'cs'; label = '✔ STOPPED'; }
   }
   $('hudWeapon').textContent = cur.weapon ? F.weapon(String(cur.weapon).replace(/^weapon_/, '')) : '–';
   $('hudLimit').textContent = limit ? `limit ${Math.round(limit)}` : '';
   const over = $('spdOver');
-  if (limit && !cur.dead) { const dv = Math.round(sp - limit); over.textContent = dv > 0 ? `${dv} over limit` : `${-dv} under limit`; over.className = 'spd-over ' + (dv > 0 ? 'mov' : 'acc'); }
+  if (cur.point?.air && limit) { over.textContent = 'Airborne'; over.className = 'spd-over'; }
+  else if (limit && !cur.dead && speed != null) { const dv = Math.round(sp - limit); over.textContent = dv > 0 ? `${dv} over limit` : `${-dv} under limit`; over.className = 'spd-over ' + (dv > 0 ? 'mov' : 'acc'); }
   else { over.textContent = ''; over.className = 'spd-over'; }
-  renderKeys(tick, d, cur);
   fill.className = 'g-fill ' + (state === 'cs' ? 'acc' : state);
   const se = $('spdState'); se.textContent = label; se.className = 'spd-state ' + state;
 
@@ -373,8 +420,9 @@ function renderSpeed(tick, st) {
   if (spark.width !== Math.round(W * dpr) || spark.height !== Math.round(H * dpr)) { spark.width = Math.round(W * dpr); spark.height = Math.round(H * dpr); }
   sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   sctx.clearRect(0, 0, W, H);
-  const m = { l: 30, r: 6, t: 8, b: 16 };
-  const span = 4 * tr(), t1 = Math.round(tick), t0 = t1 - span;
+  const span = 4 * tr(), t1 = tick, t0 = t1 - span;
+  const hurts = (O.analysis.hurtMarks || []).filter(h => h.tick >= t0 + 1 && h.tick <= t1);
+  const m = { l: 30, r: 6, t: hurts.length ? 39 : 8, b: 16 };
   const X = (t) => m.l + ((t - t0) / span) * (W - m.l - m.r), Y = (v) => H - m.b - (Math.min(v, max) / max) * (H - m.t - m.b);
   // speed grid
   sctx.font = '600 10px ' + COL.font; sctx.textAlign = 'right'; sctx.fillStyle = COL.ink3;
@@ -382,31 +430,45 @@ function renderSpeed(tick, st) {
   // one sample per tick, from the same function the shot markers use, so they sit on the line
   const at = (t) => speedNow(t);
   const pts = [];
-  for (let t = t0; t <= t1; t++) { const p = at(t); if (p) pts.push([t, p.dead ? 0 : p.speed, p.limit]); }
+  // a knife, grenade or bomb has no limit: carry the last gun's limit so the green zone stays continuous
+  let carry = null;
+  for (let t = Math.floor(t0) - 1; t >= Math.floor(t0) - 30 * tr() && carry == null; t -= 4) { const p = at(t); if (p && p.limit != null) carry = p.limit; }
+  if (carry == null) carry = O.lastLimit ?? null;
+  for (let t = Math.ceil(t0); t <= t1; t++) {
+    const p = at(t); if (!p || p.dead || p.speed == null) continue;
+    if (p.limit != null) carry = p.limit;
+    pts.push([t, p.speed, carry]);
+  }
   if (pts.length) {
     sctx.fillStyle = COL.zone;
     sctx.beginPath(); sctx.moveTo(X(pts[0][0]), Y(0));
     for (const p of pts) sctx.lineTo(X(p[0]), Y(p[2] || 0));
     sctx.lineTo(X(pts[pts.length - 1][0]), Y(0)); sctx.fill();
-    sctx.strokeStyle = COL.ink; sctx.lineWidth = 2; sctx.lineJoin = 'round';
+    const stroke = sctx.createLinearGradient(0, Y(max), 0, Y(0));
+    stroke.addColorStop(0, '#ff624e');
+    stroke.addColorStop(0.45, '#ffc364');
+    stroke.addColorStop(0.8, '#f4f4ef');
+    sctx.strokeStyle = stroke; sctx.lineWidth = 2; sctx.lineJoin = 'round';
     sctx.beginPath();
-    pts.forEach((p, i) => (i ? sctx.lineTo(X(p[0]), Y(p[1])) : sctx.moveTo(X(p[0]), Y(p[1]))));
+    pts.forEach((p, i) => (i && pts[i - 1][0] === p[0] - 1 ? sctx.lineTo(X(p[0]), Y(p[1])) : sctx.moveTo(X(p[0]), Y(p[1]))));
+    if (t1 > Math.floor(t1) && pts[pts.length - 1][0] === Math.floor(t1) && speed != null && !cur.dead) sctx.lineTo(X(t1), Y(speed));
     sctx.stroke();
   }
   const lim = pts.length ? pts[pts.length - 1][2] : null;
   if (lim) { sctx.setLineDash([5, 4]); sctx.strokeStyle = COL.edge; sctx.lineWidth = 1.2; sctx.beginPath(); sctx.moveTo(m.l, Y(lim)); sctx.lineTo(W - m.r, Y(lim)); sctx.stroke(); sctx.setLineDash([]); }
   // tick axis
   sctx.fillStyle = COL.ink3; sctx.font = '600 10px ' + COL.font;
-  for (let k = 0; k <= 4; k++) { const t = t0 + (span * k) / 4; sctx.textAlign = k === 0 ? 'left' : k === 4 ? 'right' : 'center'; sctx.fillText(Math.round(t), X(t), H - 3); }
+  sctx.textAlign = 'center';
+  for (let t = Math.ceil(t0 / tr()) * tr(); t <= t1; t += tr()) sctx.fillText(t, X(t), H - 3);
   // hits taken: ▼ at the hit, and when the bullet slowed the player (tagging) the speed
   // lost is shaded red between the speed before the hit and the line, until it recovers
-  for (const hm of O.analysis.hurtMarks || []) {
-    if (hm.tick < t0 + 1 || hm.tick > t1) continue;
-    const before = at(hm.tick - 1); if (!before || before.dead) continue;
+  const impacts = [];
+  for (const hm of hurts) {
+    const before = at(hm.tick - 1); if (!before || before.dead || before.speed == null) continue;
     const v0 = before.speed, x = X(hm.tick);
     let tMin = hm.tick, vMin = Infinity;
     const lookEnd = Math.min(t1, hm.tick + Math.round(0.4 * tr()));
-    for (let t = hm.tick; t <= lookEnd; t++) { const p = at(t); if (p && !p.dead && p.speed < vMin) { vMin = p.speed; tMin = t; } }
+    for (let t = hm.tick; t <= lookEnd; t++) { const p = at(t); if (p && !p.dead && p.speed != null && p.speed < vMin) { vMin = p.speed; tMin = t; } }
     const drop = vMin === Infinity ? 0 : Math.round(v0 - vMin);
     const slowed = v0 >= 40 && drop >= 25;
     sctx.strokeStyle = COL.critical; sctx.globalAlpha = 0.55; sctx.lineWidth = 1; sctx.setLineDash([3, 3]);
@@ -414,92 +476,93 @@ function renderSpeed(tick, st) {
     if (slowed) {
       let tEnd = tMin;
       const recEnd = Math.min(t1, hm.tick + Math.round(0.8 * tr()));
-      while (tEnd < recEnd) { const p = at(tEnd + 1); if (!p || p.dead || p.speed >= v0 - 5) break; tEnd++; }
+      while (tEnd < recEnd) { const p = at(tEnd + 1); if (!p || p.dead || p.speed == null || p.speed >= v0 - 5) break; tEnd++; }
       sctx.beginPath(); sctx.moveTo(x, Y(v0));
-      for (let t = hm.tick; t <= tEnd; t++) { const p = at(t); if (p) sctx.lineTo(X(t), Y(p.dead ? 0 : p.speed)); }
+      for (let t = hm.tick; t <= tEnd; t++) { const p = at(t); if (p && !p.dead && p.speed != null) sctx.lineTo(X(t), Y(p.speed)); }
       sctx.lineTo(X(tEnd), Y(v0)); sctx.closePath();
       sctx.fillStyle = 'rgba(229,72,77,.30)'; sctx.fill();
       sctx.strokeStyle = COL.critical; sctx.lineWidth = 1.5; sctx.beginPath(); sctx.moveTo(x, Y(v0)); sctx.lineTo(X(tEnd), Y(v0)); sctx.stroke();
     }
     sctx.fillStyle = COL.critical; sctx.beginPath(); sctx.moveTo(x - 4, m.t); sctx.lineTo(x + 4, m.t); sctx.lineTo(x, m.t + 6); sctx.closePath(); sctx.fill();
-    sctx.font = '800 10px ' + COL.font; const right = x > W - 90; sctx.textAlign = right ? 'right' : 'left';
-    sctx.fillText(slowed ? `hit −${hm.dmg} · slowed ${drop} u/s` : `hit −${hm.dmg}`, x + (right ? -7 : 7), m.t + 7);
+    impacts.push({ x, damage: hm.dmg, drop: slowed ? drop : 0 });
+  }
+  sctx.font = '700 12px ' + COL.font; sctx.textAlign = 'left';
+  const labels = layoutImpacts(impacts, m.l, W - m.r);
+  for (const label of labels) {
+    const y = label.row * 18;
+    sctx.strokeStyle = '#d8918b'; sctx.lineWidth = 1;
+    sctx.beginPath(); sctx.moveTo(label.x, y + 16); sctx.lineTo(label.x, m.t); sctx.stroke();
+  }
+  for (const label of labels) {
+    const y = label.row * 18;
+    sctx.fillStyle = '#291b20'; sctx.fillRect(label.left, y, label.width, 16);
+    sctx.fillStyle = '#ffd8d2'; sctx.fillText(label.text, label.left + 5, y + 12);
   }
   // every shot of the match in the window: ● accurate / ✕ moving, blue hit / grey miss.
-  // Placed at the line's value at that tick; a thin guide drops to the tick axis.
+  // Placed at the line's value at that tick (no guide line or text label: kept clean).
   const duelShot = new Map();
   for (const du of O.analysis.duels) if (du.endTick >= t0 && du.startTick <= t1) for (const x of du.shots) duelShot.set(x.tick, x);
   let last = null;
   for (const f of O.analysis.fireMarks || []) {
     if (f.tick < t0 || f.tick > t1) continue;
-    const p = at(f.tick); if (!p) continue;
     const ds = duelShot.get(f.tick);
-    const accurate = ds ? ds.accurate : p.limit != null && p.speed <= p.limit;
-    const x = X(f.tick), y = Y(p.speed), col = f.hit ? COL.hit : COL.miss;
-    visibleShots.push({ x, y, shot: { ...p, ...f }, duelShot: ds });
+    const known = f.speed != null && f.limit != null;
+    const x = X(f.tick), y = known ? Y(f.speed) : m.t + 6;
+    visibleShots.push({ x, y, shot: f, duelShot: ds });
+    if (f.speed == null || f.limit == null) {
+      sctx.textAlign = 'center'; sctx.fillStyle = COL.ink; sctx.fillText('?', x, y + 4);
+      continue;
+    }
+    const accurate = ds ? ds.accurate : f.speed <= f.limit;
+    const col = f.hit ? COL.hit : COL.miss;
     // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
-    sctx.fillStyle = 'rgba(255,255,255,.18)'; sctx.fillRect(Math.round(x) - 0.5, y + 6, 1, Math.max(0, Y(0) - y - 6));
     sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
     if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
     else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
     if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
-    last = { x, y, accurate, ds, p };
+    last = { x, y, accurate, ds, speed: f.speed, limit: f.limit };
   }
   if (last) {
-    const t = last.accurate ? (last.ds && last.ds.accurateForMs != null ? `+${last.ds.accurateForMs} ms` : '') : `+${Math.round(last.p.speed - (last.p.limit || 0))} u/s over`;
-    if (t) { sctx.font = '800 11px ' + COL.font; sctx.fillStyle = last.accurate ? COL.edge : COL.serious; const right = last.x > W - 110; sctx.textAlign = right ? 'right' : 'left'; sctx.fillText(t, last.x + (right ? -9 : 9), Math.max(12, last.y - 8)); }
+    const t = last.accurate ? (last.ds && last.ds.accurateForMs != null ? `+${last.ds.accurateForMs} ms` : '') : `+${Math.round(last.speed - (last.limit || 0))} u/s over`;
+    if (t) { sctx.font = '800 11px ' + COL.font; sctx.fillStyle = last.accurate ? COL.edge : COL.serious; const right = last.x > W - 110; sctx.textAlign = right ? 'right' : 'left'; sctx.fillText(t, last.x + (right ? -9 : 9), Math.max(m.t + 4, last.y - 8)); }
   }
 }
 
-// keys: real button bits when the demo has them, otherwise inferred from movement
+// Discrete key state follows the current integer demo tick.
 const BTN = { M1: 1, JUMP: 2, DUCK: 4, W: 8, S: 16, A: 512, D: 1024, M2: 2048, WALK: 65536 };
-function keysAt(p) {
-  if (!p) return null;
-  if (O.analysis.hasButtons && p.buttons != null) return { inferred: false, on: Object.fromEntries(Object.entries(BTN).map(([k, bit]) => [k, (p.buttons & bit) !== 0])) };
-  return { inferred: true, on: { A: p.lat > 40, D: p.lat < -40, DUCK: !!p.crouch, JUMP: !!p.air, WALK: !!p.walk } };
-}
-function renderKeys(tick, d, cur) {
-  const box = $('keys'), note = $('keysNote');
-  const k = cur && cur.point ? keysAt(cur.point) : null;
-  box.classList.toggle('off', !k);
-  for (const kb of box.querySelectorAll('kbd')) {
-    const on = !!(k && k.on[kb.dataset.k]);
-    kb.classList.toggle('on', on);
-    kb.classList.toggle('inferred', on && k.inferred);
-  }
-  note.textContent = !k ? '' : k.inferred ? 'no key data in this demo · A/D, duck, jump inferred from movement' : '';
-  // "HOLDING A" annotation: how long the current strafe key has been held
-  let hold = '';
-  if (k) {
-    const key = k.on.A && !k.on.D ? 'A' : k.on.D && !k.on.A ? 'D' : null;
-    if (key) {
-      let n = 0;
-      for (let t = Math.round(tick) - 1; n < 4 * tr(); t--) {
-        const p = speedNow(t);
-        const kk = p && p.point ? keysAt(p.point) : null;
-        if (!kk || !kk.on[key]) break;
-        n++;
-      }
-      if (n >= 0.12 * tr()) hold = `HOLDING ${key}<small>${Math.round((n / tr()) * 1000)} ms</small>`;
-    }
-  }
-  $('hudHold').innerHTML = hold;
+const keycaps = Array.from($('keys').querySelectorAll('kbd'));
+let lastButtons;
+function renderKeys(point) {
+  const mask = point?.buttons == null ? null : Number(point.buttons);
+  if (mask === lastButtons) return;
+  lastButtons = mask;
+  for (const key of keycaps) key.classList.toggle('on', mask != null && (mask & BTN[key.dataset.k]) !== 0);
+  $('keys').classList.toggle('off', mask == null);
+  $('keysNote').textContent = mask == null ? 'Inputs unavailable' : '';
 }
 
 // playback controls: the overlay is click-through, so take the mouse only while it is over the bar
 const pb = $('pb');
+if (!$('optionsButton')) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'pause-fallback';
+  toggle.title = toggle.ariaLabel = 'Pause or resume playback';
+  toggle.textContent = '⏯';
+  toggle.onclick = () => api.demoCmd({ type: 'toggle' });
+  pb.appendChild(toggle);
+}
 pb.addEventListener('mouseenter', () => api.setInteractive(true));
 pb.addEventListener('mouseleave', () => api.setInteractive(false));
 pb.addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.seek) api.seek(+b.dataset.seek);
   else if (b.dataset.step) api.step(+b.dataset.step);
-  else if ('toggle' in b.dataset) api.demoCmd({ type: 'toggle' });
 });
 
 function renderSummary() {
   const el = $('sumBody');
-  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in DuelLens.</div>'; return; }
+  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in COPE.</div>'; return; }
   const s = O.analysis.summary;
   el.innerHTML = `<div class="s-name">${F.esc(O.analysis.player.name)}</div><div class="s-sub">${s.duels} duels this match</div>
     <div class="s-row"><span>Duels W–L–T</span><b>${s.won}–${s.lost}–${s.traded}</b></div>
@@ -509,7 +572,7 @@ function renderSummary() {
     <div class="s-row"><span>First-shot acc.</span><b>${F.pct(s.firstShotAccuracy)}</b></div>
     <div class="s-sep"></div>
     <div class="s-row"><span>Shots at accurate spd</span><b>${F.pct(s.accurateShotPct)}</b></div>
-    <div class="s-row"><span>Counter-strafed</span><b>${F.pct(s.counterStrafeRate)}</b></div>
+    <div class="s-row"><span>Opposite-key rate</span><b>${F.pct(s.counterStrafeRate)}</b></div>
     <div class="s-row"><span>Bullets fired running</span><b>${F.pct(s.cope && s.cope.all.inaccuratePct)}</b></div>
     <div class="s-row"><span>1st bullet running</span><b>${F.pct(s.cope && s.cope.all.firstShotInaccuratePct)}</b></div>
     <div class="s-row"><span>Still before shot</span><b>${F.ms(s.cope && s.cope.all.medianStillMs)}</b></div>
@@ -527,9 +590,14 @@ function renderFrame() {
   lastFrameTick = tick; lastFrameAnalysis = O.analysis;
   visibleShots.length = 0;
   if (tick != null && O.analysis && !O.loading && !O.sync?.noCameraTarget) {
-    const st = duelState(tick);
-    renderDuel(tick, st);
-    renderSpeed(tick, st);
+    const speedVisible = !$('w-speed').classList.contains('hidden');
+    const keysVisible = !$('w-keys').classList.contains('hidden');
+    const duelVisible = !$('w-duel').classList.contains('hidden');
+    const st = speedVisible || duelVisible ? duelState(tick) : null;
+    const cur = speedVisible || keysVisible ? speedNow(tick) : null;
+    if (duelVisible) renderDuel(tick, st);
+    if (speedVisible) renderSpeed(tick, st, cur);
+    if (keysVisible) renderKeys(cur?.point);
   } else {
     O.lastKey = null;
     $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
