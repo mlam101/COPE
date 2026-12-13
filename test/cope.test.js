@@ -15,6 +15,20 @@ test('tagging slowdown: running player becomes accurate only because he was hit'
   assert.equal(s.accurate, true);
   assert.equal(s.taggedSlowdown, true);
   assert.equal(d.taggedShots, 1);
+  assert.equal(d.counterStrafe, 'braked-hit');
+});
+
+test('braking with released or missing inputs does not count as a confirmed counter-strafe', () => {
+  const { raw, tickSource } = match({ move: 'counter', shots: [{ dt: 0, hit: true }], enemyShots: [] });
+  for (const [buttons, label] of [[0, 'braked'], [null, 'braked-no-input']]) {
+    const result = analyzePlayer(raw, 'me', (ticks, ids) => {
+      const frames = tickSource(ticks, ids);
+      for (const frame of frames.values()) if (frame.has('me')) frame.get('me').buttons = buttons;
+      return frames;
+    });
+    assert.equal(result.duels[0].counterStrafe, label);
+    assert.equal(result.summary.counterStrafeRate, buttons == null ? null : 0);
+  }
 });
 
 test('accurate-for-ms and over-limit per shot', () => {
@@ -128,4 +142,18 @@ test('hurtMarks: every enemy bullet that hit the player, for the overlay tagging
   assert.equal(h.attacker, raw.players.find((p) => p.steamid === 'a').name);
   assert.ok(h.dmg > 0);
   assert.ok(a.duels[0].shots[0].taggedSlowdown, 'the same hit is the one that slowed the player');
+});
+
+test('hits named by the slot base gun (M4A1-S hit says "m4a1") still count as hits', () => {
+  const W = require('../src/core/weapons');
+  assert.equal(W.weaponFamily('weapon_m4a1_silencer'), W.weaponFamily('m4a1'));
+  assert.equal(W.weaponFamily('weapon_usp_silencer'), W.weaponFamily('hkp2000'));
+  assert.equal(W.weaponFamily('weapon_cz75a'), W.weaponFamily('p250'));
+  assert.equal(W.weaponFamily('weapon_revolver'), W.weaponFamily('deagle'));
+  assert.notEqual(W.weaponFamily('m4a1'), W.weaponFamily('ak47'));
+  const { raw, tickSource } = match({ weapon: 'm4a1_silencer', move: 'stopped', shots: [{ dt: 0.1, hit: true }] });
+  for (const h of raw.hurts) if (h.attacker === 'me') h.weapon = 'm4a1'; // what CS2 actually writes
+  const a = analyzePlayer(raw, 'me', tickSource);
+  assert.ok(a.fireMarks.some((f) => f.hit), 'the M4A1-S shot is marked as a hit');
+  assert.ok(a.duels[0].shots[0].hit);
 });

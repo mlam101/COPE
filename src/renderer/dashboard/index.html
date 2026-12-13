@@ -16,6 +16,7 @@
       <select id="playerSelect"></select>
     </label>
     <div class="spacer"></div>
+    <label class="chk" title="Follow the player and duel on screen"><input id="followCs2" type="checkbox" checked> Follow CS2</label>
     <div class="pills">
       <span class="pill" id="pillGsi" title="Game State Integration: keeps the overlay in sync with the demo you are watching">GSI</span>
       <span class="pill" id="pillNetcon" title="CS2 console link (launch option -netconport 2121): lets COPE jump the demo to a duel">Console</span>
@@ -32,7 +33,7 @@
     <span class="spacer"></span>
     <label class="rule-toggle" title="Rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules" checked> COPE rules</label>
   </nav>
-  <div class="statusbar" id="status"></div>
+  <div class="status-line"><div class="statusbar" id="status"></div><span id="timelineProgress" role="status" hidden></span></div>
 
   <section class="tab" id="tab-player">
   <main id="empty" class="empty">
@@ -59,7 +60,7 @@
           <div class="filters">
             <select id="fOutcome"><option value="">All outcomes</option><option value="won">Won</option><option value="lost">Lost</option><option value="traded">Traded</option><option value="other">No kill / other</option></select>
             <select id="fWeapon"><option value="">All weapons</option></select>
-            <select id="fMove"><option value="">Any movement</option><option value="counter-strafed">Counter-strafed</option><option value="stationary">Stationary</option><option value="moving">Shot while moving</option></select>
+            <select id="fMove"><option value="">Any movement</option><option value="counter-strafed">Opposite key detected</option><option value="braked-mixed">Opposite key + hit</option><option value="braked-hit">Slowed after a hit</option><option value="braked">Other braking</option><option value="braked-no-input">Braked · inputs unavailable</option><option value="stationary">Within the movement limit</option><option value="moving">Shot while moving</option></select>
             <label class="chk"><input type="checkbox" id="fOpening"> Opening only</label>
           </div>
         </div>
@@ -179,6 +180,7 @@
       <label class="row">Overlay layout <button type="button" class="btn small" id="btnResetLayout">Reset to default</button> <span class="hint">Drag any overlay box by its ⠿ handle; double-click the handle to put just that box back.</span></label>
       <label class="row">Overlay scale <input type="range" id="optScale" min="0.7" max="1.6" step="0.05"></label>
       <label class="row">Overlay opacity <input type="range" id="optOpacity" min="0.4" max="1" step="0.05"></label>
+      <label class="row"><input type="checkbox" id="optSoftwareRendering"> Use software rendering for COPE (restart COPE to apply)</label>
       <h3>Hotkeys (global)</h3>
       <table class="mini keys">
         <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></td><td>Show / hide overlay</td></tr>
@@ -192,11 +194,13 @@
     </form>
   </dialog>
 
+  <script src="../../core/sync.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
   <script src="../shared/spread.js"></script>
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
+  <script src="../shared/player-selection.js"></script>
   <script src="app.js"></script>
   <script src="views.js"></script>
   <script src="session.js"></script>
