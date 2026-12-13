@@ -36,6 +36,7 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
+$('btnSample').onclick = $('btnSample2').onclick = () => api.loadSample();
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = async (e) => {

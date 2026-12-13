@@ -448,7 +448,7 @@ function registerShortcuts() {
 
 // --------------------------------------------------------------------- IPC
 ipcMain.handle('demo:open', async () => {
-   try {
+  try {
     const r = await dialog.showOpenDialog(dashboard, { title: 'Open CS2 demo', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
     return loadDemo(r.filePaths[0]);
