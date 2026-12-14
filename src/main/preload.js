@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   discover: () => ipcRenderer.invoke('library:discover'),
   diagnostics: () => ipcRenderer.invoke('connection:test'),
   startReplay: () => ipcRenderer.invoke('replay:start'),
+  lockPlayer: (id, locked) => ipcRenderer.invoke('player:lock', id, locked),
   addBookmark: (name, rate) => ipcRenderer.invoke('bookmarks:add', name, rate),
   openBookmark: id => ipcRenderer.invoke('bookmarks:open', id),
   listBookmarks: () => ipcRenderer.invoke('bookmarks:list'),

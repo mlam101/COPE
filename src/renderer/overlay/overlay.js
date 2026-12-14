@@ -12,15 +12,35 @@ const upcoming = createUpcoming(() => O, () => {
 
 api.getState().then((st) => {
   O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
-  applySettings(); renderSummary();
+  applySettings(); renderSummary(); updateLock();
 });
 api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; upcoming.reset(); renderSummary(); });
-api.on('player:loading', (loading) => { O.loading = loading; });
+api.on('player:loading', (loading) => { O.loading = loading; renderFrame(); });
 onPlayerSelection((analysis, sync) => {
   O.analysis = analysis; O.sync = sync; O.loading = null; O.lastKey = null; O.lastLimit = null;
   renderSummary();
+  updateLock();
+  renderFrame();
 });
-api.on('sync', (s) => { O.sync = s; });
+api.on('sync', (s) => {
+  const changed = s?.playerLocked !== O.sync?.playerLocked;
+  O.sync = s;
+  // Paused or hidden overlays can go without an animation frame.
+  if (changed) updateLock();
+});
+$('upLock').onclick = () => {
+  if (!O.edit && O.analysis && !O.loading) api.lockPlayer(O.analysis.player.steamid, !O.sync?.playerLocked);
+};
+function updateLock() {
+  const pinned = !!O.sync?.playerLocked, lock = $('upLock');
+  if (lock.getAttribute('aria-pressed') !== String(pinned) || !lock.title) {
+    lock.setAttribute('aria-pressed',String(pinned));
+    lock.querySelector('span').textContent = pinned ? 'Verrouillé' : 'Verrouiller';
+    lock.title = pinned ? 'Déverrouiller le joueur' : 'Garder ses duels même si la caméra change';
+  }
+  const name = O.analysis?.player.name || '';
+  if (lock.querySelector('b').textContent !== name) lock.querySelector('b').textContent = name;
+}
 api.on('settings', (s) => { O.settings = s; applySettings(); });
 api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); upcoming.refresh(); });
 api.on('overlay:cycle', () => {
@@ -229,8 +249,13 @@ function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
   if (!O.header) text = 'No demo loaded in COPE';
+  else if (s?.aiming) text = (O.settings?.language === 'en' ? 'Selecting camera · ' : 'Sélection de la caméra · ') + (O.analysis?.player.name || '');
+  else if (s?.noCameraTarget) text = 'Waiting for a player in the CS2 camera';
+  else if (O.loading) text = 'Loading ' + (O.loading.name || 'player') + '…';
   else if (!O.analysis) text = 'Pick a player in COPE';
-  else if (!s || s.gsiAge == null || s.gsiAge > 3000) {
+  else if (s?.awaitingSeek) text = 'Waiting for CS2 to confirm the seek';
+  else if (s?.netcon && tick == null) text = 'Waiting for the selected demo in CS2';
+  else if (!s || (!s.netcon && (s.gsiAge == null || s.gsiAge > 3000))) {
     if (tick != null) { text = `Following ${O.analysis.player.name} · manual sync`; cls = 'warn'; }
     else text = 'Waiting for CS2 · start the demo';
   } else {
@@ -238,8 +263,15 @@ function renderChip(tick) {
     // player · round · demo playback speed · manual sync nudge (only when not zero)
     text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
+    if (s.playerLocked) {
+      const observed = s.gsiAge != null && s.gsiAge < 3000 && O.header.players?.find(p => p.steamid === s.spectating);
+      if (observed && observed.steamid !== O.analysis.player.steamid) {
+        text += (O.settings?.language === 'en' ? ' · Camera ' : ' · Caméra ') + observed.name;
+        cls = 'warn';
+      }
+    }
   }
-  chip.className = 'chip ' + cls;
+  chip.className = 'chip ' + cls + (drag?.w === chip ? ' dragging' : '');
   $('chipText').innerHTML = `<span class="brand">COPE</span> ${F.esc(text)}`;
 }
 
