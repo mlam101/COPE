@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   softwareRendering: false,
   widgets: {
     duel: { x: 24, y: 120, visible: false },
+    playback: { x: null, y: null, visible: true }, // docks above the graph until moved
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: false },  // null = right edge
