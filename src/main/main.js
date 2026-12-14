@@ -334,8 +334,10 @@ async function selectPlayer(steamid, fromCamera = false) {
 }
 
 // ------------------------------------------------------------------- sync
+const rateLabel = new (require('./playback-rate-label').PlaybackRateLabel)();
 function syncPayload() {
   return {
+    displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
