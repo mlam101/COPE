@@ -1,0 +1,23 @@
+/* Direct jumps while playback is between duels */
+.detail:has(#duelGap) { min-height:0; container-type:inline-size }
+#duelGap .card-head { margin:2px 0 16px }
+#duelGap h2 .nm { color:var(--ink-2); overflow-wrap:anywhere }
+.gap-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.gap-target { min-width:0; padding:16px; background:var(--surface-2); color:var(--ink);
+  border:1px solid var(--line); border-radius:10px; cursor:pointer; display:flex;
+  flex-direction:column; align-items:flex-start; gap:5px; text-align:left }
+.gap-target:not([data-duel]) { background:transparent; color:var(--ink-3);
+  border-style:dashed; align-items:center; justify-content:center; text-align:center }
+.gap-target:disabled { cursor:default }
+.gap-target[data-duel]:disabled { opacity:.65; cursor:progress }
+.gap-target:enabled:is(:hover,:focus-visible) { border-color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 6%,var(--surface-2)) }
+.gap-target:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.gap-direction { color:var(--ink-2); font-weight:650; display:flex; gap:8px; align-items:center }
+.gap-direction [aria-hidden] { font-size:18px; line-height:1 }
+#nextDuel .gap-direction { color:var(--accent) }
+.gap-target .nm { font-size:20px; margin-top:10px; line-height:1.2; overflow-wrap:anywhere; max-width:100% }
+.gap-meta { font-variant-numeric:tabular-nums; color:var(--ink-2); font-size:12px }
+.gap-target .badge { margin-top:8px }
+.gap-status:not(:empty) { margin-top:10px; color:var(--accent) }
+@container (max-width:435px) { .gap-nav { grid-template-columns:1fr } }

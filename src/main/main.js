@@ -610,7 +610,8 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
   finally { restoringBookmark = false; pushSync(); }
 });
 ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
-ipcMain.handle('demo:watchDuel', async (_e, player, id, tick) => {
+ipcMain.handle('demo:watchDuel', (_e, player, id, tick, options) => watchDuel(player, id, tick, options));
+async function watchDuel(player, id, tick, options) {
   const analysis = state.analysis;
   if (watchingDuel || restoringBookmark || playback?.pending || !playback?.previous || !netcon?.connected)
     return { ok: false, error: 'Wait for CS2 to confirm playback.' };
@@ -621,7 +622,7 @@ ipcMain.handle('demo:watchDuel', async (_e, player, id, tick) => {
   // Ignore transient camera updates while CS2 loads the target round.
   watchingDuel = true;
   try {
-    const seek = await jumpTo(tick, { pauseAtTarget: clock.rate === 0 });
+    const seek = await jumpTo(tick, { preRoll: options?.atContact !== true, pauseAtTarget: clock.rate === 0 });
     if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
       return { ok: false, error: 'CS2 did not confirm the jump.' };
     if (!netcon.spectate(analysis.player.name))
@@ -638,7 +639,7 @@ ipcMain.handle('demo:watchDuel', async (_e, player, id, tick) => {
     watchingDuel = false;
     pushSync();
   }
-});
+}
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {
