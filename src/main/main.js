@@ -52,6 +52,10 @@ function deepMerge(a, b) {
 }
 
 // Electron selects its compositor before the first window is created.
+// Renaming the executable must not strand existing settings and demo caches.
+if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
+  app.setPath('userData', path.join(app.getPath('appData'), 'duellens'));
+
 loadSettings();
 if (settings.softwareRendering === true) app.disableHardwareAcceleration();
 
