@@ -1,9 +1,10 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle'];
+const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status'];
 
 contextBridge.exposeInMainWorld('api', {
+  startReplay: () => ipcRenderer.invoke('replay:start'),
   addBookmark: (name, rate) => ipcRenderer.invoke('bookmarks:add', name, rate),
   openBookmark: id => ipcRenderer.invoke('bookmarks:open', id),
   listBookmarks: () => ipcRenderer.invoke('bookmarks:list'),

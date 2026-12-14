@@ -36,6 +36,37 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
+const replayButton = $('btnReplay');
+let replayPending = false, replayPhase = 'idle';
+function updateReplay(status) {
+  if (!status) return;
+  const previous = replayPhase;
+  replayPhase = status.phase;
+  const connected = replayPhase === 'connected';
+  replayButton.hidden = false;
+  replayButton.disabled = replayPending || ['checking', 'connecting', 'retry'].includes(replayPhase);
+  replayButton.classList.toggle('connected', connected);
+  replayButton.querySelector('span').textContent = replayPending ? 'Starting CS2…' :
+    connected ? 'Replay connected · Open demo' :
+    replayPhase === 'idle' ? 'Launch CS2 in replay mode' : 'Connecting to CS2…';
+  if (status.error) showStatus(status.error, { error: true });
+  else if (replayPhase === 'idle' && ['connected', 'connecting', 'retry'].includes(previous))
+    showStatus('Replay session ended.');
+  else if (previous === 'retry' && connected) showStatus('Reconnected to CS2.');
+}
+api.on('replay:status', updateReplay);
+replayButton.onclick = async () => {
+  if (replayPending) return;
+  replayPending = true;
+  updateReplay({ phase: replayPhase });
+  try {
+    const result = await api.startReplay();
+    if (!result.ok) showStatus(result.error, { error: true });
+    else if (result.saved === false) showStatus('Session started. Automatic reconnection after restart is unavailable.', { error: true });
+    else showStatus('Replay mode · Exit CS2 and restart from Steam before online play.');
+  } catch { showStatus('Could not start replay mode.', { error: true }); }
+  finally { replayPending = false; updateReplay({ phase: replayPhase }); }
+};
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = async (e) => {
@@ -101,6 +132,7 @@ async function renderRecent() {
 renderRecent();
 
 api.getState(true).then((st) => {
+  updateReplay(st.replay);
   applyFollow(st.settings);
   S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
