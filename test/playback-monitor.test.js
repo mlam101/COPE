@@ -110,3 +110,152 @@ test('a newer seek discards both the first seek and its in-flight readback', asy
   await sample(position(1100));
   assert.equal((await second).ok, true);
 });
+
+const paused = 'CGameRules - paused on tick 109566';
+const resumed = 'CGameRules - unpaused on tick 109567, pause duration was 1 ticks';
+const drain = () => new Promise(resolve => setImmediate(resolve));
+
+test('a pause reads the current demo tick immediately, independently of the game tick', async t => {
+  const { client, clock, sample } = setup();
+  let time = 1000;
+  t.mock.method(Date, 'now', () => time);
+  await sample(position(100));
+  time += 250;
+  await sample(position(104));
+  assert.equal(clock.rate, 0.25);
+  time += 70;
+  let reads = 0;
+  client.readDemoPosition = async () => { reads++; return position(105); };
+  client.emit('line', 'player chat: ' + paused);
+  client.emit('line', 'CGameRules - paused on tick invalid');
+  assert.equal(reads, 0);
+  client.emit('line', 'Ignoring CSVCMsg_UserCommands_t with no command data' + paused);
+  client.emit('line', paused);
+  assert.equal(reads, 1);
+  assert.equal(clock.rate, 0.25, 'wait for confirmation');
+  await drain();
+  assert.equal(clock.rate, 0);
+  assert.equal(clock.tick(time + 5000), 105);
+  client.emit('line', resumed);
+  time += 250;
+  await sample(position(109));
+  assert.equal(clock.rate, 0.25);
+});
+
+test('a pause during a read discards the old tick and queues one fresh read', async () => {
+  const { client, clock, monitor, sample } = setup();
+  await sample(position(100));
+  const pending = [];
+  client.readDemoPosition = () => new Promise(resolve => pending.push(resolve));
+  const before = monitor.poll(demo);
+  client.emit('line', paused);
+  client.emit('line', paused);
+  assert.equal(pending.length, 1);
+  pending[0](position(101));
+  await before;
+  assert.equal(clock.anchorTick, 100);
+  assert.equal(pending.length, 2);
+  pending[1](position(102));
+  await drain();
+  assert.equal(clock.anchorTick, 102);
+  assert.equal(clock.rate, 0);
+});
+
+test('resume supersedes a queued or in-flight pause without freezing the playhead', async t => {
+  let time = 1000;
+  t.mock.method(Date, 'now', () => time);
+  for (const queued of [true, false]) {
+    const { client, clock, monitor, sample } = setup();
+    await sample(position(100));
+    time += 250;
+    await sample(position(104));
+    let release, reads = 0;
+    client.readDemoPosition = () => new Promise(resolve => { release = resolve; reads++; });
+    if (queued) void monitor.poll(demo);
+    client.emit('line', paused);
+    client.emit('line', resumed);
+    release(position(105));
+    await drain();
+    assert.equal(reads, 1);
+    assert.equal(clock.rate, 0.25);
+    assert.equal(clock.anchorTick, 104);
+    time += 250;
+    await sample(position(108));
+    assert.equal(clock.rate, 0.25);
+  }
+});
+
+test('pause notifications cannot bypass file checks or confirm a seek', async () => {
+  const { client, clock, monitor, sample } = setup();
+  await sample(position(100));
+  client.readDemoPosition = async () => position(110, 'other.dem');
+  client.emit('line', paused);
+  await drain();
+  assert.equal(clock.anchorTick, null);
+  await sample(position(200));
+  let release;
+  client.readDemoPosition = () => new Promise(resolve => { release = resolve; });
+  client.emit('line', paused);
+  const jump = monitor.seek(400, { pauseAtTarget: true });
+  release(position(400));
+  await drain();
+  assert.equal(clock.anchorTick, null);
+  await sample(position(201));
+  client.emit('line', paused);
+  await drain();
+  assert.equal(clock.anchorTick, null);
+  await sample(position(400));
+  assert.equal((await jump).ok, true);
+});
+
+test('without a pause notification, repeated console positions still detect a stop', async t => {
+  const { clock, sample } = setup();
+  let time = 1000;
+  t.mock.method(Date, 'now', () => time);
+  for (const tick of [100, 104, 108]) {
+    await sample(position(tick));
+    time += 250;
+  }
+  assert.equal(clock.rate, 0.25);
+  await sample(position(108));
+  assert.equal(clock.rate, 0);
+  assert.equal(clock.anchorTick, 108);
+});
+
+test('Cache at 0.25x freezes at the first confirmed recording tick in all seven traces', async t => {
+  // Spirit–Nemiga, donk. Times are milliseconds relative to the pause request.
+  // Each row has two periodic samples, the game tick in the console message,
+  // and the time and recording tick of the immediate response.
+  const traces = [
+    [-453, 18853, -165, 18858, 109930, 25, 18860],
+    [-294, 18858,  -28, 18862, 109933, 44, 18863],
+    [-321, 18858,  -48, 18863, 109933, 26, 18864],
+    [-511, 18853, -259, 18857, 109931, 42, 18861],
+    [-342, 18509,  -87, 18513, 109584, 43, 18515],
+    [-470, 18505, -200, 18510, 109583, 36, 18513],
+    // Native UI click, timed from receipt of the pause message.
+    [-452, 18640, -188, 18644, 109717, 10, 18647],
+  ];
+  let now;
+  t.mock.method(Date, 'now', () => now);
+  for (const [t1, first, t2, second, gameTick, replyAt, expected] of traces) {
+    const { client, clock, monitor } = setup();
+    const file = 'spirit-vs-nemiga-m1-cache.dem';
+    const reply = tick => 'Currently playing ' + tick + ' of 172356 ticks. Minutes:44.88 File:' + file;
+    for (const [at, tick] of [[t1, first], [t2, second]]) {
+      now = 1000 + at;
+      client.readDemoPosition = async () => reply(tick);
+      await monitor.poll(file);
+    }
+    assert.ok(clock.rate > 0);
+    now = 1000;
+    client.readDemoPosition = async () => {
+      now += replyAt;
+      return reply(expected);
+    };
+    client.emit('line', 'CGameRules - paused on tick ' + gameTick);
+    await drain();
+    assert.equal(clock.rate, 0);
+    assert.equal(clock.tick(now + 1000), expected);
+  }
+});

@@ -21,12 +21,28 @@ class PlaybackMonitor {
     this.clock = clock;
     this.publish = publish;
     this.generation = 0;
+    this.transportRevision = 0;
+    this.pauseHint = false;
     this.client.on('seek-complete', (tick) => {
       if (this.pending?.target === tick) this.pending.completed = true;
+    });
+    this.client.on('line', line => {
+      // Netcon sometimes joins this warning to the next line without a newline.
+      // This is a match tick. Read the recording position separately.
+      const event = /^(?:Ignoring CSVCMsg_UserCommands_t with no command data)*CGameRules - (paused|unpaused) on tick \d+(?:, pause duration was \d+ ticks?)?$/i.exec(line);
+      if (!event || !this.file || this.pending || !this.client.connected) return;
+      const paused = event[1].toLowerCase() === 'paused';
+      if (paused && this.pauseHint) return;
+      // A quick pause/resume can happen entirely during a single console read.
+      this.transportRevision++;
+      this.pauseHint = paused;
+      if (paused && !this.busy) void this.poll(this.file);
     });
   }
   reset() {
     this.generation++;
+    this.pauseHint = false;
+    this.file = null;
     this.previous = null;
     this.rateBase = null;
     this.clock.anchorTick = null;
@@ -55,11 +71,13 @@ class PlaybackMonitor {
   }
   async poll(file) {
     if (this.busy || !file || !this.client.connected) return;
+    this.file = file;
     this.busy = true;
     const generation = this.generation;
+    const revision = this.transportRevision;
     try {
       const text = await this.client.readDemoPosition();
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || revision !== this.transportRevision) return;
       const pos = readPosition(text, file);
       if (!pos) { this.reset(); this.publish(); return; }
       const now = Date.now();
@@ -81,7 +99,7 @@ class PlaybackMonitor {
       }
       const prev = this.previous;
       let rate = 0, anchor = pos.tick;
-      if (prev && now > prev.time && pos.tick > prev.tick) {
+      if (!this.pauseHint && prev && now > prev.time && pos.tick > prev.tick) {
         const elapsed = (now - prev.time) / 1000;
         const delta = pos.tick - prev.tick;
         const observed = delta / (elapsed * this.clock.tr);
@@ -108,7 +126,13 @@ class PlaybackMonitor {
       this.previous = { tick: pos.tick, time: now };
       this.finish(true);
       this.publish();
-    } finally { this.busy = false; }
+    } finally {
+      this.busy = false;
+      // A regular read sent before the pause may still report a moving tick.
+      // Serialize the new request behind it, without waiting for the timer.
+      if (revision === this.transportRevision) this.pauseHint = false;
+      else if (this.pauseHint) void this.poll(this.file);
+    }
   }
 }
 
