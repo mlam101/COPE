@@ -29,5 +29,35 @@ function toolsForDashboard({ dashboard, settings, load, busy, connection }) {
     const processes = process.platform === 'win32' ? await inspect().catch(()=>null) : null;
     return { ...connection(), gameFound:!!findCs2CfgDir(), steam:processes?.steam, running:processes && !!processes.games.length };
   });
+  const { Updates } = require('./updates');
+  let channel;
+  if (app.isPackaged && process.platform === 'win32' && process.arch === 'x64' && !process.env.PORTABLE_EXECUTABLE_FILE) {
+    try { channel = JSON.parse(fs.readFileSync(path.join(__dirname,'../../config/update-channel.json'),'utf8')); }
+    catch { /* Local builds do not trust any update server by default. */ }
+  }
+  const updates = new Updates(channel,path.join(app.getPath('userData'),'updates'),app.getVersion());
+  async function check() {
+    const next = await updates.check();
+    send('updates:status',next);
+    return next;
+  }
+  handle('updates:check',check);
+  handle('updates:state',()=>updates.status);
+  handle('updates:apply',async () => {
+    if (busy() || connection().connected || !updates.pending) return false;
+    const en = settings().language === 'en';
+    const r = await dialog.showMessageBox(dashboard,{type:'question',title:'COPE',defaultId:1,cancelId:1,
+      message: en ? 'Close COPE and install the verified update?' : 'Fermer COPE et installer la mise à jour vérifiée ?',
+      buttons: en ? ['Install','Cancel'] : ['Installer','Annuler']});
+    if (r.response !== 0) return false;
+    const file = await updates.verifiedInstaller().catch(()=>null);
+    if (!file || busy() || connection().connected || await shell.openPath(file)) return false;
+    app.quit();
+    return true;
+  });
+  const timer = setInterval(() => { if (channel && settings().autoUpdate !== false) check(); },86400000);
+  timer.unref();
+  if (channel && settings().autoUpdate !== false) dashboard.webContents.once('did-finish-load',check);
+  app.on('before-quit',()=>{ clearInterval(timer); });
 }
 module.exports = {toolsForDashboard};

@@ -1,0 +1,30 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const {Readable} = require('node:stream');
+const {Updates,validate,newer} = require('../src/main/updates');
+test('only a newer, signed, unexpired Windows release is eligible',async t=>{
+  const {publicKey,privateKey}=crypto.generateKeyPairSync('ed25519');
+  const channel={url:'https://example.org/cope/latest.json',publicKey:publicKey.export({type:'spki',format:'pem'})};
+  const bytes=Buffer.from('test fixture, never executed');
+  const payload=JSON.stringify({version:'1.1.0',bytes:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),
+    app:'dev.duellens.app',platform:'win32-x64',expires:Date.now()+60000});
+  const envelope={payload,signature:crypto.sign(null,Buffer.from(payload),privateKey).toString('base64')};
+  assert.ok(newer('1.10.0','1.9.4'));
+  assert.equal(validate(envelope,channel,'1.1.0'),null);
+  assert.equal(validate(envelope,channel,'2.1.0'),null);
+  assert.throws(()=>validate(envelope,channel,'1.0.0',Date.now()+70000));
+  assert.throws(()=>validate({...envelope,payload:payload+' '},channel,'1.0.0'));
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cope-updates-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+  const updates=new Updates(channel,dir,'1.0.0',async url=>Readable.from([url.pathname.endsWith('.json')?JSON.stringify(envelope):bytes]));
+  assert.equal((await updates.check()).phase,'ready');
+  const target=await updates.verifiedInstaller();
+  assert.ok(target.endsWith('COPE-Installation-1.1.0-x64.exe'));
+  fs.writeFileSync(target,Buffer.alloc(bytes.length));
+  await assert.rejects(updates.verifiedInstaller(),/hash/);
+  assert.equal((await new Updates(null,dir,'1.0.0').check()).phase,'disabled');
+});

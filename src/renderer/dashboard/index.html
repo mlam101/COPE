@@ -118,6 +118,7 @@
     <p><kbd>Ctrl + Maj + E</kbd> Déplacer les panneaux de l’overlay</p>
     <form method="dialog" class="dialog-actions"><button class="btn primary">Fermer</button></form>
   </dialog>
+  <div id="updateAvailable" hidden><button class="link" id="viewUpdate">Mise à jour vérifiée disponible</button></div>
   <dialog id="diagnostic"><h2>Détails de l’erreur</h2><pre></pre><form method="dialog"><button class="btn">Fermer</button></form></dialog>
   <section class="tab" id="tab-player" hidden>
     <div id="roster" hidden><h1>Quel joueur veux-tu analyser ?</h1><p>Choisis un joueur pour afficher ses duels. Tu pourras en changer en haut de la fenêtre.</p><div id="teams"></div></div>
@@ -250,6 +251,10 @@
         <label><input id="animate" type="checkbox"> Animations</label>
         <label><input id="expert" type="checkbox"> Mode expert</label>
       </section>
+      <details id="releases"><summary>Mises à jour</summary>
+        <p id="releaseState"></p><label><input type="checkbox" id="autoUpdate"> Vérifier et télécharger automatiquement</label>
+        <div class="dialog-actions"><button type="button" id="checkRelease" class="btn">Vérifier</button><button type="button" class="btn primary" id="applyRelease" hidden>Installer</button></div>
+      </details>
       <div class="setup-step">
         <h3>1 · Synchronisation avec CS2</h3>
         <p>Le fichier GSI permet à CS2 de transmettre le temps et le joueur observé à COPE.</p>
