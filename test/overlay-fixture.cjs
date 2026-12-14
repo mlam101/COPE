@@ -32,8 +32,11 @@ module.exports = function checkOverlay(check) {
         webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, '../src/main/preload.js') } });
       const wc = win.webContents;
       ipcMain.handle('state:get', () => ({ settings, analysis, sync, header: { meta: raw.meta, rounds: raw.rounds, players } }));
-      for (const channel of ['overlay:interactive', 'demo:seek', 'demo:goto', 'demo:step']) {
-        ipcMain.handle(channel, (_event, ...args) => { calls.push([channel, ...args]); return true; });
+      for (const channel of ['overlay:interactive', 'demo:seek', 'demo:goto', 'demo:watchDuel', 'demo:step']) {
+        ipcMain.handle(channel, (_event, ...args) => {
+          calls.push([channel, ...args]);
+          return channel === 'demo:watchDuel' ? { ok: true } : true;
+        });
       }
       ipcMain.handle('settings:set', (_e, patch) => {
         for (const [key, values] of Object.entries(patch.widgets)) Object.assign(settings.widgets[key], values);
