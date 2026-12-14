@@ -5,6 +5,7 @@
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
+    "predist": "node scripts/prepare-archive.cjs",
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
@@ -30,6 +31,7 @@
       ]
     },
     "fileOptions": {
+      "extraResources": [{ "from": "vendor/7zip", "to": "7zip", "filter": ["7z.exe", "7z.dll", "License.txt", "Sources.txt"] }],
       "files": [
         "src/**/*",
         "config/**/*",

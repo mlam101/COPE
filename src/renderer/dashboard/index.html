@@ -54,7 +54,7 @@
   </nav>
   <div class="status-line"><div class="statusbar" id="status" role="status"></div><button class="btn small" id="errorDetail" hidden>Détails</button><span id="timelineProgress" role="status" hidden></span></div>
 
-  <div id="workBar" hidden><span id="workStage"></span><progress id="workProgress"></progress><span id="workEta"></span></div>
+  <div id="workBar" hidden><span id="workStage"></span><progress id="workProgress"></progress><span id="workEta"></span><button class="btn small" id="cancelTransfer">Annuler</button></div>
 
   <section class="tab page" id="tab-home">
     <main id="empty" class="home">
@@ -62,8 +62,8 @@
         <div class="eyebrow">COUNTER-STRIKE 2</div>
         <h1>Revois tes duels.</h1>
         <p>Analyse tes déplacements et tes tirs, puis retrouve<br>chaque duel dans CS2 avec l’overlay de COPE.</p>
-        <div class="actions"><button class="btn primary" id="btnOpen2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Ouvrir une démo</button></div>
-        <div class="dropTypes">Ou dépose un fichier ici · DEM</div>
+        <div class="actions"><button class="btn primary" id="btnOpen2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Ouvrir une démo</button><button id="fromLink" class="btn">Importer un lien</button></div>
+        <div class="dropTypes">Ou dépose un fichier ici · DEM, ZIP, RAR, 7Z, BZ2</div>
         <svg class="trace" aria-hidden="true" viewBox="0 0 460 240">
           <defs>
             <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#828fa4" opacity=".27"/></pattern>
@@ -89,14 +89,20 @@
         <ul id="recentList"></ul><p id="noResults" hidden>Aucune démo ne correspond. <button class="link" id="resetSearch">Tout afficher</button></p>
       </section>
       <section id="guide"><h2>Premiers pas</h2>
-        <ol><li><b>Choisis un match</b>Ouvre une démo. L’analyse se fait sur ton PC.</li>
+        <ol><li><b>Choisis un match</b>Ouvre une démo ou son archive. L’analyse se fait sur ton PC.</li>
           <li><b>Sélectionne un joueur</b>Parcours ses duels et ses statistiques, même si CS2 est fermé.</li>
           <li><b>Regarde le replay</b>Ouvre Steam, ferme CS2, puis clique sur « Lancer CS2 en mode replay ».</li></ol>
       </section>
       <footer><button class="link" id="findDemo">Où trouver une démo ?</button><label class="chk"><input type="checkbox" id="resumeLast"> Rouvrir la dernière démo au démarrage</label></footer>
     </main>
   </section>
-  <div id="dropHint" hidden>Dépose une démo ici</div>
+  <div id="dropHint" hidden>Dépose une démo ou une archive ici</div>
+  <dialog id="linkDialog">
+    <form id="linkForm"><h2>Importer un lien</h2><p>Utilise un lien HTTPS direct vers une démo ou une archive publique (2 Go maximum). Les pages de match et les liens nécessitant une connexion ne sont pas pris en charge.</p>
+    <input required type="url" pattern="https://.+" id="address" placeholder="https://…" aria-label="Lien HTTPS" autocomplete="off">
+    <div class="dialog-actions"><button type="button" class="btn" data-close>Annuler</button><button class="btn primary">Télécharger</button></div></form>
+  </dialog>
+  <dialog id="entries"><h2>Choisis la démo à extraire</h2><div id="entryList"></div><button class="btn" data-close>Annuler</button></dialog>
   <dialog id="health"><h2>Diagnostic CS2</h2><div id="checks" role="status"></div>
     <div class="dialog-actions"><button id="again" class="btn">Vérifier à nouveau</button><button id="fix" class="btn">Réglages</button><button class="btn primary" data-close>Fermer</button></div>
   </dialog>
@@ -106,7 +112,7 @@
   <dialog id="help" aria-labelledby="helpTitle">
     <h2 id="helpTitle">Bien démarrer avec COPE</h2>
     <h3>Où trouver une démo ?</h3>
-    <p>Dans CS2, télécharge une partie depuis ton historique de matchs. Dans Steam, ouvre les fichiers locaux de CS2 puis le dossier <code>game › csgo › replays</code>.</p>
+    <p>Dans CS2, télécharge une partie depuis ton historique de matchs. Dans Steam, ouvre les fichiers locaux de CS2 puis le dossier <code>game › csgo › replays</code>. Tu peux aussi ouvrir directement une archive ZIP, RAR, 7Z ou BZ2.</p>
     <h3>Comment reprendre une analyse ?</h3>
     <p>Dans Accueil, clique sur une démo pour retrouver le dernier joueur consulté. L’étoile l’ajoute aux favoris. Garde le fichier à son emplacement pour pouvoir le rouvrir.</p>
     <h3>Comment voir l’overlay sous Windows ?</h3>
