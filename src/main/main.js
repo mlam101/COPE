@@ -1,10 +1,11 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
+const { ReplaySession } = require('./replay-session');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
@@ -92,6 +93,7 @@ let overlayEdit = false, restoringBookmark = false;
 const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
+let replay = null, replayLaunch = false, openingDemo = false;
 let gsi = null, netcon = null, fgWatch = null;
 
 // ----------------------------------------------------------------- worker
@@ -175,11 +177,19 @@ function broadcast(channel, payload) {
 }
 
 async function loadDemo(file) {
+  if (replayLaunch || openingDemo) return { ok:false, error:'Wait for the current operation to finish.' };
+  openingDemo = true;
+  try { return await importDemo(file); }
+  finally { openingDemo = false; }
+}
+
+async function importDemo(file) {
   broadcast('status', { busy: true, text: `Parsing ${path.basename(file)}…` });
   try {
     const importCamera = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
     const r = await ask({ type: 'load', file, waitForCamera: true, importCamera });
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
+    state.replayFile = path.resolve(file);
     state.importCamera = importCamera;
     state.loadId = r.loadId;
     state.preparation = null;
@@ -515,7 +525,7 @@ ipcMain.handle('demo:step', (_e, ticks) => {
 });
 ipcMain.handle('state:get', (_event, detailsOnly) => {
   const analysis = detailsOnly && state.analysis ? playerDetails.get(state.analysis.player.steamid) : state.analysis;
-  return { header: state.header, preparation: state.preparation, analysis: analysis || null, loading: state.loading, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg };
+  return { header: state.header, preparation: state.preparation, analysis: analysis || null, loading: state.loading, settings, sync: syncPayload(), overlayVisible: state.overlayWanted, overlayEdit, gsiCfg: state.gsiCfg, replay: replay && { phase: replay.phase } };
 });
 // every overlay box back to its default spot (or just one: key)
 ipcMain.handle('overlay:resetLayout', (_e, key) => {
@@ -528,6 +538,30 @@ ipcMain.handle('overlay:resetLayout', (_e, key) => {
 ipcMain.handle('settings:set', (_e, patch) => { settings = deepMerge(settings, patch); saveSettings(); broadcast('settings', settings); applyOverlayVisibility(); if (patch.followSpectated) followCamera(); else if (patch.followSpectated === false) updateImportCamera(null); return settings; });
 ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
+ipcMain.handle('replay:start', async event => {
+  if (!replay || event.sender !== dashboard?.webContents || event.senderFrame !== dashboard.webContents.mainFrame)
+    return { ok: false, error: 'Launch is available in COPE on Windows.' };
+  if (openingDemo || replayLaunch || restoringBookmark || playback.pending)
+    return { ok: false, error: 'Wait for the current operation to finish.' };
+  replayLaunch = true;
+  try {
+    const file = state.replayFile ?? null;
+    const result = await replay.start(file);
+    if (!result.ok) return result;
+    if (result.existing && file) {
+      const current = currentRecording(await netcon.readDemoPosition());
+      if (!current && !(state.gameMenu && Date.now() - state.gsiSeen < 3000))
+        return { ok: false, error: 'Wait for CS2 to show the menu or the demo.' };
+      if (file !== state.replayFile || !replay.session || !netcon.connected)
+        return { ok: false, error: 'The demo or session changed.' };
+      if (!current || path.win32.basename(current.file).toLowerCase() !== path.basename(file).toLowerCase()) {
+        if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: 'Could not open the demo.' };
+      }
+    }
+    toggleOverlay(true);
+    return { ok: true, saved: result.saved };
+  } finally { replayLaunch = false; }
+});
 // Bookmarks keep CS2's recording name as well as the local analysis path:
 // the game and COPE can open copies in different directories.
 const bookmarks = () => session.bookmarks || [];
@@ -671,14 +705,32 @@ app.whenReady().then(() => {
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
   netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
-  netcon.connect();
+  let reconnect = Promise.resolve(false);
+  if (process.platform === "win32") {
+    replay = new ReplaySession({
+      directory: app.getPath('userData'), safeStorage, netcon, defaultPort: settings.netconPort,
+      executable: () => {
+        const cfg = findCs2CfgDir();
+        return cfg && path.resolve(cfg, '../../bin/win64/cs2.exe');
+      },
+      notify: status => {
+        if (status.phase === 'idle' && state.overlayWanted) toggleOverlay(false);
+        if (dashboard && !dashboard.isDestroyed()) dashboard.webContents.send('replay:status', status);
+      },
+    });
+    reconnect = replay.restore().then(restored => {
+      if (restored) toggleOverlay(true);
+      else netcon.connect();
+      return restored;
+    });
+  } else netcon.connect();
   syncTimer = setInterval(() => {
     if (netcon.connected && state.header) playback.poll(state.header.meta.file);
     else pushSync();
   }, 250);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
   if (arg) dashboard.webContents.once('did-finish-load', () => loadDemo(path.resolve(arg)));
-  else dashboard.webContents.once('did-finish-load', () => restoreSession());
+  else dashboard.webContents.once('did-finish-load', async () => { await reconnect; await restoreSession(); });
 });
 // write any pending saved analysis before the worker goes away
 let flushed = false;
@@ -687,5 +739,5 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); replay?.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());
