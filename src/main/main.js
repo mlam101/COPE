@@ -3,12 +3,16 @@ const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell } = r
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
+const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
+
+const isWindows = process.platform === 'win32';
+if (isWindows) app.setAppUserModelId(taskbar.appId);
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
@@ -381,9 +385,20 @@ function stepDuel(dir) {
 // ----------------------------------------------------------------- windows
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'DuelLens',
+    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'COPE',
+    icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  if (isWindows) {
+    // Supply the pinning metadata before the first taskbar button appears.
+    dashboard.setAppDetails(taskbar.details({
+      packaged: app.isPackaged,
+      executable: process.execPath,
+      appPath: app.getAppPath(),
+      portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    }));
+    dashboard.show();
+  }
   restoreWindowPlayers(dashboard);
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));
   dashboard.on('closed', () => { dashboard = null; app.quit(); });

@@ -23,6 +23,9 @@
   "build": {
     "appId": "dev.duellens.app",
     "productName": "DuelLens",
+    "win": {
+      "icon": "src/main/cope.ico"
+    },
     "asar": {
       "unpack": [
         "node_modules/@laihoe/**",
