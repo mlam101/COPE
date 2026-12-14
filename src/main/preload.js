@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('api', {
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   playerReady: (generation) => ipcRenderer.send('player:ready', generation),
   playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),
+  radarOverview: key => ipcRenderer.invoke('radar:overview',key),
+  radarPositions: (key,player,id) => ipcRenderer.invoke('radar:positions',key,player,id),
   getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),

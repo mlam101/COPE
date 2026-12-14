@@ -137,6 +137,8 @@ ipcMain.on('player:cached', (event, loadId, steamid) => {
 function rememberDetails(details) {
   for (const analysis of details) playerDetails.set(analysis.player.steamid, analysis);
 }
+const radar = new (require('./radar-service').RadarService)();
+app.once('will-quit', () => radar.close());
 const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
@@ -182,6 +184,8 @@ async function loadDemo(file) {
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
     state.importCamera = importCamera;
     state.loadId = r.loadId;
+    state.radarFile = path.resolve(file);
+    r.header.radarKey = r.loadId;
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
@@ -509,6 +513,18 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   const now = clock.tick(Date.now()); if (now == null) return { ok: false };
   const t = Math.max(0, now + Number(ticks));
   return jumpTo(t, { preRoll: false, pauseAtTarget: true });
+});
+ipcMain.handle('radar:overview', (e, key) => {
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey) return null;
+  return radar.request({map:state.header.meta.map});
+});
+ipcMain.handle('radar:positions', (e, key, player, id) => {
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey ||
+      state.analysis?.player.steamid !== player || state.selected !== player) return null;
+  const duel = state.analysis.duels.find(d => d.id === id);
+  if (!duel) return null;
+  return radar.request({file:state.radarFile, start:Math.max(0,duel.startTick), end:duel.endTick,
+    players:state.header.players.map(({name,steamid})=>({name,steamid}))});
 });
 ipcMain.handle('state:get', (_event, detailsOnly) => {
   const analysis = detailsOnly && state.analysis ? playerDetails.get(state.analysis.player.steamid) : state.analysis;
