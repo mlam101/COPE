@@ -88,7 +88,7 @@ async function restoreSession() {
 
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
-let overlayEdit = false, restoringBookmark = false;
+let overlayEdit = false, restoringBookmark = false, watchingDuel = false;
 const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
@@ -233,6 +233,7 @@ async function startCameraPreparation(loadId, file) {
 }
 
 function followCamera() {
+  if (watchingDuel) return;
   const sid = cameraPlayer();
   if (choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
@@ -349,16 +350,16 @@ function pushSync() {
 function onGsi(data, at) {
   state.gsiSeen = at;
   state.gameMenu = !data.map && data.player?.activity === 'menu';
-  const sid = data.player?.steamid ? String(data.player.steamid) : null;
-  const changedSpectating = sid !== state.spectating;
-  state.spectating = sid;
+  state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
   state.cameraMap = data.map?.name;
-  if (changedSpectating && sid && !restoringBookmark && settings.followSpectated &&
-      state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
-  const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  clock.update(est ? est.tick : null, at);
+  // Console readbacks own the playhead during a seek. Let pushSync select
+  // the camera player through the same checks as a normal playback update.
+  if (!state.netcon && state.cameraMap === state.header.meta.map) {
+    const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
+    clock.update(est ? est.tick : null, at);
+  }
   pushSync();
 }
 
@@ -606,6 +607,35 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
   finally { restoringBookmark = false; pushSync(); }
 });
 ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
+ipcMain.handle('demo:watchDuel', async (_e, player, id, tick) => {
+  const analysis = state.analysis;
+  if (watchingDuel || restoringBookmark || playback?.pending || !playback?.previous || !netcon?.connected)
+    return { ok: false, error: 'Wait for CS2 to confirm playback.' };
+  if (state.loading || state.selected !== player || analysis?.player.steamid !== player ||
+      !analysis.duels.some(d => d.id === id && d.firstContactTick === tick))
+    return { ok: false, error: 'The selected player or duel changed.' };
+
+  // Ignore transient camera updates while CS2 loads the target round.
+  watchingDuel = true;
+  try {
+    const seek = await jumpTo(tick, { pauseAtTarget: clock.rate === 0 });
+    if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
+      return { ok: false, error: 'CS2 did not confirm the jump.' };
+    if (!netcon.spectate(analysis.player.name))
+      return { ok: false, error: 'Could not select the player in CS2.' };
+    // Let the camera catch up before Follow CS2 can switch the analysis.
+    const end = Date.now() + 1500;
+    while (settings.followSpectated && cameraPlayer() && cameraPlayer() !== player &&
+           Date.now() < end && !playback.pending && state.analysis === analysis)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    if (cameraPlayer() && cameraPlayer() !== player)
+      return { ok: false, error: 'CS2 switched to another player.' };
+    return seek;
+  } finally {
+    watchingDuel = false;
+    pushSync();
+  }
+});
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {
