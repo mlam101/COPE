@@ -10,32 +10,31 @@ const S = {
 };
 
 // ------------------------------------------------------------- top bar
-function showStatus(text, { busy = false, error = false } = {}) {
+function showStatus(text, { busy = false, error = false, detail = null } = {}) {
   const el = $('status');
   el.className = 'statusbar' + (busy ? ' busy' : '') + (error ? ' error' : '');
   el.textContent = text;
+  if (detail) $('diagnostic').querySelector('pre').textContent = detail;
+  $('errorDetail').hidden = !detail;
 }
 
-async function openDemo() {
-  showStatus('Choose a CS2 demo…', { busy: true });
+async function openDemo(file) {
+  if (opening) return;
+  setOpening(true);
   try {
-    const result = await api.openDemo();
-    if (result && result.error) showStatus(result.error, { error: true });
-    else if (result && result.canceled) showStatus('');
-  } catch (e) {
-    showStatus(e.message || String(e), { error: true });
-  }
+    showStatus(file ? 'Ouverture de la démo…' : 'Sélectionne un fichier .dem…', { busy: true });
+    reportOpen(await (file ? api.openDemoFile(file) : api.openDemo()));
+  } catch { showStatus('Ouverture impossible. Vérifie que le fichier est accessible.', { error: true }); }
+  finally { setOpening(false); }
 }
-async function openDemoFile(file) {
-  showStatus(`Opening ${file.name || 'demo'}…`, { busy: true });
-  try {
-    const result = await api.openDemoFile(file);
-    if (result && result.error) showStatus(result.error, { error: true });
-  } catch (e) {
-    showStatus(e.message || String(e), { error: true });
+function openDemoFile(file) {
+  if (!/\.dem$/i.test(file.name)) {
+    showStatus('Sélectionne une démo CS2 (.dem). Si le fichier est une archive, extrais-la d’abord.', { error: true });
+    return;
   }
+  openDemo(file);
 }
-$('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
+$('btnOpen').onclick = $('btnOpen2').onclick = () => openDemo();
 const replayButton = $('btnReplay');
 let replayPending = false, replayPhase = 'idle';
 function updateReplay(status) {
@@ -46,13 +45,13 @@ function updateReplay(status) {
   replayButton.hidden = false;
   replayButton.disabled = replayPending || ['checking', 'connecting', 'retry'].includes(replayPhase);
   replayButton.classList.toggle('connected', connected);
-  replayButton.querySelector('span').textContent = replayPending ? 'Starting CS2…' :
-    connected ? 'Replay connected · Open demo' :
-    replayPhase === 'idle' ? 'Launch CS2 in replay mode' : 'Connecting to CS2…';
+  replayButton.querySelector('span').textContent = replayPending ? 'Lancement de CS2…' :
+    connected ? 'Replay connecté · Ouvrir la démo' :
+    replayPhase === 'idle' ? 'Lancer CS2 en mode replay' : 'Connexion à CS2…';
   if (status.error) showStatus(status.error, { error: true });
   else if (replayPhase === 'idle' && ['connected', 'connecting', 'retry'].includes(previous))
-    showStatus('Replay session ended.');
-  else if (previous === 'retry' && connected) showStatus('Reconnected to CS2.');
+    showStatus('Session replay terminée.');
+  else if (previous === 'retry' && connected) showStatus('Connexion à CS2 rétablie.');
 }
 api.on('replay:status', updateReplay);
 replayButton.onclick = async () => {
@@ -62,20 +61,58 @@ replayButton.onclick = async () => {
   try {
     const result = await api.startReplay();
     if (!result.ok) showStatus(result.error, { error: true });
-    else if (result.saved === false) showStatus('Session started. Automatic reconnection after restart is unavailable.', { error: true });
-    else showStatus('Replay mode · Exit CS2 and restart from Steam before online play.');
-  } catch { showStatus('Could not start replay mode.', { error: true }); }
+    else if (result.saved === false) showStatus('Session ouverte, mais la reconnexion après fermeture est indisponible.', { error: true });
+    else showStatus('Mode replay · Ferme CS2 avant de le relancer depuis Steam pour jouer en ligne.');
+  } catch { showStatus('Impossible de lancer le mode replay.', { error: true }); }
   finally { replayPending = false; updateReplay({ phase: replayPhase }); }
 };
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
-$('playerSelect').onchange = async (e) => {
-  const sid = e.target.value;
-  if (followingPlayback()) await setFollow(false);
-  return api.selectPlayer(sid);
-};
+function updatePlayerPicker() {
+  const active = S.loading || S.analysis?.player;
+  const button = $('playerSelect');
+  button.value = active?.steamid || '';
+  $('playerName').textContent = active ? active.name || active.steamid : 'Choisir un joueur…';
+  button.firstElementChild.textContent = active?.name?.slice(0,1).toUpperCase() || '?';
+  for (const b of $('playerChoices').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.value === button.value));
+}
+$('playerMenu').addEventListener('keydown', e => {
+  const b=e.target.closest('button');
+  if (!b || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  const column=b.parentElement;
+  const row=Array.from(column.querySelectorAll('button')).indexOf(b);
+  if (e.key==='ArrowDown') b.nextElementSibling?.focus();
+  else if (e.key==='ArrowUp') b.previousElementSibling?.focus();
+  else {
+    const side=e.key==='ArrowRight' ? column.nextElementSibling : column.previousElementSibling;
+    if (side?.matches('.squad')) {
+      const buttons=side.querySelectorAll('button');
+      buttons[Math.min(row,buttons.length-1)]?.focus();
+    }
+  }
+});
+function fillPlayerMenu(header) {
+  $('playerMenu').hidePopover();
+  drawSquads($('playerChoices'),header,p => {
+    const b = document.createElement('button');
+    b.value = p.steamid;
+    b.append(node('span',p.name?.slice(0,1).toUpperCase() || '?','player-avatar'),node('b',p.name || p.steamid));
+    b.onclick = () => {
+      $('playerMenu').hidePopover();
+      $('playerSelect').focus();
+      showTab('player');
+      if (followingPlayback()) setFollow(false);
+      api.selectPlayer(p.steamid);
+    };
+    return b;
+  });
+  updatePlayerPicker();
+}
 function applyFollow(settings) {
   S.settings = settings;
+  window.Experience?.apply(settings);
+  $('resumeLast').checked = !!settings.resumeLast;
   $('followCs2').checked = $('optFollow').checked = !!settings.followSpectated;
   syncDuel();
 }
@@ -85,7 +122,7 @@ function setFollow(on) {
 }
 $('followCs2').onchange = e => setFollow(e.target.checked);
 
-function setOverlayBtn(on) { $('btnOverlay').textContent = on ? 'Hide overlay' : 'Show overlay'; $('btnOverlay').classList.toggle('on', !!on); }
+function setOverlayBtn(on) { $('btnOverlay').textContent = on ? 'Masquer l’overlay' : 'Afficher l’overlay'; $('btnOverlay').classList.toggle('on', !!on); }
 
 // drag & drop
 for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
@@ -94,22 +131,28 @@ document.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if
 
 // ------------------------------------------------------------- events from main
 api.on('status', (s) => {
-  const el = $('status');
-  el.className = 'statusbar' + (s.busy ? ' busy' : '') + (s.error ? ' error' : '');
-  el.textContent = s.error || s.text || '';
+  if (s.opening != null) setOpening(s.opening);
+  const text = (s.text || '').replace(/^Parsing /, 'Lecture de ').replace(/^Analyzing all players: /, 'Analyse des joueurs · ')
+    .replace(/^Analyzing duels for /, 'Analyse des duels de ').replace(/^Loading movement for /, 'Préparation de la courbe de ')
+    .replace(/^(\d+) duels for /, '$1 duels pour ').replace(/^Analyzed (\d+) players$/, '$1 joueurs analysés')
+    .replace(' rounds · ', ' manches · ').replace(' players · saved analysis', ' joueurs · analyse enregistrée').replace(' players', ' joueurs');
+  showStatus(s.error || text, { busy: s.busy, error: !!s.error, detail: s.detail });
 });
 function showPreparation(p) {
   const label = $('timelineProgress');
   label.hidden = !p;
   if (!p) return;
-  label.textContent = p.error ? 'Movement preparation interrupted' :
-    `Movement ready · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} failed` : '');
+  label.textContent = p.error ? 'Préparation des courbes interrompue' :
+    `Courbes prêtes · ${p.ready}/${p.total}` + (p.failed ? ` · ${p.failed} en échec` : '');
 }
 api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
 function setLoadingPlayer(p) {
   S.loading = p;
-  if (S.analysis) $('playerSelect').value = S.analysis.player.steamid;
+  updatePlayerPicker();
+  $('waiting').hidden = !p;
+  $('waiting').textContent = p ? 'Préparation des duels de ' + p.name + '…' : '';
+  $('roster').hidden = !!p || !!S.analysis;
   $('app').hidden = !!p;
 }
 api.on('player:loading', setLoadingPlayer);
@@ -121,15 +164,6 @@ api.on('sync', (s) => onSync(s));
 api.on('settings', applyFollow);
 api.on('overlay:visible', setOverlayBtn);
 
-// demos analyzed before (also in earlier sessions): one click, no re-analysis
-async function renderRecent() {
-  const r = await api.recentDemos();
-  const list = Array.isArray(r) ? r : [];
-  $('recent').hidden = !list.length;
-  $('recentList').innerHTML = list.map((r, i) => `<li><button class="link" data-i="${i}"><b>${F.esc(String(r.file).split(/[\\/]/).pop())}</b></button> <span class="dim">${F.esc(r.map || '')} · ${r.rounds} rounds · ${new Date(r.savedAt).toLocaleDateString()}</span></li>`).join('');
-  $('recentList').querySelectorAll('button[data-i]').forEach((b) => (b.onclick = () => api.openRecent(list[+b.dataset.i].file)));
-}
-renderRecent();
 
 api.getState(true).then((st) => {
   updateReplay(st.replay);
@@ -144,28 +178,30 @@ api.getState(true).then((st) => {
 });
 
 function onHeader(h) {
+  $('mode').hidden = false;
+  setOpening(false);
   showPreparation(null);
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
-  $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
-  const sel = $('playerSelect');
-  const teams = { 2: 'T side at start', 3: 'CT side at start' };
-  sel.innerHTML = '<option value="" disabled selected>Select a player…</option>' + [2, 3].map((t) => {
-    const ps = h.players.filter((p) => p.team === t);
-    return ps.length ? `<optgroup label="${teams[t]}">${ps.map((p) => `<option value="${F.esc(p.steamid)}">${F.esc(p.name)}</option>`).join('')}</optgroup>` : '';
-  }).join('') + h.players.filter((p) => p.team !== 2 && p.team !== 3).map((p) => `<option value="${F.esc(p.steamid)}">${F.esc(p.name)}</option>`).join('');
+  $('fileInfo').innerHTML = `<b>${F.esc(demoTitle(h.meta.file))}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} manches`;
+  fillPlayerMenu(h);
   $('playerPickWrap').hidden = false;
   $('btnOverlay').disabled = false;
-  $('empty').hidden = true; $('app').hidden = false;
+  document.body.classList.remove('no-demo');
+  document.querySelectorAll('#tabs [data-tab]').forEach(b => b.disabled = false);
+  $('app').hidden = false;
+  showRoster(h);
+  showTab('player');
   $('kpis').innerHTML = '<div class="kpi-empty">Select a player to analyze their duels.</div>';
   $('duelTable').querySelector('tbody').innerHTML = '';
   $('detail').innerHTML = '';
 }
 
 function onAnalysis(a) {
+  $('roster').hidden = $('waiting').hidden = true;
   S.loading = null; $('app').hidden = false; S.analysis = a;
-  $('playerSelect').value = a.player.steamid;
+  updatePlayerPicker();
   const weapons = [...new Set(a.duels.map((d) => d.weapon).filter(Boolean))];
-  $('fWeapon').innerHTML = '<option value="">All weapons</option>' + weapons.map((w) => `<option value="${w}">${F.weapon(w)}</option>`).join('');
+  $('fWeapon').innerHTML = '<option value="">Toutes les armes</option>' + weapons.map((w) => `<option value="${F.esc(w)}">${F.esc(F.weapon(w))}</option>`).join('');
   // a restored session brings back its weapon filter and chosen duel (session.js)
   const back = window.Session ? window.Session.forPlayer(a.player.steamid) : null;
   S.filters.weapon = back && weapons.includes(back.weapon) ? back.weapon : '';
@@ -181,20 +217,20 @@ function renderKpis() {
   const rules = typeof V !== 'undefined' ? V.rules : 'cope';
   const c = (s.cope && s.cope[rules]) || {};
   const tiles = [
-    { label: 'Duel win rate', value: F.pct(s.winRate), sub: `${s.won}W · ${s.lost}L · ${s.traded}T · ${s.unresolved} no kill`, hero: true },
-    { label: 'Duel accuracy', value: F.pct(s.accuracy), sub: `${s.hits}/${s.shots} shots hit` },
-    { label: 'Headshot %', value: F.pct(s.hsRate), sub: `${s.headshots} headshot hits` },
-    { label: 'Bullets fired running', value: F.pct(c.inaccuratePct), sub: `${F.pct(c.inaccurateHitPct)} of them hit (lucky)`, tip: 'Shots above 34% of max speed' },
-    { label: 'First bullet running', value: F.pct(c.firstShotInaccuratePct), sub: `fully stopped on ${F.pct(c.firstShotStoppedPct)}` },
-    { label: 'Opposite-key rate', value: F.pct(s.counterStrafeRate), sub: `avg 1st-shot speed ${F.num(c.firstShotSpeedAvg)} u/s` },
-    { label: 'Still before shot', value: F.ms(c.medianStillMs), sub: `median · 2 s avg ${F.num(c.avgSpeed2s)} u/s` },
-    { label: 'AD-AD strafing', value: F.pct(c.adadPct), sub: S.analysis.hasButtons ? `APM ${F.num(c.apmAvg)} in duels` : 'duels with 2+ reversals' },
-    { label: 'Median time to kill', value: F.ms(s.medianTimeToKillMs), sub: `first shot → kill · stop ${F.ms(s.medianStopTimeMs)}` },
-    { label: 'Shot first', value: F.pct(s.shotFirstRate), sub: `won ${F.pct(s.winRateWhenShotFirst)} of those` },
-    { label: 'Opening duels', value: `${s.openingWon}/${s.openingDuels}`, sub: 'won / taken' },
-    { label: 'Crosshair error', value: s.medianCrosshairErrorDeg != null ? s.medianCrosshairErrorDeg + '°' : '–', sub: 'median, first shot → enemy head' },
+    { label: 'Duels gagnés', value: F.pct(s.winRate), sub: `${s.won}W · ${s.lost}L · ${s.traded}T · ${s.unresolved} sans élim.`, hero: true },
+    { label: 'Précision en duel', value: F.pct(s.accuracy), sub: `${s.hits}/${s.shots} tirs au but` },
+    { label: 'Tirs à la tête', value: F.pct(s.hsRate), sub: `${s.headshots} impacts à la tête` },
+    { label: 'Tirs en mouvement', value: F.pct(c.inaccuratePct), sub: `${F.pct(c.inaccurateHitPct)} de ces tirs au but`, tip: 'Tirs au-dessus de 34 % de la vitesse maximale' },
+    { label: '1er tir en mouvement', value: F.pct(c.firstShotInaccuratePct), sub: `à l’arrêt sur ${F.pct(c.firstShotStoppedPct)}` },
+    { label: 'Touche opposée', value: F.pct(s.counterStrafeRate), sub: `1er tir moyen ${F.num(c.firstShotSpeedAvg)} u/s` },
+    { label: 'Sous le seuil', value: F.ms(c.medianStillMs), sub: `médiane · moy. 2 s ${F.num(c.avgSpeed2s)} u/s` },
+    { label: 'Alternances A-D', value: F.pct(c.adadPct), sub: S.analysis.hasButtons ? `APM ${F.num(c.apmAvg)} en duel` : 'duels avec 2 inversions' },
+    { label: 'Délai médian', value: F.ms(s.medianTimeToKillMs), sub: `1er tir → élim. · arrêt ${F.ms(s.medianStopTimeMs)}` },
+    { label: 'Premier à tirer', value: F.pct(s.shotFirstRate), sub: `${F.pct(s.winRateWhenShotFirst)} gagnés` },
+    { label: 'Duels d’ouverture', value: `${s.openingWon}/${s.openingDuels}`, sub: 'gagnés / disputés' },
+    { label: 'Écart de visée', value: s.medianCrosshairErrorDeg != null ? s.medianCrosshairErrorDeg + '°' : '–', sub: 'médiane au premier tir' },
   ];
-  $('kpis').innerHTML = `<div class="who"><div class="who-name">${F.esc(S.analysis.player.name)}</div><div class="who-sub">${s.duels} duels · ${s.totalShotsFired} gun shots in match</div></div>` +
+  $('kpis').innerHTML = `<div class="who"><div class="who-name">${F.esc(S.analysis.player.name)}</div><div class="who-sub">${s.duels} duels · ${s.totalShotsFired} tirs dans la partie</div></div>` +
     tiles.map((t) => `<div class="kpi${t.hero ? ' hero' : ''}"${t.tip ? ` title="${t.tip}"` : ''}><div class="kpi-label">${t.label}</div><div class="kpi-value">${t.value}</div><div class="kpi-sub">${t.sub}</div></div>`).join('');
 }
 
@@ -218,6 +254,11 @@ function filteredDuels() {
   });
 }
 
+function duelOutcome(outcome) {
+  const labels = { won: 'Gagné', lost: 'Perdu', traded: 'Échangé', unresolved: 'Sans élim.',
+    enemy_killed_by_other: 'Allié décisif', died_to_other: 'Autre adversaire' };
+  return { ...F.outcome(outcome), label: labels[outcome] || 'Autre' };
+}
 function renderDuelTable() {
   const { k, dir } = S.sort;
   const rows = filteredDuels().sort((a, b) => {
@@ -227,18 +268,18 @@ function renderDuelTable() {
   });
   document.querySelectorAll('#duelTable th').forEach((th) => th.classList.toggle('sorted', th.dataset.k === k));
   $('duelTable').querySelector('tbody').innerHTML = rows.map((d) => {
-    const o = F.outcome(d.outcome);
+    const o = duelOutcome(d.outcome);
     const pips = d.shots.slice(0, 12).map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
     return `<tr data-id="${d.id}" class="${S.selectedDuel === d.id ? 'sel' : ''}">
       <td class="dim">${d.id}</td><td>${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
-      <td class="name">${F.esc(d.enemyName)}</td><td>${F.weapon(d.weapon)}</td>
+      <td class="name">${F.esc(d.enemyName)}</td><td>${F.esc(F.weapon(d.weapon))}</td>
       <td><span class="badge ${o.cls}">${o.icon} ${o.label}</span></td>
       <td class="num"><span class="pips">${pips || '<span class="dim">–</span>'}</span></td>
       <td class="num">${F.pct(d.accuracy)}</td>
       <td class="num ${d.firstShotAccurate === false ? 'bad' : ''}">${F.num(d.firstShotSpeed)}</td>
       <td>${d.counterStrafe ? `<span class="mv ${d.counterStrafe}" title="${F.csLabel[d.counterStrafe]}">${F.csShort[d.counterStrafe]}</span>` : '<span class="dim">–</span>'}</td>
       <td class="num">${F.ms(d.timeToKillMs)}</td></tr>`;
-  }).join('') || '<tr><td colspan="10" class="dim center">No duels match these filters</td></tr>';
+  }).join('') || '<tr><td colspan="10" class="dim center">Aucun duel ne correspond à ces filtres.</td></tr>';
   $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => inspectDuel(+tr.dataset.id));
 }
 
@@ -251,33 +292,34 @@ function inspectDuel(id) {
 function selectDuel(id) {
   detailChart = null;
   S.selectedDuel = id;
+  window.Session?.rememberDuel(id);
   document.querySelectorAll('#duelTable tbody tr').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.id === id));
   const d = S.analysis && S.analysis.duels.find((x) => x.id === id);
   const el = $('detail');
-  if (!d) { el.innerHTML = '<div class="dim center pad">No duels found for this player.</div>'; return; }
-  const o = F.outcome(d.outcome);
+  if (!d) { el.innerHTML = '<div class="dim center pad">Aucun duel à afficher pour ce joueur.</div>'; return; }
+  const o = duelOutcome(d.outcome);
   const tr = S.analysis.tickrate;
   const metric = (label, value, cls = '') => `<div class="m"><span>${label}</span><b class="${cls}">${value}</b></div>`;
   el.innerHTML = `
     <div class="card-head">
-      <h2>Duel ${d.id} <span class="dim">· Round ${d.round}${d.roundTime != null ? ' · ' + F.clock(d.roundTime) + ' into round' : ''}</span></h2>
+      <h2>Duel ${d.id} <span class="dim">· Manche ${d.round}${d.roundTime != null ? ' · ' + F.clock(d.roundTime) + ' après le début' : ''}</span></h2>
       <div class="head-actions">
-        <button class="btn small" id="prevDuel" title="Previous duel">‹</button><button class="btn small" id="nextDuel" title="Next duel">›</button>
-        <button class="btn small primary" id="watch" title="Jump CS2 to this duel (needs -netconport)">▶ Watch in CS2</button>
+        <button class="btn small" id="prevDuel" title="Duel précédent">‹</button><button class="btn small" id="nextDuel" title="Duel suivant">›</button>
+        <button class="btn small primary" id="watch" title="Aller à ce duel dans la démo en cours">▶ Voir dans CS2</button>
       </div>
     </div>
     <div class="versus">
-      <div class="side me"><div class="nm">${F.esc(S.analysis.player.name)}</div><div class="wp">${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</div></div>
+      <div class="side me"><div class="nm">${F.esc(S.analysis.player.name)}</div><div class="wp">${F.esc(F.weapon(d.weapon))} · ${d.healthStart ?? '–'} HP</div></div>
       <div class="vs"><span class="badge ${o.cls} big">${o.icon} ${o.label}</span>${d.killFlags.length ? `<div class="flags">${d.killFlags.map(F.esc).join(' · ')}</div>` : ''}${d.tradedByName ? `<div class="flags">traded by ${F.esc(d.tradedByName)}</div>` : ''}</div>
-      <div class="side en"><div class="nm">${F.esc(d.enemyName)}</div><div class="wp">${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</div></div>
+      <div class="side en"><div class="nm">${F.esc(d.enemyName)}</div><div class="wp">${F.esc(F.weapon(d.enemyWeapon))} · ${d.enemyHealthStart ?? '–'} HP</div></div>
     </div>
     <div class="detail-grid">
       <div>
-        <div class="sub-head"><h3>Movement speed &amp; shots</h3>
-          <div class="legend"><span><i class="line"></i>Speed</span><span><i class="zone"></i>Accurate (≤34%)</span></div></div>
+        <div class="sub-head"><h3>Vitesse et tirs</h3>
+          <div class="legend"><span><i class="line"></i>Vitesse</span><span><i class="zone"></i>Sous le seuil (≤34 %)</span></div></div>
         <div id="dChart" class="chart-box"></div>
-<div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
-        <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>within speed limit</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within limit after a hit</span></div></div>
+<div id="dSeq" class="chart-box seq" title="Chaque tir est aligné avec son instant sur la courbe."></div>
+        <div class="seq-legend"><div class="legend"><b class="seq-title">Chronologie</b><span><i class="ring"></i>sous le seuil</span><span><i class="x"></i>en mouvement</span><span><i class="hit"></i>touché</span><span><i class="miss"></i>raté</span><span><i class="hs"></i>tête</span><span><i class="tag"></i>sous le seuil après un impact</span></div></div>
       </div>
       <div>
         <div class="sub-head"><h3>Positions</h3></div>
@@ -285,31 +327,31 @@ function selectDuel(id) {
       </div>
     </div>
     <div class="metrics">
-      ${metric('Shots / hits', `${d.shotsFired} / ${d.hits}${d.headshots ? ` (${d.headshots} HS)` : ''}`)}
-      ${metric('Accuracy', F.pct(d.accuracy))}
-      ${metric('Damage dealt / taken', `${d.damageDealt} / ${d.damageTaken}`)}
-      ${metric('Shot first', d.shotFirst ? 'Yes' : 'No', d.shotFirst ? 'ok' : '')}
-      ${metric('First shot', d.firstShotHit == null ? '–' : d.firstShotHit ? 'Hit' : 'Miss', d.firstShotHit ? 'ok' : 'bad')}
-      ${metric('Speed at 1st shot', d.firstShotSpeed != null ? `${d.firstShotSpeed} u/s` : '–', d.firstShotAccurate === false ? 'bad' : 'ok')}
-      ${metric('Movement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs}ms since last tick above limit)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
-      ${metric('Crosshair error', d.crosshairErrorDeg != null ? d.crosshairErrorDeg + '°' : '–')}
-      ${metric('Time to damage', F.ms(d.timeToDamageMs))}
-      ${metric('Time to kill', F.ms(d.timeToKillMs))}
-      ${metric('Enemy shots / hits', `${d.enemyShots} / ${d.enemyHits}`)}
+      ${metric('Tirs / impacts', `${d.shotsFired} / ${d.hits}${d.headshots ? ` (${d.headshots} HS)` : ''}`)}
+      ${metric('Précision', F.pct(d.accuracy))}
+      ${metric('Dégâts infligés / reçus', `${d.damageDealt} / ${d.damageTaken}`)}
+      ${metric('Premier à tirer', d.shotFirst ? 'Oui' : 'Non', d.shotFirst ? 'ok' : '')}
+      ${metric('Premier tir', d.firstShotHit == null ? '–' : d.firstShotHit ? 'Touché' : 'Raté', d.firstShotHit ? 'ok' : 'bad')}
+      ${metric('Vitesse du 1er tir', d.firstShotSpeed != null ? `${d.firstShotSpeed} u/s` : '–', d.firstShotAccurate === false ? 'bad' : 'ok')}
+      ${metric('Déplacement', d.counterStrafe ? F.csLabel[d.counterStrafe] + (d.stopTimeMs != null ? ` (${d.stopTimeMs} ms sous le seuil)` : '') : '–', d.counterStrafe === 'moving' ? 'bad' : '')}
+      ${metric('Écart de visée', d.crosshairErrorDeg != null ? d.crosshairErrorDeg + '°' : '–')}
+      ${metric('Délai avant dégâts', F.ms(d.timeToDamageMs))}
+      ${metric('Délai d’élimination', F.ms(d.timeToKillMs))}
+      ${metric('Tirs adverses / impacts', `${d.enemyShots} / ${d.enemyHits}`)}
       ${metric('Distance', d.distance != null ? d.distance + ' u' : '–')}
     </div>
-    <div class="sub-head"><h3>Shot log</h3></div>
+    <div class="sub-head"><h3>Détail des tirs</h3></div>
     <div class="table-wrap short"><table class="mini shots">
-      <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>State</th><th>Hitgroup</th><th class="num">Dmg</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Still for</th><th>Notes</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>État</th><th>Zone</th><th class="num">Dég.</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Sous le seuil</th><th>Notes</th><th></th></tr></thead>
       <tbody>${d.shots.map((s, i) => `<tr>
         <td class="dim">${i + 1}</td><td>${s.tick} <span class="dim">+${s.t.toFixed(2)}s</span></td>
         <td class="num">${F.num(s.speed)} <span class="dim">${s.overLimit == null ? '' : s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
-        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? 'UNKNOWN SPEED' : s.accurate ? '● WITHIN LIMIT' : '✕ ABOVE LIMIT'}</span></td>
+        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? 'VITESSE INCONNUE' : s.accurate ? '● SOUS LE SEUIL' : '✕ AU-DESSUS'}</span></td>
         <td><span class="res ${s.hit ? 'hit' : 'miss'}">${s.hit ? F.esc((s.hitgroups || []).join(', ') || 'hit') : 'miss'}</span>${s.otherHit ? ' <span class="dim" title="also hit another player">+other</span>' : ''}</td>
         <td class="num">${s.damage || ''}</td>
         <td class="num">${s.accurate && s.accurateForMs != null ? '+' + s.accurateForMs + ' ms' : '<span class="dim">–</span>'}</td>
         <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
-        <td><button class="link" data-tick="${s.tick}" title="Jump CS2 to this shot">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">No shots by this player in the duel</td></tr>'}</tbody>
+        <td><button class="link" data-tick="${s.tick}" title="Revoir ce tir dans CS2">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">Aucun tir de ce joueur pendant le duel</td></tr>'}</tbody>
     </table></div>`;
 
   const events = [];
@@ -323,7 +365,7 @@ function selectDuel(id) {
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
-  $('watch').onclick = () => api.gotoTick(d.firstContactTick); // main adds the pre-roll
+  $('watch').onclick = () => api.gotoTick(d.firstContactTick);
   const list = filteredDuels();
   const idx = list.findIndex((x) => x.id === d.id);
   $('prevDuel').onclick = () => list[idx - 1] && inspectDuel(list[idx - 1].id);
@@ -332,11 +374,11 @@ function selectDuel(id) {
 }
 window.addEventListener('resize', () => S.selectedDuel != null && !$('tab-player').hidden && selectDuel(S.selectedDuel));
 document.addEventListener('keydown', (e) => {
-  if (!S.analysis || $('tab-player').hidden || e.target.closest('input,select,dialog')) return;
+  if (!S.analysis || $('tab-player').hidden || e.target.closest('input,select,dialog,button,#playerMenu')) return;
   const list = filteredDuels(), idx = list.findIndex((x) => x.id === S.selectedDuel);
   if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); list[idx + 1] && inspectDuel(list[idx + 1].id); }
   if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); list[idx - 1] && inspectDuel(list[idx - 1].id); }
-  if (e.key === 'Enter') { const d = list[idx]; if (d) api.gotoTick(d.firstContactTick); }
+  if (e.key === 'Enter' && list[idx]) $('watch')?.click();
 });
 
 // ------------------------------------------------------------- bottom row
@@ -365,7 +407,7 @@ function renderRounds() {
 function renderWeapons() {
   const rows = S.analysis.summary.byWeapon;
   $('weaponTable').innerHTML = `<thead><tr><th>Weapon</th><th class="num">Shots</th><th class="num">Acc</th><th class="num">HS</th><th class="num">Accurate spd</th><th class="num">Avg spd</th></tr></thead><tbody>` +
-    rows.map((w) => `<tr><td>${F.weapon(w.weapon)}</td><td class="num">${w.shots}</td><td class="num">${F.pct(w.accuracy)}</td><td class="num">${w.headshots}</td><td class="num">${F.pct(w.accurateShotPct)}</td><td class="num">${F.num(w.avgSpeed)}</td></tr>`).join('') + '</tbody>';
+    rows.map((w) => `<tr><td>${F.esc(F.weapon(w.weapon))}</td><td class="num">${w.shots}</td><td class="num">${F.pct(w.accuracy)}</td><td class="num">${w.headshots}</td><td class="num">${F.pct(w.accurateShotPct)}</td><td class="num">${F.num(w.avgSpeed)}</td></tr>`).join('') + '</tbody>';
 }
 
 // ------------------------------------------------------------- sync / status pills
@@ -407,8 +449,12 @@ function onSync(s) {
   if (!s) return;
   syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
-  $('pillGsi').className = 'pill ' + (live ? 'on' : '');
-  $('pillGsi').textContent = live ? `GSI · ${s.rate === 0 ? 'paused' : s.rate + '×'}` : 'GSI';
+  const synced = s.anchorTick != null && (s.netcon || live);
+  const label = s.awaitingSeek ? 'Saut en cours…' : synced ? (s.rate === 0 ? 'En pause' : 'Lecture · ' + Number(s.rate.toFixed(3)) + '×') :
+    s.netcon ? 'En attente de la démo' : live ? 'CS2 détecté' : 'Analyse locale';
+  const localized = window.Locale?.translate(label) ?? label;
+  if ($('pillGsi').textContent !== localized) $('pillGsi').textContent = localized;
+  $('pillGsi').className = 'pill ' + (synced ? 'on' : '');
   $('pillNetcon').className = 'pill ' + (s.netcon ? 'on' : '');
 }
 setInterval(() => {
@@ -423,7 +469,7 @@ function openSettings() {
   $('optAutoHide').checked = s.autoHideOverlay !== false;
   $('optAutoGsi').checked = s.autoInstallGsi !== false;
   const g = S.gsiCfg;
-  $('gsiAuto').textContent = !g ? 'Automatic install is off.' : g.ok ? `Installed: ${g.file}` : g.error;
+  $('gsiAuto').textContent = !g ? 'Installation automatique désactivée.' : g.ok ? `Fichier installé · ${g.file}` : g.error;
   $('optPreRoll').value = s.preRollSec ?? 2;
   $('optScale').value = s.overlayScale ?? 1;
   $('optOpacity').value = s.overlayOpacity ?? 0.95;
@@ -433,7 +479,15 @@ function openSettings() {
 $('optFollow').onchange = e => setFollow(e.target.checked);
 $('optAutoHide').onchange = (e) => api.setSettings({ autoHideOverlay: e.target.checked });
 $('optAutoGsi').onchange = (e) => api.setSettings({ autoInstallGsi: e.target.checked });
-$('btnClearSaved').onclick = async () => { await api.clearSaved(); $('savedResult').textContent = 'Cleared.'; renderRecent(); };
+$('btnClearSaved').onclick = async () => {
+  if (!window.confirm(Experience.local('Effacer les analyses, les favoris et l’historique de COPE ? Les fichiers .dem et les signets seront conservés.',
+    'Clear analyses, favorites and history? Your .dem files and bookmarks will be kept.'))) return;
+  await api.clearSaved();
+  stars.clear();
+  localStorage.removeItem('cope.favorites');
+  $('savedResult').textContent = 'Historique effacé.';
+  renderRecent();
+};
 $('optPreRoll').onchange = (e) => api.setSettings({ preRollSec: +e.target.value });
 $('btnResetLayout').onclick = () => api.resetOverlayLayout();
 $('optScale').oninput = (e) => api.setSettings({ overlayScale: +e.target.value });
@@ -442,6 +496,6 @@ $('optSoftwareRendering').onchange = e => api.setSettings({ softwareRendering: e
 $('btnInstallGsi').onclick = async () => {
   const r = await api.installGsi();
   S.gsiCfg = r;
-  $('gsiResult').textContent = r.ok ? `Installed: ${r.file}. Restart CS2.` : r.error;
+  $('gsiResult').textContent = r.ok ? `Fichier installé · ${r.file}. Relance CS2.` : r.error;
 };
 $('btnExport').onclick = () => api.exportJson();

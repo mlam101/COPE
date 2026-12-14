@@ -51,7 +51,7 @@ require('./isolated-electron.cjs')(async () => {
     assert.equal(await overlay.executeJavaScript("O.analysis.player.name"), 'Charlie');
     if (hot) assert.deepEqual(await read('loadNames'), []);
     const [first, second] = saved['3'].duels;
-    await until(() => read("$('detail').textContent.includes('Next: #1')"));
+    await until(() => read("$('detail').textContent.match(/Next(:| duel) #1/)"));
     const seek = read(`api.gotoTick(${second.firstContactTick}, false, true)`);
     await until(() => read('S.sync.awaitingSeek'));
     gsi.emit('state', { map: { name: raw.meta.map, round: 0 }, player: { steamid: '3' },
@@ -69,7 +69,7 @@ require('./isolated-electron.cjs')(async () => {
     assert.deepEqual(await read('[S.analysis.player.name, S.selectedDuel]'), ['Charlie', second.id]);
     // A spectator without a matching player must not keep the old duel on screen.
     gsi.emit('state', { map: { name: raw.meta.map } }, Date.now());
-    await until(() => read("S.selectedDuel === null && $('detail').textContent.includes('Waiting for a player')"));
+    await until(() => read("S.selectedDuel === null && $('detail').textContent.match(/Waiting for a player|Select a player/)"));
     gsi.emit('state', { map: { name: raw.meta.map }, player: { steamid: '3' } }, Date.now());
     await until(() => read('S.selectedDuel === 2'));
     await read("document.querySelector('#duelTable tr[data-id=\"1\"]').click()");

@@ -3,7 +3,7 @@
 // The COPE views: tabs, all-players table, many-demo groups, spread lab.
 // Loaded after app.js (shares its top-level api, S, $, tip).
 const V = {
-  tab: 'player', rules: 'cope', // COPE rules on by default
+  tab: 'home', rules: 'cope', // COPE rules on by default
   allRows: null, allSort: { k: 'duels', dir: -1 },
   batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
   lab: { pct: 52, weapon: 'ak47', crouch: false },
@@ -12,8 +12,14 @@ const svgEl = Charts.el;
 
 // ------------------------------------------------------------- tabs + rules toggle
 function showTab(name) {
+  if (!S.header && ['player', 'all'].includes(name)) name = 'home';
+  document.body.classList.toggle('at-home', name === 'home');
+  if (name === 'home') renderRecent();
   V.tab = name;
-  document.querySelectorAll('#tabs button[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('#tabs button[data-tab]').forEach(b => {
+    b.classList.toggle('on', b.dataset.tab === name);
+    b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+  });
   document.querySelectorAll('section.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
   if (name === 'all' && !V.allRows && S.header && !V.allRunning) runAll();
   if (name === 'lab') renderLab();
@@ -70,19 +76,19 @@ async function runAll() {
   const token = V.allToken;
   V.allRunning = true;
   $('btnAllRun').disabled = true;
-  $('allHint').textContent = 'Analyzing every player…';
+  $('allHint').textContent = 'Analyse des joueurs…';
   const r = await api.analyzeAll();
   V.allRunning = false;
   $('btnAllRun').disabled = false;
   if (token !== V.allToken) { runAll(); return; } // a newer demo was loaded meanwhile
-  if (!r.ok) { $('allHint').textContent = r.error === 'No demo loaded' ? 'Load a demo first.' : r.error; return; }
+  if (!r.ok) { $('allHint').textContent = r.error === 'No demo loaded' ? 'Ouvre une démo pour commencer.' : r.error; return; }
   V.allRows = r.rows;
   renderAll();
 }
 function renderAll() {
   renderSpeedDist('all');
-  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? 'Analyzing every player…' : S.header ? 'Analyzing every player…' : 'Load a demo first.'; return; }
-  $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b>: rifles + Deagle, bullets in the 2 s before each kill' : 'all duels, all guns'} · click a row to open that player's duels`;
+  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? 'Analyse des joueurs…' : S.header ? 'Analyse des joueurs…' : 'Ouvre une démo pour commencer.'; return; }
+  $('allHint').innerHTML = `${V.allRows.length} joueurs · ${V.rules === 'cope' ? '<b>Règles COPE</b> · fusils et Deagle, tirs dans les 2 s précédant une élimination' : 'tous les duels et toutes les armes'} · clique sur une ligne pour voir les duels du joueur`;
   copeTable($('allTable'), V.allRows, V.allSort, {
     search: $('allSearch').value,
     onRow: (row) => { api.selectPlayer(row.steamid); showTab('player'); },
@@ -90,7 +96,7 @@ function renderAll() {
 }
 $('btnAllRun').onclick = () => { if (!V.allRunning) { V.allRows = null; runAll(); } };
 $('allSearch').oninput = renderAll;
-$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`duellens-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
+$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`COPE-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
 
 // ------------------------------------------------------------- many demos / groups
 const base = (p) => String(p).split(/[\\/]/).pop();
@@ -119,7 +125,7 @@ $('btnBatchRun').onclick = async () => {
   $('btnBatchCsv').disabled = false;
   renderBatch();
 };
-$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`duellens-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
+$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`COPE-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
 $('batchSearch').oninput = () => V.batch && renderBatchTable();
 
 const GROUP_METRICS = [

@@ -382,6 +382,7 @@ parentPort.on('message', async (msg) => {
     if (msg.type === 'load') {
       const t0 = Date.now();
       const next = openDemo(msg.file);
+      next.header.squads ??= require('./teams').readTeams(next);
       stopPreparation(current);
       current = next;
       reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
