@@ -259,4 +259,7 @@ function speedTimeline(buf, steamid, ...args) {
   return speedTimelines(buf, [steamid], ...args).get(steamid);
 }
 
-module.exports = { velocityBetween, loadDemo, buildRounds, speedTimeline, timelineRow, TIMELINE_EVERY, TICK_PROPS };
+module.exports = {
+  velocityBetween, loadDemo, buildRounds, movementColumns, speedTimeline, speedTimelines,
+  timelineRow, TIMELINE_EVERY, TICK_PROPS,
+};
