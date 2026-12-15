@@ -34,6 +34,8 @@ api.on('overlay:cycle', () => {
 
 // ------------------------------------------------------------------ layout
 function applySettings() {
+  window.Locale?.use(O.settings?.language);
+  document.body.classList.toggle('still', O.settings?.animate === false);
   const s = O.settings; if (!s) return;
   applyDensity();
   const root = $('root');

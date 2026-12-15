@@ -10,7 +10,14 @@ window.Session = (() => {
   const KEY = 'cope.ui.v1';
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { saved = {}; }
-  let duelBack = saved.duel || null; // used once, by the first analysis of that player
+  let positions = Array.isArray(saved.positions) ? saved.positions : [];
+  function rememberDuel(id) {
+    const key = S.header?.resumeKey;
+    if (!key || !S.analysis || id == null) return;
+    const entry = { key, steamid: S.analysis.player.steamid, id, weapon: S.filters.weapon };
+    positions = [entry, ...positions.filter(x => x.key !== key)].slice(0, 60);
+    saveSoon();
+  }
   const scroll = { ...(saved.scroll || {}) };
   const pending = { ...scroll };
 
@@ -27,7 +34,7 @@ window.Session = (() => {
       tab: V.tab, rules: V.rules, allSort: V.allSort, batchSort: V.batchSort,
       allSearch: $('allSearch').value, batchSearch: $('batchSearch').value,
       sd, lab: V.lab, filters: S.filters, sort: S.sort,
-      duel: S.analysis && S.selectedDuel != null ? { steamid: S.analysis.player.steamid, id: S.selectedDuel, weapon: S.filters.weapon } : duelBack,
+      positions,
       scroll,
     };
   }
@@ -75,7 +82,6 @@ window.Session = (() => {
     if (saved.sort) S.sort = saved.sort;
     if (S.analysis) { renderKpis(); renderDuelTable(); }
     renderAll();
-    if (saved.tab && document.getElementById('tab-' + saved.tab)) showTab(saved.tab);
     // Many demos: the list and its last results, saved by main
     api.getSession().then((s) => {
       if (s && Array.isArray(s.batchFiles) && s.batchFiles.length && !V.batchFiles.length) V.batchFiles = s.batchFiles;
@@ -88,16 +94,14 @@ window.Session = (() => {
 
   // which duel (and weapon filter) to reopen for this player, once
   function forPlayer(steamid) {
-    if (!duelBack || duelBack.steamid !== steamid) return null;
-    const r = { duel: duelBack.id, weapon: duelBack.weapon || '' };
-    duelBack = null;
-    return r;
+    const back = positions.find(item => item.key === S.header?.resumeKey && item.steamid === steamid);
+    return back ? { duel: back.id, weapon: back.weapon || '' } : null;
   }
 
   for (const ev of ['click', 'change', 'input']) document.addEventListener(ev, saveSoon, true);
   document.addEventListener('scroll', saveSoon, true);
   window.addEventListener('beforeunload', save);
   live = true;
-  return { ready: false, restore, save, forPlayer };
+  return { ready: false, restore, save, forPlayer, rememberDuel };
 })();
 window.Session.restore();

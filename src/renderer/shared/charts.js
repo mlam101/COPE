@@ -113,7 +113,8 @@
     // event lines (kill / death)
     for (const ev of opts.events || []) {
       el('line', { x1: x(ev.tick), x2: x(ev.tick), y1: m.t, y2: H - m.b, stroke: 'var(--ink-2)', 'stroke-width': 1, 'stroke-dasharray': '2 3' }, svg);
-      el('text', { x: x(ev.tick) + 4, y: m.t + 10, class: 'axis-label' }, svg).textContent = ev.label;
+      const nearEnd = x(ev.tick) > W - 74;
+      el('text', { x: x(ev.tick) + (nearEnd ? -4 : 4), y: m.t + 10, 'text-anchor': nearEnd ? 'end' : 'start', class: 'axis-label' }, svg).textContent = ev.label;
     }
     // speed line
     let d = '';

@@ -209,3 +209,6 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 .mouse-icon::after { content: ''; position: absolute; top: 7px; left: 0; right: 0; border-top: 1px solid currentColor; }
 
 .pb .pause-fallback { grid-area: 1 / 3; }
+
+body.still * { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
