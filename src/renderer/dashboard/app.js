@@ -241,6 +241,7 @@ function renderDuelTable() {
       <td class="num">${F.ms(d.timeToKillMs)}</td></tr>`;
   }).join('') || '<tr><td colspan="10" class="dim center">No duels match these filters</td></tr>';
   $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => inspectDuel(+tr.dataset.id));
+  if ($('duelGap')) syncDuel();
 }
 
 // ------------------------------------------------------------- duel detail
@@ -397,25 +398,132 @@ function followingPlayback() {
     (s.netcon || (s.gsiAge != null && s.gsiAge < 3000));
 }
 
-function syncDuel(force = false) {
-  if (!S.analysis || S.loading || !followingPlayback()) return false;
-  const { duels, tickrate, player } = S.analysis;
-  const { active, recent, next } = window.DemoSync.duelCardAt(duels, currentTick(), tickrate);
-  const duel = S.sync.noCameraTarget ? null : active || recent;
-  const id = duel?.id ?? null;
-  // A new player can have the same duel number as the previous one.
-  if (force || S.selectedDuel !== id) {
-    selectDuel(id);
-    $('duelTable').querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' });
+function gapNode(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+// Capture only shortcuts owned by the gap. Keep normal table navigation intact.
+document.addEventListener('keydown', e => {
+  if ($('tab-player').hidden || e.target.closest('input,select,dialog,button,#playerMenu')) return;
+  if ($('duelGap')) {
+    const previous = e.key === 'ArrowUp' || e.key === 'k';
+    if (previous || e.key === 'ArrowDown' || e.key === 'j' || e.key === 'Enter') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) $(previous ? 'prevDuel' : 'nextDuel')?.click();
+    }
+    return;
   }
-  if (!duel) {
-    const message = S.sync.noCameraTarget ? 'Waiting for a player in the CS2 camera' :
-      'Between duels · ' + player.name + (next ? ' · Next: #' + next.id + ' vs ' + next.enemyName : '');
-    if ($('detail').textContent !== message) $('detail').textContent = message;
+}, true);
+
+let jumpingToDuel = false;
+async function watchInGame(d, atContact = false) {
+  if (jumpingToDuel || S.loading || S.sync?.awaitingSeek || !S.analysis?.duels.includes(d)) return;
+  if (!S.sync?.netcon || S.sync.anchorTick == null) {
+    showStatus('Open the same recording in CS2, then select this duel.', { error: true });
+    $('btnSettings').focus();
+    return;
   }
-  return true;
+  jumpingToDuel = true;
+  updateGapButtons();
+  try {
+    const result = await api.watchDuel(S.analysis.player.steamid, d.id, d.firstContactTick, { atContact });
+    if (!result?.ok && S.analysis?.duels.includes(d))
+      showStatus(result?.error || 'Seek unavailable. Wait for the demo to sync.', { error: true });
+  } catch {
+    showStatus('Seek unavailable. Wait for the demo to sync.', { error: true });
+  } finally {
+    jumpingToDuel = false;
+    updateGapButtons();
+  }
 }
 
+function updateGapButtons() {
+  const panel = $('duelGap');
+  if (!panel) return;
+  const busy = jumpingToDuel || !!S.sync?.awaitingSeek;
+  panel.setAttribute('aria-busy', String(busy));
+  for (const button of panel.querySelectorAll('button[data-duel]'))
+    button.disabled = busy || !!S.loading;
+  panel.querySelector('.gap-status').textContent = busy ? 'Seeking…' : '';
+}
+
+function renderDuelGap(position, tick) {
+  const filtered = Object.values(S.filters).some(Boolean);
+  const { previous, next } = filtered
+    ? window.DemoSync.duelCardAt(filteredDuels(), tick, S.analysis.tickrate) : position;
+  const key = [S.analysis.player.steamid, previous?.id, next?.id, filtered].join('/');
+  // GSI can publish many times per second. Keep focus and pointer targets stable.
+  if ($('duelGap')?.dataset.key === key) return updateGapButtons();
+  const panel = gapNode('div');
+  panel.id = 'duelGap';
+  panel.dataset.key = key;
+  const heading = gapNode('div', null, 'card-head');
+  const title = gapNode('h2');
+  title.append(gapNode('span','Between duels'), ' · ', gapNode('span', S.analysis.player.name, 'nm'));
+  heading.append(title);
+  if (filtered) heading.append(gapNode('span','Filters active','hint'));
+  panel.append(heading);
+  const nav = gapNode('div', null, 'gap-nav');
+  function addTarget(d, forward) {
+    const button = gapNode('button', null, 'gap-target');
+    button.id = forward ? 'nextDuel' : 'prevDuel';
+    button.type = 'button';
+    nav.append(button);
+    if (!d) {
+      button.disabled = true;
+      button.textContent = forward ? 'No next duel' : 'No previous duel';
+      return;
+    }
+    button.dataset.duel = d.id;
+    button.title = 'Jump to first contact in CS2';
+    const direction = gapNode('span', null, 'gap-direction');
+    const arrow = gapNode('span',forward ? '→' : '←');
+    arrow.setAttribute('aria-hidden','true');
+    const label = gapNode('span',(forward ? 'Next duel #' : 'Previous duel #') + d.id);
+    direction.append(...(forward ? [label,arrow] : [arrow,label]));
+    const meta = gapNode('span', null, 'gap-meta');
+    meta.append(gapNode('span','Round'), ' ' + d.round + ' · ' + F.clock(d.firstContactTick / S.analysis.tickrate));
+    const outcome = F.outcome(d.outcome);
+    button.append(direction, gapNode('strong',d.enemyName,'nm'), meta,
+      gapNode('span',outcome.icon + ' ' + outcome.label,'badge ' + outcome.cls));
+    button.onclick = () => watchInGame(d, true);
+  }
+  if (previous || next) {
+    addTarget(previous, false);
+    addTarget(next, true);
+    panel.append(nav);
+  } else panel.append(gapNode('p',filtered ? 'No duels match these filters.' :
+    'No duels for this player.','dim'));
+  panel.append(gapNode('div',null,'gap-status'));
+  $('detail').replaceChildren(panel);
+  updateGapButtons();
+}
+
+function syncDuel(force = false, confirmedTick = null) {
+  if (!S.analysis || S.loading || (confirmedTick == null && !followingPlayback())) return false;
+  if (S.sync.noCameraTarget) {
+    if (S.selectedDuel != null) selectDuel(null);
+    const message = 'Waiting for a player in the CS2 camera';
+    if ($('detail').textContent !== message) $('detail').textContent = message;
+    return true;
+  }
+  const tick = confirmedTick ?? currentTick();
+  const position = window.DemoSync.duelCardAt(S.analysis.duels, tick, S.analysis.tickrate);
+  const id = (position.active || position.recent)?.id ?? null;
+  if (force || S.selectedDuel !== id) {
+    selectDuel(id);
+    const row = $('duelTable').querySelector('tr.sel');
+    if (row && row.offsetParent) {
+      const wrap = row.closest('.table-wrap');
+      const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+      if (r.top < w.top || r.bottom > w.bottom) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 2;
+    }
+  }
+  if (id == null) renderDuelGap(position, tick);
+  return true;
+}
 function onSync(s) {
   S.sync = s;
   if (!s) return;
