@@ -19,7 +19,7 @@ if (isWindows) app.setAppUserModelId(taskbar.appId);
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
-  softwareRendering: false, resumeLast: false, language:'en', theme:'midnight', fontScale:1, expert:false, animate:true,
+  softwareRendering: false, resumeLast: false, language:'en', theme:'midnight', fontScale:1, expert:false, animate:true, autoUpdate:true,
   widgets: {
     duel: { x: 24, y: 120, visible: false },
     playback: { x: null, y: null, visible: true }, // docks above the graph until moved

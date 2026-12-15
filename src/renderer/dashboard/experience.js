@@ -2,11 +2,11 @@
 /* global $, api, S, node, drawRecent, setOpening, reportOpen, showStatus, renderRecent, openSettings, opening */
 window.Experience = (() => {
   const local = (fr,en) => S.settings?.language === 'en' ? en : fr;
-  let previousLanguage;
+  let previousLanguage, updateInfo;
   function apply(settings) {
-    const {language = 'fr', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false} = settings;
+    const {language = 'fr', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false, autoUpdate = true} = settings;
     for (const [key,value] of Object.entries({theme,accent,fontScale,lang:language})) $(key).value = String(value);
-    for (const [key,value] of Object.entries({animate,expert})) $(key).checked = value;
+    for (const [key,value] of Object.entries({animate,expert,autoUpdate})) $(key).checked = value;
     document.body.dataset.theme = theme;
     document.body.dataset.accent = accent;
     document.body.classList.toggle('basic',!expert);
@@ -27,9 +27,10 @@ window.Experience = (() => {
       }
       if ($('health').open) diagnose();
       explain();
+      if (updateInfo) release(updateInfo);
     }
   }
-  for (const id of ['lang','theme','accent','fontScale','animate','expert']) {
+  for (const id of ['lang','theme','accent','fontScale','animate','expert','autoUpdate']) {
     $(id).onchange = e => api.setSettings({[id === 'lang' ? 'language' : id]:
       e.target.type === 'checkbox' ? e.target.checked : id === 'fontScale' ? +e.target.value : e.target.value});
   }
@@ -142,6 +143,27 @@ window.Experience = (() => {
   $('checkGame').onclick = () => { $('health').showModal(); diagnose(); };
   $('again').onclick = diagnose;
   $('fix').onclick = () => { $('health').close(); openSettings(); };
+  function release(info) {
+    updateInfo = info;
+    const phase = info.phase;
+    const text = {disabled:local('Vérification indisponible pour cette version locale ou portable.','Checks unavailable in this local or portable build.'),
+      checking:local('Vérification en cours…','Checking…'),idle:local('Vérification disponible.','Checks available.'),
+      current:local('À jour.','Up to date.'),error:local('Serveur inaccessible ou signature invalide.','Server unavailable or invalid signature.'),
+      ready:local('Mise à jour vérifiée.','Verified update ready.')};
+    $('releaseState').textContent = 'COPE ' + info.version + ' · ' + text[phase];
+    $('checkRelease').disabled = $('autoUpdate').disabled = ['disabled','checking'].includes(phase);
+    $('updateAvailable').hidden = $('applyRelease').hidden = phase !== 'ready';
+  }
+  $('checkRelease').onclick = async () => {
+    release({...updateInfo,phase:'checking'});
+    release(await api.checkUpdates());
+  };
+  $('viewUpdate').onclick = () => { openSettings(); $('releases').open = true; };
+  $('applyRelease').onclick = async () => {
+    if (!await api.applyUpdate()) $('releaseState').textContent = local('Installation annulée ou replay en cours.','Installation canceled or replay active.');
+  };
+  api.on('updates:status',release);
+  api.updateState?.().then(release);
   const tips = [
     ['Part des duels décidés que le joueur a gagnés. Un échange vaut une demi-victoire.','Share of decided duels won. Trades count as half a win.'],
     ['Tirs touchant cet adversaire divisés par les tirs du duel.','Shots that hit this opponent divided by duel shots.'],

@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status'];
+const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status'];
 
 CHANNELS.push('import:progress', 'import:choices');
 contextBridge.exposeInMainWorld('api', {
@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld('api', {
   cancelImport: () => ipcRenderer.invoke('import:cancel'),
   discover: () => ipcRenderer.invoke('library:discover'),
   diagnostics: () => ipcRenderer.invoke('connection:test'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  updateState: () => ipcRenderer.invoke('updates:state'),
+  applyUpdate: () => ipcRenderer.invoke('updates:apply'),
   startReplay: () => ipcRenderer.invoke('replay:start'),
   addBookmark: (name, rate) => ipcRenderer.invoke('bookmarks:add', name, rate),
   openBookmark: id => ipcRenderer.invoke('bookmarks:open', id),
