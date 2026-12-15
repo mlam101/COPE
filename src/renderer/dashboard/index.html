@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
   <title>COPE</title>
+  <link rel="stylesheet" href="radar.css">
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -27,6 +28,7 @@
     <button class="btn ghost icon" id="btnSettings" title="Setup & settings">⚙</button>
   </header>
   <nav class="tabs" id="tabs">
+    <button class="btn" id="btnReplay" type="button" hidden title="Local replay with -insecure and a temporary password. Restart CS2 normally before playing online."><span>Launch CS2 in replay mode</span></button>
     <button data-tab="player" class="on">Player duels</button>
     <button data-tab="all">All players</button>
     <button data-tab="batch">Many demos &amp; groups</button>
@@ -216,6 +218,8 @@
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
   <script src="../shared/player-selection.js"></script>
+  <script src="../../core/radar.js"></script>
+  <script src="radar.js"></script>
   <script src="app.js"></script>
   <script src="bookmarks.js"></script>
   <script src="views.js"></script>

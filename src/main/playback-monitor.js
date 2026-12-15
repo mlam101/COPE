@@ -34,9 +34,9 @@ class PlaybackMonitor {
       const event = /^(?:Ignoring CSVCMsg_UserCommands_t with no command data)*CGameRules - (paused|unpaused) on tick \d+(?:, pause duration was \d+ ticks?)?$/i.exec(line);
       if (!event || !this.file || this.pending || !this.client.connected) return;
       const paused = event[1].toLowerCase() === 'paused';
-      // A pause only interrupts the short resume window. Ordinary pauses
-      // still use the regular position checks.
-      if (paused && !this.resumeBase) return;
+      // Confirm a new pause immediately, and let it interrupt the short
+      // resume window.
+      if (paused && this.pauseHint && !this.resumeBase) return;
       if (!paused && (this.resumeBase || (!this.pauseHint && this.clock.rate !== 0))) return;
       // A quick pause/resume can happen entirely during a single console read.
       this.transportRevision++;
