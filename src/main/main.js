@@ -231,14 +231,14 @@ async function startCameraPreparation(loadId, file) {
   }
   if (state.loadId !== loadId) return;
   choosingFirstPlayer = false;
-  if (id) selectPlayer(id, true);
+  if (id && !restoringBookmark) selectPlayer(id, true);
   worker.postMessage({ type: 'firstPlayer', loadId, steamid: id });
   if (!id) followCamera();
 }
 
 function followCamera() {
   const sid = cameraPlayer();
-  if (choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (restoringBookmark || choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
   selectPlayer(sid, true);
 }
@@ -339,9 +339,12 @@ async function selectPlayer(steamid, fromCamera = false) {
 
 // ------------------------------------------------------------------- sync
 function syncPayload() {
+  const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
-    gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
+    noCameraTarget: !!(settings.followSpectated && state.header && state.cameraMap === state.header.meta.map &&
+      gsiAge != null && gsiAge < 3000 && !state.header.players.some(p => p.steamid === state.spectating)),
+    gsiAge, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
 let syncTimer = null, playback = null;
@@ -353,16 +356,16 @@ function pushSync() {
 function onGsi(data, at) {
   state.gsiSeen = at;
   state.gameMenu = !data.map && data.player?.activity === 'menu';
-  const sid = data.player?.steamid ? String(data.player.steamid) : null;
-  const changedSpectating = sid !== state.spectating;
-  state.spectating = sid;
+  state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
   state.cameraMap = data.map?.name;
-  if (changedSpectating && sid && !restoringBookmark && settings.followSpectated &&
-      state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
-  const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  clock.update(est ? est.tick : null, at);
+  // Console readbacks own the playhead during a seek. Let pushSync select
+  // the camera player through the same checks as a normal playback update.
+  if (!state.netcon && state.cameraMap === state.header.meta.map) {
+    const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
+    clock.update(est ? est.tick : null, at);
+  }
   pushSync();
 }
 
