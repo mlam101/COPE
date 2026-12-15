@@ -152,17 +152,18 @@
       const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
       hit.addEventListener('mousemove', (e) => {
         const r = svg.getBoundingClientRect();
-        const tick = t0 + ((e.clientX - r.left - m.l) / (W - m.l - m.r)) * (t1 - t0);
+        const tick = t0 + (((e.clientX - r.left) * W / r.width - m.l) / (W - m.l - m.r)) * (t1 - t0);
         let p = trace[0];
         for (const q of trace) if (Math.abs(q.tick - tick) < Math.abs(p.tick - tick)) p = q;
         const shot = (opts.shots || []).find((s) => Math.abs(s.tick - p.tick) <= 2);
         cross.setAttribute('x1', x(p.tick)); cross.setAttribute('x2', x(p.tick)); cross.setAttribute('visibility', 'visible');
+        opts.onPreview?.(p.tick);
         opts.tooltip.show(e, tooltipHtml(p, shot, (p.tick - zero) / tr));
       });
-      hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); opts.tooltip.hide(); });
+      hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); opts.onPreview?.(null); opts.tooltip.hide(); });
       if (opts.onClick) hit.addEventListener('click', (e) => {
         const r = svg.getBoundingClientRect();
-        opts.onClick(Math.round(t0 + ((e.clientX - r.left - m.l) / (W - m.l - m.r)) * (t1 - t0)));
+        opts.onClick(Math.round(t0 + (((e.clientX - r.left) * W / r.width - m.l) / (W - m.l - m.r)) * (t1 - t0)));
       });
     }
     return { svg, x, width: W, setPlayhead };

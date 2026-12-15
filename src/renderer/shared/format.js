@@ -25,5 +25,7 @@
   const clock = (sec) => { if (sec == null) return '–'; const s = Math.max(0, sec); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
   const csLabel = { 'counter-strafed': 'Opposite key detected', 'braked-mixed': 'Opposite key + hit during braking', 'braked-hit': 'Slowed after a hit', braked: 'Braked without an observed opposite press', 'braked-no-input': 'Braked · inputs unavailable', stationary: 'Within the movement limit', moving: 'Shot while moving' };
   const csShort = { 'counter-strafed': 'Opposite key', 'braked-mixed': 'Key + hit', 'braked-hit': 'After hit', braked: 'Braked', 'braked-no-input': 'No inputs', stationary: 'In limit', moving: 'Moving' };
-  window.F = { esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
+  // Backward-compatible with sync samples recorded before displayRate existed.
+  const playbackRate = s => s.rate === 0 ? 0 : s.displayRate ?? +s.rate.toFixed(3);
+  window.F = { playbackRate, esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
 })();

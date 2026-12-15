@@ -24,7 +24,7 @@ module.exports = function checkOverlay(check) {
       const frames = tickSource(ticks, ['1']);
       analysis.timeline = ticks.map(t => timelineRow(t, frames.get(t)?.get('1')));
       const sync = { anchorTick: tick, anchorTime: Date.now(), rate: 0, netcon: true, gsiAge: 0 };
-      const settings = { widgets: Object.fromEntries(['chip', 'keys', 'speed', 'duel', 'summary'].map(k => [k, { visible: true, x: null, y: null }])) };
+      const settings = { widgets: Object.fromEntries(['chip', 'keys', 'speed', 'duel', 'summary', 'playback'].map(k => [k, { visible: true, x: null, y: null }])) };
       settings.widgets.duel = { visible: true, x: 24, y: 80 };
       settings.widgets.summary.y = 80;
       const calls = [];
@@ -32,8 +32,11 @@ module.exports = function checkOverlay(check) {
         webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, '../src/main/preload.js') } });
       const wc = win.webContents;
       ipcMain.handle('state:get', () => ({ settings, analysis, sync, header: { meta: raw.meta, rounds: raw.rounds, players } }));
-      for (const channel of ['overlay:interactive', 'demo:seek', 'demo:goto', 'demo:step']) {
-        ipcMain.handle(channel, (_event, ...args) => { calls.push([channel, ...args]); return true; });
+      for (const channel of ['overlay:interactive', 'demo:seek', 'demo:goto', 'demo:watchDuel', 'demo:step']) {
+        ipcMain.handle(channel, (_event, ...args) => {
+          calls.push([channel, ...args]);
+          return channel === 'demo:watchDuel' ? { ok: true } : true;
+        });
       }
       ipcMain.handle('settings:set', (_e, patch) => {
         for (const [key, values] of Object.entries(patch.widgets)) Object.assign(settings.widgets[key], values);

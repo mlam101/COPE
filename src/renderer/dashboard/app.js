@@ -28,8 +28,8 @@ async function openDemo(file) {
   finally { setOpening(false); }
 }
 function openDemoFile(file) {
-  if (!/\.dem$/i.test(file.name)) {
-    showStatus('Sélectionne une démo CS2 (.dem). Si le fichier est une archive, extrais-la d’abord.', { error: true });
+  if (!/\.(dem|zip|7z|rar|bz2)$/i.test(file.name)) {
+    showStatus('Ouvre une démo .dem ou une archive ZIP, RAR, 7Z ou BZ2.', { error: true });
     return;
   }
   openDemo(file);
@@ -181,6 +181,7 @@ function onHeader(h) {
   $('mode').hidden = false;
   setOpening(false);
   showPreparation(null);
+  window.DuelRadar.reset();
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(demoTitle(h.meta.file))}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} manches`;
   fillPlayerMenu(h);
@@ -281,6 +282,7 @@ function renderDuelTable() {
       <td class="num">${F.ms(d.timeToKillMs)}</td></tr>`;
   }).join('') || '<tr><td colspan="10" class="dim center">Aucun duel ne correspond à ces filtres.</td></tr>';
   $('duelTable').querySelectorAll('tbody tr[data-id]').forEach((tr) => tr.onclick = () => inspectDuel(+tr.dataset.id));
+  if ($('duelGap')) syncDuel();
 }
 
 // ------------------------------------------------------------- duel detail
@@ -290,6 +292,7 @@ function inspectDuel(id) {
   selectDuel(id);
 }
 function selectDuel(id) {
+  window.DuelRadar.clear();
   detailChart = null;
   S.selectedDuel = id;
   window.Session?.rememberDuel(id);
@@ -321,9 +324,20 @@ function selectDuel(id) {
 <div id="dSeq" class="chart-box seq" title="Chaque tir est aligné avec son instant sur la courbe."></div>
         <div class="seq-legend"><div class="legend"><b class="seq-title">Chronologie</b><span><i class="ring"></i>sous le seuil</span><span><i class="x"></i>en mouvement</span><span><i class="hit"></i>touché</span><span><i class="miss"></i>raté</span><span><i class="hs"></i>tête</span><span><i class="tag"></i>sous le seuil après un impact</span></div></div>
       </div>
-      <div>
-        <div class="sub-head"><h3>Positions</h3></div>
-        <div id="dTrails" class="chart-box"></div>
+      <div class="radar-panel" id="duelRadar">
+        <div class="sub-head"><h3>Positions</h3>
+          <label class="chk" title="Show other living players. Arrows mark players on another floor."><input type="checkbox" disabled> Other players</label>
+        </div>
+        <div id="dTrails" class="chart-box radar-box" title="Scroll to zoom, drag to pan, double-click for the full map"></div>
+        <div class="radar-status dim">Loading map…</div>
+        <div class="radar-controls" hidden>
+          <button data-action="duel" title="Center on duel">Duel</button>
+          <button data-action="map" title="Show full map">Map</button>
+          <select aria-label="Floor" title="Follow or select a floor" hidden><option value="auto">Auto</option><option value="upper">Upper</option><option value="lower">Lower</option></select>
+          <button data-action="out" title="Zoom out">−</button>
+          <button data-action="in" title="Zoom in">+</button>
+          <button data-action="expand" title="Expand or shrink map" aria-pressed="false">⛶</button>
+        </div>
       </div>
     </div>
     <div class="metrics">
@@ -358,10 +372,11 @@ function selectDuel(id) {
   if (d.killTick) events.push({ tick: d.killTick, label: 'kill' });
   if (d.deathTick) events.push({ tick: d.deathTick, label: 'death' });
   const draw = () => {
+    const radar = window.DuelRadar.mount($('duelRadar'), d, S.analysis.player, S.header.radarKey);
     detailChart = Charts.speedChart($('dChart'), { trace: d.speedTrace, shots: d.shots, tickrate: tr, zeroTick: d.firstContactTick, height: 230, events, tooltip: tip,
       playhead: currentTick() != null && currentTick() >= d.startTick && currentTick() <= d.endTick ? currentTick() : null,
+      onPreview: (tick) => radar.preview(tick),
       onClick: (tick) => api.gotoTick(tick, false) });
-    Charts.trails($('dTrails'), d, { height: 230, meName: S.analysis.player.name });
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
@@ -425,28 +440,137 @@ function followingPlayback() {
     (s.netcon || (s.gsiAge != null && s.gsiAge < 3000));
 }
 
-function syncDuel(force = false) {
-  if (!S.analysis || S.loading || !followingPlayback()) return false;
-  const { duels, tickrate, player } = S.analysis;
-  const { active, recent, next } = window.DemoSync.duelCardAt(duels, currentTick(), tickrate);
-  const duel = S.sync.noCameraTarget ? null : active || recent;
-  const id = duel?.id ?? null;
-  // A new player can have the same duel number as the previous one.
-  if (force || S.selectedDuel !== id) {
-    selectDuel(id);
-    $('duelTable').querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' });
+function gapNode(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+// Capture only shortcuts owned by the gap. Keep normal table navigation intact.
+document.addEventListener('keydown', e => {
+  if ($('tab-player').hidden || e.target.closest('input,select,dialog,button,#playerMenu')) return;
+  if ($('duelGap')) {
+    const previous = e.key === 'ArrowUp' || e.key === 'k';
+    if (previous || e.key === 'ArrowDown' || e.key === 'j' || e.key === 'Enter') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) $(previous ? 'prevDuel' : 'nextDuel')?.click();
+    }
+    return;
   }
-  if (!duel) {
-    const message = S.sync.noCameraTarget ? 'Waiting for a player in the CS2 camera' :
-      'Between duels · ' + player.name + (next ? ' · Next: #' + next.id + ' vs ' + next.enemyName : '');
-    if ($('detail').textContent !== message) $('detail').textContent = message;
+}, true);
+
+let jumpingToDuel = false;
+async function watchInGame(d, atContact = false) {
+  if (jumpingToDuel || S.loading || S.sync?.awaitingSeek || !S.analysis?.duels.includes(d)) return;
+  if (!S.sync?.netcon || S.sync.anchorTick == null) {
+    showStatus('Open the same recording in CS2, then select this duel.', { error: true });
+    $('btnSettings').focus();
+    return;
   }
-  return true;
+  jumpingToDuel = true;
+  updateGapButtons();
+  try {
+    const result = await api.watchDuel(S.analysis.player.steamid, d.id, d.firstContactTick, { atContact });
+    if (!result?.ok && S.analysis?.duels.includes(d))
+      showStatus(result?.error || 'Seek unavailable. Wait for the demo to sync.', { error: true });
+  } catch {
+    showStatus('Seek unavailable. Wait for the demo to sync.', { error: true });
+  } finally {
+    jumpingToDuel = false;
+    updateGapButtons();
+  }
 }
 
+function updateGapButtons() {
+  const panel = $('duelGap');
+  if (!panel) return;
+  const busy = jumpingToDuel || !!S.sync?.awaitingSeek;
+  panel.setAttribute('aria-busy', String(busy));
+  for (const button of panel.querySelectorAll('button[data-duel]'))
+    button.disabled = busy || !!S.loading;
+  panel.querySelector('.gap-status').textContent = busy ? 'Seeking…' : '';
+}
+
+function renderDuelGap(position, tick) {
+  const filtered = Object.values(S.filters).some(Boolean);
+  const { previous, next } = filtered
+    ? window.DemoSync.duelCardAt(filteredDuels(), tick, S.analysis.tickrate) : position;
+  const key = [S.analysis.player.steamid, previous?.id, next?.id, filtered].join('/');
+  // GSI can publish many times per second. Keep focus and pointer targets stable.
+  if ($('duelGap')?.dataset.key === key) return updateGapButtons();
+  const panel = gapNode('div');
+  panel.id = 'duelGap';
+  panel.dataset.key = key;
+  const heading = gapNode('div', null, 'card-head');
+  const title = gapNode('h2');
+  title.append(gapNode('span','Between duels'), ' · ', gapNode('span', S.analysis.player.name, 'nm'));
+  heading.append(title);
+  if (filtered) heading.append(gapNode('span','Filters active','hint'));
+  panel.append(heading);
+  const nav = gapNode('div', null, 'gap-nav');
+  function addTarget(d, forward) {
+    const button = gapNode('button', null, 'gap-target');
+    button.id = forward ? 'nextDuel' : 'prevDuel';
+    button.type = 'button';
+    nav.append(button);
+    if (!d) {
+      button.disabled = true;
+      button.textContent = forward ? 'No next duel' : 'No previous duel';
+      return;
+    }
+    button.dataset.duel = d.id;
+    button.title = 'Jump to first contact in CS2';
+    const direction = gapNode('span', null, 'gap-direction');
+    const arrow = gapNode('span',forward ? '→' : '←');
+    arrow.setAttribute('aria-hidden','true');
+    const label = gapNode('span',(forward ? 'Next duel #' : 'Previous duel #') + d.id);
+    direction.append(...(forward ? [label,arrow] : [arrow,label]));
+    const meta = gapNode('span', null, 'gap-meta');
+    meta.append(gapNode('span','Round'), ' ' + d.round + ' · ' + F.clock(d.firstContactTick / S.analysis.tickrate));
+    const outcome = F.outcome(d.outcome);
+    button.append(direction, gapNode('strong',d.enemyName,'nm'), meta,
+      gapNode('span',outcome.icon + ' ' + outcome.label,'badge ' + outcome.cls));
+    button.onclick = () => watchInGame(d, true);
+  }
+  if (previous || next) {
+    addTarget(previous, false);
+    addTarget(next, true);
+    panel.append(nav);
+  } else panel.append(gapNode('p',filtered ? 'No duels match these filters.' :
+    'No duels for this player.','dim'));
+  panel.append(gapNode('div',null,'gap-status'));
+  $('detail').replaceChildren(panel);
+  updateGapButtons();
+}
+
+function syncDuel(force = false, confirmedTick = null) {
+  if (!S.analysis || S.loading || (confirmedTick == null && !followingPlayback())) return false;
+  if (S.sync.noCameraTarget) {
+    if (S.selectedDuel != null) selectDuel(null);
+    const message = 'Waiting for a player in the CS2 camera';
+    if ($('detail').textContent !== message) $('detail').textContent = message;
+    return true;
+  }
+  const tick = confirmedTick ?? currentTick();
+  const position = window.DemoSync.duelCardAt(S.analysis.duels, tick, S.analysis.tickrate);
+  const id = (position.active || position.recent)?.id ?? null;
+  if (force || S.selectedDuel !== id) {
+    selectDuel(id);
+    const row = $('duelTable').querySelector('tr.sel');
+    if (row && row.offsetParent) {
+      const wrap = row.closest('.table-wrap');
+      const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+      if (r.top < w.top || r.bottom > w.bottom) wrap.scrollTop += r.top - w.top - wrap.clientHeight / 2;
+    }
+  }
+  if (id == null) renderDuelGap(position, tick);
+  return true;
+}
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  // Use a display-only copy for the badges below.
+  s = { ...s, rate: F.playbackRate(s) };
   syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   const synced = s.anchorTick != null && (s.netcon || live);

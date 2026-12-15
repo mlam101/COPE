@@ -45,6 +45,30 @@ window.Experience = (() => {
     } finally { $('rescan').disabled = false; }
   };
   document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
+  $('fromLink').onclick = () => { if (!opening) $('linkDialog').showModal(); };
+  $('linkForm').onsubmit = async e => {
+    e.preventDefault();
+    if (opening) return;
+    const url = $('address').value.trim();
+    $('address').value = '';
+    $('linkDialog').close();
+    setOpening(true);
+    try { reportOpen(await api.downloadDemo(url)); }
+    catch { showStatus(local('Téléchargement interrompu.','Download interrupted.'),{error:true}); }
+    finally { setOpening(false); }
+  };
+  let choosing = false;
+  $('entries').onclose = () => { if (choosing) api.chooseEntry(-1); choosing = false; };
+  api.on('import:choices', choices => {
+    choosing = true;
+    $('entryList').replaceChildren(...choices.map((item,index) => {
+      const button = node('button', item.name + ' · ' + (item.size/1048576).toFixed(1) + ' Mo','btn');
+      button.onclick = () => { choosing = false; api.chooseEntry(index); $('entries').close(); };
+      return button;
+    }));
+    $('entries').showModal();
+  });
+  // Estimate the current stage from observed throughput only. Parsing has no measurable total.
   let progress, started, first, warm;
   function work(value) {
     if (value?.stage !== progress?.stage || value?.done < progress?.done) {
@@ -55,6 +79,7 @@ window.Experience = (() => {
     $('workBar').hidden = !value;
     if (!value) return;
     const {stage,done,total} = value;
+    $('cancelTransfer').hidden = !['extract','download'].includes(stage);
     const text = {extract:local('Extraction','Extracting'),download:local('Téléchargement','Downloading'),
       parse:local('Lecture du match','Reading match'),curves:local('Courbes des joueurs','Player timelines')}[stage];
     const elapsed = (Date.now()-started)/1000;
@@ -73,6 +98,11 @@ window.Experience = (() => {
     $('workEta').textContent = eta ? local('Encore ≈ ','About ') + eta + ' s' : Math.floor(elapsed) + ' s';
   }
   setInterval(()=>{ if (progress) work(progress); },1000);
+  $('cancelTransfer').onclick = () => api.cancelImport();
+  api.on('import:progress',e => {
+    if (!e && progress?.stage === 'parse') return;
+    work(e);
+  });
   api.on('status',e => {
     if (e.opening) work({stage:'parse',done:0,total:0});
     if (e.opening === false) work(null);

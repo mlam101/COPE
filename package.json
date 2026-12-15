@@ -5,11 +5,12 @@
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
+    "predist": "node scripts/prepare-archive.cjs",
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
     "preview": "node scripts/preview.js",
-    "dist": "electron-builder --win portable",
+    "dist": "electron-builder --win nsis portable --x64 --publish never",
     "smoke": "node scripts/smoke-electron.js"
   },
   "dependencies": {
@@ -22,7 +23,20 @@
   },
   "build": {
     "appId": "dev.duellens.app",
-    "productName": "DuelLens",
+    "productName": "COPE",
+    "publish": null,
+    "updateManifest": false,
+    "nsis": {
+      "artifactName": "COPE-Installation-${version}-x64.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "COPE"
+    },
+    "portable": {
+      "artifactName": "COPE-Portable-${version}-x64.exe"
+    },
     "asar": {
       "unpack": [
         "node_modules/@laihoe/**",
@@ -30,6 +44,7 @@
       ]
     },
     "fileOptions": {
+      "extraResources": [{ "from": "vendor/7zip", "to": "7zip", "filter": ["7z.exe", "7z.dll", "License.txt", "Sources.txt"] }],
       "files": [
         "src/**/*",
         "config/**/*",
