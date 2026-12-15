@@ -147,11 +147,11 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 .tick-controls { grid-area: 3 / 3; align-self: stretch; display: flex; align-items: stretch; gap: 6px; margin-left: 5px; }
 .tick-controls span { align-self: center; color: #d3d1c9; font: 700 8px var(--font); letter-spacing: .08em; }
 .tick-controls button { width: 25px; padding: 0; font: 20px/1 "Segoe UI Symbol", sans-serif; }
-.hud-wp { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-right: 0; }
+.hud-wp { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-right: 0; padding-right: 23px; }
 #hudLimit { margin-left: 0; }
-#w-speed > .w-handle { left: 3px; right: auto; }
+#w-speed > .w-handle { top: 6px; right: 6px; }
 #w-keys { width: max-content; padding: 0; background: transparent; border: none; box-shadow: none; backdrop-filter: none; }
-#w-keys .w-handle { top: -15px; }
+
 .keys { display: grid; grid-template-areas: ". w . . . ." "a s d . m1 m2" "walk duck jump . . ."; grid-template-columns: repeat(3, 44px) 8px repeat(2, 30px); grid-template-rows: repeat(3, 28px); gap: 3px; }
 .keys kbd { display: grid; place-items: center; padding: 0; color: #f3f2ed; background: #19181bec; border: 1px solid #a09f9c; border-radius: 4px; font: 800 10px var(--font); }
 .keys kbd.on { color: #182308; background: #b6ef67; border-color: #e5ffc1; }
@@ -184,6 +184,17 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 #chip #optionsPanel { left: 0; right: auto; }
 #w-speed:has(#optionsPanel:not([hidden])), #chip:has(#hudOptions) { z-index: 4; }
 #menuNotice:not(:empty) { display: block; max-width: 220px; padding: 4px 8px; }
+#w-playback { width:max-content; padding:0; border:none; background:none; box-shadow:none; backdrop-filter:none }
+#w-playback .pb { padding-right:32px }
+.w-handle, .chip .w-handle { width:21px; height:22px; background:#141820e6; border:1px solid #ffffff40; color:#f4f6fc; opacity:.76; border-radius:5px; box-sizing:border-box; touch-action:none }
+.w-handle svg { pointer-events:none }
+.w-handle:hover, .dragging .w-handle { opacity:1; background:var(--accent); color:#161616 }
+.w.dragging, .chip.dragging { z-index:8 }
+.chip { padding:2px 4px 2px 9px }
+#w-keys .w-handle { top:3px; right:5px }
+#w-playback .w-handle { top:6px; right:5px }
+#w-summary .s-name, #duelBody .d-head { padding-right:24px; overflow-wrap:anywhere }
+
 /* summary */
 #w-summary { width: 230px; }
 .s-name { font-weight: 800; font-size: 15px; }

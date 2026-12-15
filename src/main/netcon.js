@@ -1,8 +1,9 @@
 'use strict';
-// Client for CS2's telnet console (launch CS2 with  -netconport 2121).
+// Client for CS2's telnet console (managed replay or manual connection).
 // Lets the app jump the demo to a duel, pause, change speed, spectate a player.
 const net = require('net');
 const { EventEmitter } = require('events');
+const { randomBytes } = require('node:crypto');
 
 class Netcon extends EventEmitter {
   constructor({ port = 2121, host = '127.0.0.1' } = {}) {
@@ -10,15 +11,44 @@ class Netcon extends EventEmitter {
     this.queryId = 0;
     this.port = port; this.host = host; this.sock = null; this.connected = false; this.timer = null;
   }
+  useEndpoint(port, authorize = null) {
+    if (this.stopped) return;
+    clearTimeout(this.timer);
+    this.sock?.destroy();
+    this.sock = null;
+    this.authorize = authorize;
+    this.port = port;
+    if (this.connected) {
+      this.connected = false;
+      this.emit('status', false);
+    }
+    this.connect();
+  }
   connect() {
     if (this.sock || this.stopped) return;
     const s = net.connect(this.port, this.host);
     this.sock = s;
     s.setEncoding('utf8');
-    s.on('connect', () => {
+    let challenge = null, timeout;
+    const ready = () => {
+      clearTimeout(timeout);
       this.connected = true;
-      if (process.env.COPE_NETCON_PASSWORD) this.send('PASS ' + process.env.COPE_NETCON_PASSWORD);
       this.emit('status', true);
+    };
+    s.on('connect', async () => {
+      if (s !== this.sock || this.stopped) return;
+      if (!this.authorize) {
+        if (process.env.COPE_NETCON_PASSWORD) s.write('PASS ' + process.env.COPE_NETCON_PASSWORD + '\n');
+        return ready();
+      }
+      // Check the owner of this exact connection before disclosing the session secret.
+      timeout = setTimeout(() => s.destroy(), 15000);
+      try {
+        const password = await this.authorize(s.localPort);
+        if (!password || s !== this.sock || this.stopped || s.destroyed) return s.destroy();
+        challenge = 'cope_ready_' + randomBytes(16).toString('hex');
+        s.write('PASS ' + password + '\necho ' + challenge + '\n');
+      } catch { s.destroy(); }
     });
     let partial = '';
     s.on('data', (data) => {
@@ -27,16 +57,22 @@ class Netcon extends EventEmitter {
       partial = lines.pop().slice(-8192);
       for (const raw of lines) {
         const line = raw.trim();
+        if (!this.connected) {
+          if (challenge && line === challenge) ready();
+          continue;
+        }
         const completed = /^Demo Skipping finished at tick (\d+)$/i.exec(line);
         if (completed) this.emit('seek-complete', Number(completed[1]));
         this.emit('line', line);
       }
     });
     const drop = () => {
+      clearTimeout(timeout);
       if (this.sock !== s) return;
       this.sock = null;
-      if (this.connected) this.emit('status', false);
+      const wasConnected = this.connected;
       this.connected = false;
+      if (wasConnected) this.emit('status', false);
       clearTimeout(this.timer);
       if (!this.stopped) this.timer = setTimeout(() => this.connect(), 3000); // keep retrying quietly
     };
@@ -87,7 +123,7 @@ class Netcon extends EventEmitter {
     if (typeof value !== 'string' || !value || /[";\r\n\x00]/.test(value)) return false;
     return this.send(command + ' "' + value + '"' + suffix);
   }
-  stop() { this.stopped = true; clearTimeout(this.timer); if (this.sock) this.sock.destroy(); }
+  stop() { this.stopped = true; this.authorize = null; clearTimeout(this.timer); if (this.sock) this.sock.destroy(); }
 }
 
 module.exports = { Netcon };

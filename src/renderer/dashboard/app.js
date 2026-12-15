@@ -36,6 +36,37 @@ async function openDemoFile(file) {
   }
 }
 $('btnOpen').onclick = $('btnOpen2').onclick = openDemo;
+const replayButton = $('btnReplay');
+let replayPending = false, replayPhase = 'idle';
+function updateReplay(status) {
+  if (!status) return;
+  const previous = replayPhase;
+  replayPhase = status.phase;
+  const connected = replayPhase === 'connected';
+  replayButton.hidden = false;
+  replayButton.disabled = replayPending || ['checking', 'connecting', 'retry'].includes(replayPhase);
+  replayButton.classList.toggle('connected', connected);
+  replayButton.querySelector('span').textContent = replayPending ? 'Starting CS2…' :
+    connected ? 'Replay connected · Open demo' :
+    replayPhase === 'idle' ? 'Launch CS2 in replay mode' : 'Connecting to CS2…';
+  if (status.error) showStatus(status.error, { error: true });
+  else if (replayPhase === 'idle' && ['connected', 'connecting', 'retry'].includes(previous))
+    showStatus('Replay session ended.');
+  else if (previous === 'retry' && connected) showStatus('Reconnected to CS2.');
+}
+api.on('replay:status', updateReplay);
+replayButton.onclick = async () => {
+  if (replayPending) return;
+  replayPending = true;
+  updateReplay({ phase: replayPhase });
+  try {
+    const result = await api.startReplay();
+    if (!result.ok) showStatus(result.error, { error: true });
+    else if (result.saved === false) showStatus('Session started. Automatic reconnection after restart is unavailable.', { error: true });
+    else showStatus('Replay mode · Exit CS2 and restart from Steam before online play.');
+  } catch { showStatus('Could not start replay mode.', { error: true }); }
+  finally { replayPending = false; updateReplay({ phase: replayPhase }); }
+};
 $('btnOverlay').onclick = async () => setOverlayBtn(await api.toggleOverlay());
 $('btnSettings').onclick = () => openSettings();
 $('playerSelect').onchange = async (e) => {
@@ -101,6 +132,7 @@ async function renderRecent() {
 renderRecent();
 
 api.getState(true).then((st) => {
+  updateReplay(st.replay);
   applyFollow(st.settings);
   S.gsiCfg = st.gsiCfg;
   setOverlayBtn(st.overlayVisible);
@@ -113,6 +145,7 @@ api.getState(true).then((st) => {
 
 function onHeader(h) {
   showPreparation(null);
+  window.DuelRadar.reset();
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(h.meta.file)}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
   const sel = $('playerSelect');
@@ -218,6 +251,7 @@ function inspectDuel(id) {
   selectDuel(id);
 }
 function selectDuel(id) {
+  window.DuelRadar.clear();
   detailChart = null;
   S.selectedDuel = id;
   document.querySelectorAll('#duelTable tbody tr').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.id === id));
@@ -248,9 +282,20 @@ function selectDuel(id) {
 <div id="dSeq" class="chart-box seq" title="Firing sequence: each shot under its moment on the graph"></div>
         <div class="seq-legend"><div class="legend"><b class="seq-title">Firing sequence</b><span><i class="ring"></i>within speed limit</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within limit after a hit</span></div></div>
       </div>
-      <div>
-        <div class="sub-head"><h3>Positions</h3></div>
-        <div id="dTrails" class="chart-box"></div>
+      <div class="radar-panel" id="duelRadar">
+        <div class="sub-head"><h3>Positions</h3>
+          <label class="chk" title="Show other living players. Arrows mark players on another floor."><input type="checkbox" disabled> Other players</label>
+        </div>
+        <div id="dTrails" class="chart-box radar-box" title="Scroll to zoom, drag to pan, double-click for the full map"></div>
+        <div class="radar-status dim">Loading map…</div>
+        <div class="radar-controls" hidden>
+          <button data-action="duel" title="Center on duel">Duel</button>
+          <button data-action="map" title="Show full map">Map</button>
+          <select aria-label="Floor" title="Follow or select a floor" hidden><option value="auto">Auto</option><option value="upper">Upper</option><option value="lower">Lower</option></select>
+          <button data-action="out" title="Zoom out">−</button>
+          <button data-action="in" title="Zoom in">+</button>
+          <button data-action="expand" title="Expand or shrink map" aria-pressed="false">⛶</button>
+        </div>
       </div>
     </div>
     <div class="metrics">
@@ -285,10 +330,11 @@ function selectDuel(id) {
   if (d.killTick) events.push({ tick: d.killTick, label: 'kill' });
   if (d.deathTick) events.push({ tick: d.deathTick, label: 'death' });
   const draw = () => {
+    const radar = window.DuelRadar.mount($('duelRadar'), d, S.analysis.player, S.header.radarKey);
     detailChart = Charts.speedChart($('dChart'), { trace: d.speedTrace, shots: d.shots, tickrate: tr, zeroTick: d.firstContactTick, height: 230, events, tooltip: tip,
       playhead: currentTick() != null && currentTick() >= d.startTick && currentTick() <= d.endTick ? currentTick() : null,
+      onPreview: (tick) => radar.preview(tick),
       onClick: (tick) => api.gotoTick(tick, false) });
-    Charts.trails($('dTrails'), d, { height: 230, meName: S.analysis.player.name });
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
@@ -481,6 +527,8 @@ function syncDuel(force = false, confirmedTick = null) {
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  // Use a display-only copy for the badges below.
+  s = { ...s, rate: F.playbackRate(s) };
   syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   $('pillGsi').className = 'pill ' + (live ? 'on' : '');

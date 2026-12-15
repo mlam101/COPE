@@ -2,6 +2,8 @@
 
 const path = require('node:path');
 const basename = (file) => path.win32.basename(file).toLowerCase();
+const rates = [0.1, 0.125, 0.25, 0.5, 1, 1.5, 2, 4, 8];
+const nearestRate = value => rates.reduce((a, b) => Math.abs(a - value) <= Math.abs(b - value) ? a : b);
 
 // A bare demo_goto asks CS2 for the current tick without moving the playhead.
 function currentRecording(output) {
@@ -21,12 +23,86 @@ class PlaybackMonitor {
     this.clock = clock;
     this.publish = publish;
     this.generation = 0;
+    this.transportRevision = 0;
+    this.pauseHint = false;
     this.client.on('seek-complete', (tick) => {
       if (this.pending?.target === tick) this.pending.completed = true;
     });
+    this.client.on('line', line => {
+      // Netcon sometimes joins this warning to the next line without a newline.
+      // This is a match tick. Read the recording position separately.
+      const event = /^(?:Ignoring CSVCMsg_UserCommands_t with no command data)*CGameRules - (paused|unpaused) on tick \d+(?:, pause duration was \d+ ticks?)?$/i.exec(line);
+      if (!event || !this.file || this.pending || !this.client.connected) return;
+      const paused = event[1].toLowerCase() === 'paused';
+      // Confirm a new pause immediately, and let it interrupt the short
+      // resume window.
+      if (paused && this.pauseHint && !this.resumeBase) return;
+      if (!paused && (this.resumeBase || (!this.pauseHint && this.clock.rate !== 0))) return;
+      // A quick pause/resume can happen entirely during a single console read.
+      this.transportRevision++;
+      this.pauseHint = paused;
+      if (paused) this.cancelResume();
+      else if (this.previous && this.clock.rate === 0) {
+        // Measure from the resume event, excluding time spent paused.
+        this.resumeBase = { tick: this.previous.tick, time: Date.now(), rate: this.lastSpeed };
+      }
+      if ((paused || this.resumeBase) && !this.busy) void this.poll(this.file);
+    });
+  }
+  cancelResume() {
+    clearTimeout(this.resumeTimer);
+    this.resumeBase = null;
+  }
+  resumeRate(tick, now) {
+    const base = this.resumeBase;
+    const ms = now - base.time;
+    const moved = tick - base.tick;
+    const span = ms * this.clock.tr / 1000;
+    // At 0.1x one tick can last 156 ms. A repeated integer position just
+    // after resume is normal. Bound the grace period if playback never moves.
+    if (ms < 0 || moved < 0 || moved > span * 10 + 2 || (!moved && ms >= 220)) {
+      this.cancelResume();
+      this.rateBase = null;
+      return 0;
+    }
+    // The viewer may have changed speed in CS2 while paused. Use the
+    // remembered speed only while consistent with the new whole-tick samples.
+    // CS2 can start advancing a frame or two after the notification. For
+    // faster rates also check the slope since the first verified read.
+    if (!base.first) base.first = { time: now, tick };
+    const sinceFirst = (now - base.first.time) * this.clock.tr / 1000;
+    const delta = tick - base.first.tick;
+    const fits = rate => Math.abs(moved - rate * span) <= 1.1 ||
+      (sinceFirst > 0 && delta > 0 && Math.abs(delta - rate * sinceFirst) <= 1.1 &&
+       Math.abs(moved - rate * span) <= 1.1 + rate * this.clock.tr * 0.04);
+    // At the first tick boundary a zero can still mean 0.25x. Wait for
+    // another sample before switching to a very slow rate on that alone.
+    if (ms >= 40 && (moved || (base.rate && ms >= 90)) && (!base.rate || !fits(base.rate))) {
+      // The integer readback can be partway through its current tick.
+      const observed = (moved + 0.5) / span;
+      const best = nearestRate(delta >= 3 && sinceFirst > 0 ? delta / sinceFirst : observed);
+      // The slowest slider setting is 0.1x. One tick does not yet
+      // distinguish it from a custom 0.125x set through the console.
+      if (best === 0.125 && moved <= 1 && fits(0.1)) base.rate = 0.1;
+      else base.rate = fits(best) ? best : Math.min(10, observed);
+    }
+    clearTimeout(this.resumeTimer);
+    if (ms < 170) {
+      this.resumeTimer = setTimeout(() => this.poll(this.file), 40);
+    }
+    if (moved && ms >= 170) this.lastSpeed = base.rate;
+    // Exclude the startup delay from subsequent periodic rate estimates.
+    if (ms >= 350) {
+      this.rateBase = { time: now, tick };
+      this.cancelResume();
+    }
+    return base.rate || 0;
   }
   reset() {
     this.generation++;
+    this.cancelResume();
+    this.pauseHint = false;
+    this.file = null;
     this.previous = null;
     this.rateBase = null;
     this.clock.anchorTick = null;
@@ -55,13 +131,15 @@ class PlaybackMonitor {
   }
   async poll(file) {
     if (this.busy || !file || !this.client.connected) return;
+    this.file = file;
     this.busy = true;
     const generation = this.generation;
+    const revision = this.transportRevision;
     try {
       const text = await this.client.readDemoPosition();
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || revision !== this.transportRevision) return;
       const pos = readPosition(text, file);
-      if (!pos) { this.reset(); this.publish(); return; }
+      if (!pos) { this.lastSpeed = null; this.reset(); this.publish(); return; }
       const now = Date.now();
       if (this.pending) {
         const { target, completed } = this.pending;
@@ -81,7 +159,9 @@ class PlaybackMonitor {
       }
       const prev = this.previous;
       let rate = 0, anchor = pos.tick;
-      if (prev && now > prev.time && pos.tick > prev.tick) {
+      if (this.resumeBase) {
+        rate = this.resumeRate(pos.tick, now);
+      } else if (!this.pauseHint && prev && now > prev.time && pos.tick > prev.tick) {
         const elapsed = (now - prev.time) / 1000;
         const delta = pos.tick - prev.tick;
         const observed = delta / (elapsed * this.clock.tr);
@@ -94,21 +174,32 @@ class PlaybackMonitor {
           const span = (now - base.time) * this.clock.tr / 1000;
           const moved = pos.tick - base.tick;
           const measured = moved / span;
-          const rates = [0.1, 0.125, 0.25, 0.5, 1, 1.5, 2, 4, 8];
-          const best = rates.reduce((a, b) => Math.abs(a - measured) <= Math.abs(b - measured) ? a : b);
-          rate = Math.abs(best * span - moved) <= 0.55 ? best : measured;
+          const best = nearestRate(measured);
+          // Two integer positions can differ by nearly a full tick from
+          // the expected distance. Preserve an established slow rate in
+          // that range instead of speeding up for a single rounded sample.
+          const current = this.clock.rate;
+          const consistent = current <= 0.5 && rates.includes(current) &&
+            Math.abs(current * span - moved) <= 1;
+          rate = consistent ? current : Math.abs(best * span - moved) <= 0.55 ? best : measured;
           if (!this.pending && span >= this.clock.tr * 0.2 && prev.tick !== pos.tick) {
-            this.lastSpeed = Math.abs(best - measured) <= Math.max(0.04, best * 0.14) ? best : Math.round(measured * 100) / 100;
+            this.lastSpeed = consistent ? current :
+              Math.abs(best - measured) <= Math.max(0.04, best * 0.14) ? best : Math.round(measured * 100) / 100;
           }
-          // The engine reports a whole tick. Preserve sub-tick phase inside that tick.
-          if (this.clock.rate > 0) anchor = Math.max(pos.tick, Math.min(pos.tick + 0.99, this.clock.rawTick(now)));
         } else this.rateBase = null;
       } else this.rateBase = null;
+      // The engine reports a whole tick. Preserve sub-tick phase inside that tick.
+      if (rate > 0 && this.clock.rate > 0) anchor = Math.max(pos.tick, Math.min(pos.tick + 0.99, this.clock.rawTick(now)));
       this.clock.set(anchor, now, rate);
       this.previous = { tick: pos.tick, time: now };
       this.finish(true);
       this.publish();
-    } finally { this.busy = false; }
+    } finally {
+      this.busy = false;
+      // Serialize a fresh read behind any request sent before the event.
+      if (revision === this.transportRevision) this.pauseHint = false;
+      else if (this.pauseHint || this.resumeBase) void this.poll(this.file);
+    }
   }
 }
 
