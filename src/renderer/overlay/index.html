@@ -15,7 +15,31 @@
     <section class="w" id="w-duel" data-key="duel">
       <div class="w-grip">Duel</div>
       <div id="duelBody"></div>
+      <div id="upcoming" hidden>
+        <div class="up-bar">
+          <button id="upToggle" aria-expanded="true" aria-controls="upList" title="Show or hide upcoming duels">
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 4l4 4 4-4"/></svg>
+            Upcoming <span id="upCount"></span>
+          </button>
+          <button id="upClear" hidden>Clear</button>
+          <button id="upFilter" aria-expanded="false" aria-controls="upChoices">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h4m3 0h5M2 11h7m3 0h2"/><circle cx="7.5" cy="5" r="1.5"/><circle cx="10.5" cy="11" r="1.5"/></svg>
+            <span>Filters</span>
+          </button>
+        </div>
+        <div id="upChoices" hidden>
+          <div class="up-caption">Opponents</div>
+          <div class="up-picks" id="upEnemies" role="group" aria-label="Opponents"></div>
+          <div class="up-caption">Results</div>
+          <div class="up-picks" id="upResults" role="group" aria-label="Results"></div>
+          <div class="up-caption">Movement accuracy · match all</div>
+          <div class="up-picks" id="upMovement" role="group" aria-label="Movement accuracy"></div>
+        </div>
+        <div id="upNotice" role="status" hidden></div>
+        <div id="upList" aria-label="Upcoming duels"></div>
+      </div>
     </section>
+    <div id="upTip" role="tooltip" hidden></div>
 
     <section class="w" id="w-speed" data-key="speed">
       <div class="w-grip">Movement HUD</div>
@@ -50,7 +74,9 @@
           <div class="gauge-scale"><span>0</span><span id="gMax">250</span></div>
         </div>
       </div>
-      <div class="hud-bottom">
+    </section>
+    <section class="w" id="w-playback" data-key="playback">
+      <div class="w-grip">Playback controls</div>
         <div class="pb" id="pb">
           <button data-seek="-10" title="Back 10 seconds" aria-label="Back 10 seconds"><span aria-hidden="true" class="rewind-icon">↺</span>10 s</button>
           <button data-seek="10" title="Forward 10 seconds" aria-label="Forward 10 seconds">10 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
@@ -60,7 +86,6 @@
           <button data-seek="2" title="Forward 2 seconds" aria-label="Forward 2 seconds">2 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
           <div class="tick-controls"><button data-step="-1" aria-label="Previous tick" title="Previous tick">◁</button><span>TICK</span><button data-step="1" aria-label="Next tick" title="Next tick">▷</button></div>
         </div>
-      </div>
     </section>
 
     <section class="w" id="w-keys" data-key="keys">
@@ -84,6 +109,8 @@
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
   <script src="../shared/player-selection.js"></script>
+  <script src="duel-movement.js"></script>
+  <script src="upcoming.js"></script>
   <script src="overlay.js"></script>
   <script src="../shared/locale.js"></script>
 </body>

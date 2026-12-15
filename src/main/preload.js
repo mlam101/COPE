@@ -20,11 +20,16 @@ contextBridge.exposeInMainWorld('api', {
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   playerReady: (generation) => ipcRenderer.send('player:ready', generation),
   playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),
+  radarOverview: key => ipcRenderer.invoke('radar:overview',key),
+  radarPositions: (key,player,id) => ipcRenderer.invoke('radar:positions',key,player,id),
   getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
   setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
   gotoTick: (tick, preRoll, pauseAtTarget) => ipcRenderer.invoke('demo:goto', tick, preRoll, pauseAtTarget),
+  watchDuel: (player, id, tick, options) => options?.atContact
+    ? ipcRenderer.invoke('demo:watchDuel', player, id, tick, { atContact: true })
+    : ipcRenderer.invoke('demo:watchDuel', player, id, tick),
   demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
   nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),
