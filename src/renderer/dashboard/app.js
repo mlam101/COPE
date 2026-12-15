@@ -28,8 +28,8 @@ async function openDemo(file) {
   finally { setOpening(false); }
 }
 function openDemoFile(file) {
-  if (!/\.dem$/i.test(file.name)) {
-    showStatus('Sélectionne une démo CS2 (.dem). Si le fichier est une archive, extrais-la d’abord.', { error: true });
+  if (!/\.(dem|zip|7z|rar|bz2)$/i.test(file.name)) {
+    showStatus('Ouvre une démo .dem ou une archive ZIP, RAR, 7Z ou BZ2.', { error: true });
     return;
   }
   openDemo(file);

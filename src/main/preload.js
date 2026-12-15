@@ -3,7 +3,11 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status'];
 
+CHANNELS.push('import:progress', 'import:choices');
 contextBridge.exposeInMainWorld('api', {
+  downloadDemo: url => ipcRenderer.invoke('import:link',url),
+  chooseEntry: index => ipcRenderer.invoke('import:choose',index),
+  cancelImport: () => ipcRenderer.invoke('import:cancel'),
   discover: () => ipcRenderer.invoke('library:discover'),
   diagnostics: () => ipcRenderer.invoke('connection:test'),
   startReplay: () => ipcRenderer.invoke('replay:start'),

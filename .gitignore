@@ -1,4 +1,5 @@
 node_modules/
 dist/
+vendor/7zip/
 *.dem
 .DS_Store
