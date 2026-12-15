@@ -24,7 +24,7 @@ module.exports = function checkOverlay(check) {
       const frames = tickSource(ticks, ['1']);
       analysis.timeline = ticks.map(t => timelineRow(t, frames.get(t)?.get('1')));
       const sync = { anchorTick: tick, anchorTime: Date.now(), rate: 0, netcon: true, gsiAge: 0 };
-      const settings = { widgets: Object.fromEntries(['chip', 'keys', 'speed', 'duel', 'summary'].map(k => [k, { visible: true, x: null, y: null }])) };
+      const settings = { widgets: Object.fromEntries(['chip', 'keys', 'speed', 'duel', 'summary', 'playback'].map(k => [k, { visible: true, x: null, y: null }])) };
       settings.widgets.duel = { visible: true, x: 24, y: 80 };
       settings.widgets.summary.y = 80;
       const calls = [];
