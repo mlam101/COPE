@@ -238,7 +238,7 @@ function renderChip(tick) {
   } else {
     const r = roundAt(tick);
     // player · round · demo playback speed · manual sync nudge (only when not zero)
-    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : F.playbackRate(s) + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
   }
   chip.className = 'chip ' + cls;

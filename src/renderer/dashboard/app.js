@@ -373,6 +373,8 @@ function syncDuel(force = false) {
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  // Use a display-only copy for the badges below.
+  s = { ...s, rate: F.playbackRate(s) };
   syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   $('pillGsi').className = 'pill ' + (live ? 'on' : '');
