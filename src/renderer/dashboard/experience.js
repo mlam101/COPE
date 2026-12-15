@@ -2,11 +2,11 @@
 /* global $, api, S, node, drawRecent, setOpening, reportOpen, showStatus, renderRecent, openSettings, opening */
 window.Experience = (() => {
   const local = (fr,en) => S.settings?.language === 'en' ? en : fr;
-  let previousLanguage;
+  let previousLanguage, updateInfo;
   function apply(settings) {
-    const {language = 'fr', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false} = settings;
+    const {language = 'fr', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false, autoUpdate = true} = settings;
     for (const [key,value] of Object.entries({theme,accent,fontScale,lang:language})) $(key).value = String(value);
-    for (const [key,value] of Object.entries({animate,expert})) $(key).checked = value;
+    for (const [key,value] of Object.entries({animate,expert,autoUpdate})) $(key).checked = value;
     document.body.dataset.theme = theme;
     document.body.dataset.accent = accent;
     document.body.classList.toggle('basic',!expert);
@@ -27,9 +27,10 @@ window.Experience = (() => {
       }
       if ($('health').open) diagnose();
       explain();
+      if (updateInfo) release(updateInfo);
     }
   }
-  for (const id of ['lang','theme','accent','fontScale','animate','expert']) {
+  for (const id of ['lang','theme','accent','fontScale','animate','expert','autoUpdate']) {
     $(id).onchange = e => api.setSettings({[id === 'lang' ? 'language' : id]:
       e.target.type === 'checkbox' ? e.target.checked : id === 'fontScale' ? +e.target.value : e.target.value});
   }
@@ -44,6 +45,30 @@ window.Experience = (() => {
     } finally { $('rescan').disabled = false; }
   };
   document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
+  $('fromLink').onclick = () => { if (!opening) $('linkDialog').showModal(); };
+  $('linkForm').onsubmit = async e => {
+    e.preventDefault();
+    if (opening) return;
+    const url = $('address').value.trim();
+    $('address').value = '';
+    $('linkDialog').close();
+    setOpening(true);
+    try { reportOpen(await api.downloadDemo(url)); }
+    catch { showStatus(local('Téléchargement interrompu.','Download interrupted.'),{error:true}); }
+    finally { setOpening(false); }
+  };
+  let choosing = false;
+  $('entries').onclose = () => { if (choosing) api.chooseEntry(-1); choosing = false; };
+  api.on('import:choices', choices => {
+    choosing = true;
+    $('entryList').replaceChildren(...choices.map((item,index) => {
+      const button = node('button', item.name + ' · ' + (item.size/1048576).toFixed(1) + ' Mo','btn');
+      button.onclick = () => { choosing = false; api.chooseEntry(index); $('entries').close(); };
+      return button;
+    }));
+    $('entries').showModal();
+  });
+  // Estimate the current stage from observed throughput only. Parsing has no measurable total.
   let progress, started, first, warm;
   function work(value) {
     if (value?.stage !== progress?.stage || value?.done < progress?.done) {
@@ -54,6 +79,7 @@ window.Experience = (() => {
     $('workBar').hidden = !value;
     if (!value) return;
     const {stage,done,total} = value;
+    $('cancelTransfer').hidden = !['extract','download'].includes(stage);
     const text = {extract:local('Extraction','Extracting'),download:local('Téléchargement','Downloading'),
       parse:local('Lecture du match','Reading match'),curves:local('Courbes des joueurs','Player timelines')}[stage];
     const elapsed = (Date.now()-started)/1000;
@@ -72,6 +98,11 @@ window.Experience = (() => {
     $('workEta').textContent = eta ? local('Encore ≈ ','About ') + eta + ' s' : Math.floor(elapsed) + ' s';
   }
   setInterval(()=>{ if (progress) work(progress); },1000);
+  $('cancelTransfer').onclick = () => api.cancelImport();
+  api.on('import:progress',e => {
+    if (!e && progress?.stage === 'parse') return;
+    work(e);
+  });
   api.on('status',e => {
     if (e.opening) work({stage:'parse',done:0,total:0});
     if (e.opening === false) work(null);
@@ -112,6 +143,27 @@ window.Experience = (() => {
   $('checkGame').onclick = () => { $('health').showModal(); diagnose(); };
   $('again').onclick = diagnose;
   $('fix').onclick = () => { $('health').close(); openSettings(); };
+  function release(info) {
+    updateInfo = info;
+    const phase = info.phase;
+    const text = {disabled:local('Vérification indisponible pour cette version locale ou portable.','Checks unavailable in this local or portable build.'),
+      checking:local('Vérification en cours…','Checking…'),idle:local('Vérification disponible.','Checks available.'),
+      current:local('À jour.','Up to date.'),error:local('Serveur inaccessible ou signature invalide.','Server unavailable or invalid signature.'),
+      ready:local('Mise à jour vérifiée.','Verified update ready.')};
+    $('releaseState').textContent = 'COPE ' + info.version + ' · ' + text[phase];
+    $('checkRelease').disabled = $('autoUpdate').disabled = ['disabled','checking'].includes(phase);
+    $('updateAvailable').hidden = $('applyRelease').hidden = phase !== 'ready';
+  }
+  $('checkRelease').onclick = async () => {
+    release({...updateInfo,phase:'checking'});
+    release(await api.checkUpdates());
+  };
+  $('viewUpdate').onclick = () => { openSettings(); $('releases').open = true; };
+  $('applyRelease').onclick = async () => {
+    if (!await api.applyUpdate()) $('releaseState').textContent = local('Installation annulée ou replay en cours.','Installation canceled or replay active.');
+  };
+  api.on('updates:status',release);
+  api.updateState?.().then(release);
   const tips = [
     ['Part des duels décidés que le joueur a gagnés. Un échange vaut une demi-victoire.','Share of decided duels won. Trades count as half a win.'],
     ['Tirs touchant cet adversaire divisés par les tirs du duel.','Shots that hit this opponent divided by duel shots.'],

@@ -1,11 +1,18 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status'];
+const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status'];
 
+CHANNELS.push('import:progress', 'import:choices');
 contextBridge.exposeInMainWorld('api', {
+  downloadDemo: url => ipcRenderer.invoke('import:link',url),
+  chooseEntry: index => ipcRenderer.invoke('import:choose',index),
+  cancelImport: () => ipcRenderer.invoke('import:cancel'),
   discover: () => ipcRenderer.invoke('library:discover'),
   diagnostics: () => ipcRenderer.invoke('connection:test'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  updateState: () => ipcRenderer.invoke('updates:state'),
+  applyUpdate: () => ipcRenderer.invoke('updates:apply'),
   startReplay: () => ipcRenderer.invoke('replay:start'),
   lockPlayer: (id, locked) => ipcRenderer.invoke('player:lock', id, locked),
   addBookmark: (name, rate) => ipcRenderer.invoke('bookmarks:add', name, rate),
@@ -17,12 +24,16 @@ contextBridge.exposeInMainWorld('api', {
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   playerReady: (generation) => ipcRenderer.send('player:ready', generation),
   playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),
+  radarOverview: key => ipcRenderer.invoke('radar:overview',key),
+  radarPositions: (key,player,id) => ipcRenderer.invoke('radar:positions',key,player,id),
   getState: (detailsOnly = false) => ipcRenderer.invoke('state:get', detailsOnly),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   toggleOverlay: (force) => ipcRenderer.invoke('overlay:toggle', force),
   setOverlayEdit: (on) => ipcRenderer.invoke('overlay:edit', on),
   gotoTick: (tick, preRoll, pauseAtTarget) => ipcRenderer.invoke('demo:goto', tick, preRoll, pauseAtTarget),
-  watchDuel: (player, id, tick) => ipcRenderer.invoke('demo:watchDuel', player, id, tick),
+  watchDuel: (player, id, tick, options) => options?.atContact
+    ? ipcRenderer.invoke('demo:watchDuel', player, id, tick, { atContact: true })
+    : ipcRenderer.invoke('demo:watchDuel', player, id, tick),
   demoCmd: (cmd) => ipcRenderer.invoke('demo:cmd', cmd),
   nudgeSync: (sec) => ipcRenderer.invoke('sync:nudge', sec),
   manualSync: (tick, rate) => ipcRenderer.invoke('sync:manual', tick, rate),

@@ -65,6 +65,15 @@ async function run() {
   await page.evaluate(f => api.openRecent(f), missing);
   await page.waitForSelector('#errorDetail');
   assert.match(await page.textContent('#status'), /introuvable/);
+  if (process.env.COPE_NETWORK_SAMPLE) {
+    await page.click('#fromLink');
+    await page.fill('#address',process.env.COPE_NETWORK_SAMPLE);
+    await page.click('#linkForm .primary');
+    await page.waitForSelector('#workBar');
+    await page.waitForSelector('#teams .pick',{timeout:90000});
+    assert.ok(await page.evaluate(()=>S.header.players.length>1));
+    console.log('Direct HTTPS import passed');
+  }
   if (!demo) return;
   await app.close();
   // Optional copy of a pre-existing, read-only analysis to speed up local checks.
@@ -81,8 +90,9 @@ async function run() {
   await page.waitForSelector('.missing');
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-  }, demo);
+  }, process.env.COPE_ARCHIVE || demo);
   await page.keyboard.press('Control+o');
+  if (process.env.COPE_ARCHIVE) await page.waitForSelector('#workBar');
   await page.waitForSelector('#teams .pick', { timeout: 90000 });
   if (path.basename(demo) === 'spirit-vs-nemiga-m1-cache.dem') {
     for (const id of ['teams','playerChoices']) {

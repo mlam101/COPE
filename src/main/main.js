@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell, safe
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
+const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
@@ -11,13 +12,17 @@ const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
+const isWindows = process.platform === 'win32';
+if (isWindows) app.setAppUserModelId(taskbar.appId);
+
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
   gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
-  softwareRendering: false, resumeLast: false, language:'en', theme:'midnight', fontScale:1, expert:false, animate:true,
+  softwareRendering: false, resumeLast: false, language:'en', theme:'midnight', fontScale:1, expert:false, animate:true, autoUpdate:true,
   widgets: {
     duel: { x: 24, y: 120, visible: false },
+    playback: { x: null, y: null, visible: true }, // docks above the graph until moved
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: false },  // null = right edge
@@ -53,6 +58,10 @@ function deepMerge(a, b) {
 }
 
 // Electron selects its compositor before the first window is created.
+// Renaming the executable must not strand existing settings and demo caches.
+if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
+  app.setPath('userData', path.join(app.getPath('appData'), 'duellens'));
+
 loadSettings();
 if (settings.softwareRendering === true) app.disableHardwareAcceleration();
 
@@ -149,6 +158,8 @@ ipcMain.on('player:cached', (event, loadId, steamid) => {
 function rememberDetails(details) {
   for (const analysis of details) playerDetails.set(analysis.player.steamid, analysis);
 }
+const radar = new (require('./radar-service').RadarService)();
+app.once('will-quit', () => radar.close());
 const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
@@ -202,6 +213,8 @@ async function loadDemo(file) {
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
     state.importCamera = importCamera;
     state.loadId = r.loadId;
+    state.radarFile = path.resolve(file);
+    r.header.radarKey = r.loadId;
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
@@ -367,9 +380,11 @@ async function selectPlayer(steamid, fromCamera = false) {
 }
 
 // ------------------------------------------------------------------- sync
+const rateLabel = new (require('./playback-rate-label').PlaybackRateLabel)();
 function syncPayload() {
   const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
+    displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     playerLocked: !!state.playerLocked, aiming: !!replayCamera.pending,
     noCameraTarget: !!(!state.playerLocked && !replayCamera.pending && state.header && state.cameraMap === state.header.meta.map &&
@@ -449,9 +464,20 @@ function setDashboardMenu() {
 }
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'DuelLens',
+    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'COPE',
+    icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  if (isWindows) {
+    // Supply the pinning metadata before the first taskbar button appears.
+    dashboard.setAppDetails(taskbar.details({
+      packaged: app.isPackaged,
+      executable: process.execPath,
+      appPath: app.getAppPath(),
+      portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    }));
+    dashboard.show();
+  }
   restoreWindowPlayers(dashboard);
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));
   dashboard.on('closed', () => { dashboard = null; app.quit(); });
@@ -580,6 +606,18 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   const now = clock.tick(Date.now()); if (now == null) return { ok: false };
   const t = Math.max(0, now + Number(ticks));
   return jumpTo(t, { preRoll: false, pauseAtTarget: true });
+});
+ipcMain.handle('radar:overview', (e, key) => {
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey) return null;
+  return radar.request({map:state.header.meta.map});
+});
+ipcMain.handle('radar:positions', (e, key, player, id) => {
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey ||
+      state.analysis?.player.steamid !== player || state.selected !== player) return null;
+  const duel = state.analysis.duels.find(d => d.id === id);
+  if (!duel) return null;
+  return radar.request({file:state.radarFile, start:Math.max(0,duel.startTick), end:duel.endTick,
+    players:state.header.players.map(({name,steamid})=>({name,steamid}))});
 });
 ipcMain.handle('state:get', (_event, detailsOnly) => {
   const analysis = detailsOnly && state.analysis ? playerDetails.get(state.analysis.player.steamid) : state.analysis;
@@ -831,7 +869,12 @@ app.whenReady().then(() => {
   gsi.on('error', e => broadcast('status', { error: 'Synchronisation indisponible. Vérifie que COPE n’est pas déjà ouvert.', detail: e.message }));
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
-  netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
+  netcon.on('status', (on) => {
+    state.netcon = on;
+    if (!on) playback.lastSpeed = null;
+    playback.reset();
+    pushSync();
+  });
   let reconnect = Promise.resolve(false);
   if (process.platform === "win32") {
     replay = new ReplaySession({
