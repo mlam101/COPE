@@ -103,6 +103,18 @@ const state = { header: null, analysis: null, selected: null, spectating: null, 
 const clock = new DemoClock(64);
 let gsi = null, netcon = null, fgWatch = null;
 let replay = null, replayLaunch = false, currentFile = null;
+const { ReplayCamera } = require('./replay-camera');
+function aimAtPlayer(name) {
+  if (!netcon.spectate(name)) return false;
+  netcon.send('spec_mode 1');
+  return true;
+}
+const replayCamera = new ReplayCamera(aimAtPlayer, player => {
+  broadcast('status', { error: settings.language === 'en'
+    ? 'CS2 did not confirm the camera for ' + player.name + '. Choose a duel to try again.'
+    : 'Vue de ' + player.name + ' non confirmée par CS2. Choisis un duel pour réessayer.' });
+});
+
 // ----------------------------------------------------------------- worker
 // workerData.cacheDir: saved analyses (analysis-cache.js), kept between sessions
 const selection = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
@@ -226,6 +238,8 @@ async function loadDemo(file) {
 }
 
 function onLoaded(header, fromDisk, details) {
+  replayCamera.cancel();
+  state.playerLocked = false;
   Atomics.add(selection, 0, 1);
   cancelPlayerSwitch();
   playerDetails.clear();
@@ -244,7 +258,7 @@ function onLoaded(header, fromDisk, details) {
 function cameraPlayer() {
   const sid = state.spectating;
   // The lock controls the player. The dashboard checkbox only controls time.
-  return settings.followSpectated && sid && state.header && Date.now() - state.gsiSeen <= 3000 &&
+  return !state.playerLocked && sid && state.header && Date.now() - state.gsiSeen <= 3000 &&
     state.cameraMap === state.header.meta.map && state.header.players.some(p => p.steamid === sid) ? sid : null;
 }
 
@@ -264,9 +278,8 @@ async function startCameraPreparation(loadId, file) {
 }
 
 function followCamera() {
-  if (watchingDuel) return;
   const sid = cameraPlayer();
-  if (replayLaunch || restoringBookmark || choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (replayLaunch || replayCamera.pending || restoringBookmark || watchingDuel || choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
   selectPlayer(sid, true);
 }
@@ -373,13 +386,20 @@ function syncPayload() {
   return {
     displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
-    noCameraTarget: !!(settings.followSpectated && state.header && state.cameraMap === state.header.meta.map &&
+    playerLocked: !!state.playerLocked, aiming: !!replayCamera.pending,
+    noCameraTarget: !!(!state.playerLocked && !replayCamera.pending && state.header && state.cameraMap === state.header.meta.map &&
       gsiAge != null && gsiAge < 3000 && !state.header.players.some(p => p.steamid === state.spectating)),
     gsiAge, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
 let syncTimer = null, playback = null;
 function pushSync() {
+  if (replayCamera.pending && !replayLaunch) {
+    if (restoringBookmark || watchingDuel || playback?.pending) replayCamera.cancel();
+    else replayCamera.update({ selected: state.selected,
+      position: netcon?.connected ? playback?.previous : null,
+      camera: state.cameraMap === state.header?.meta.map ? state.spectating : null, seen: state.gsiSeen });
+  }
   followCamera();
   if (!switching?.prepared) broadcast('sync', syncPayload());
 }
@@ -413,7 +433,12 @@ function stepDuel(dir) {
   // jump targets are first contact; jumpTo adds the pre-roll
   if (dir > 0) target = ds.find((d) => d.firstContactTick - settings.preRollSec * clock.tr > now + 8);
   else target = [...ds].reverse().find((d) => d.firstContactTick < now - settings.preRollSec * clock.tr - 64);
-  if (target) jumpTo(target.firstContactTick);
+  if (target) goToDuel(target);
+}
+
+function goToDuel(duel) {
+  if (state.playerLocked) return watchDuel(state.analysis.player.steamid, duel.id, duel.firstContactTick);
+  return jumpTo(duel.firstContactTick);
 }
 
 // ----------------------------------------------------------------- windows
@@ -515,7 +540,7 @@ function registerShortcuts() {
     'CommandOrControl+Shift+R': () => {
       if (!state.analysis) return;
       const { active } = duelAt(state.analysis.duels, clock.tick(Date.now()) ?? -1);
-      if (active) jumpTo(active.firstContactTick);
+      if (active) goToDuel(active);
     },
     'CommandOrControl+Shift+H': () => broadcast('overlay:cycle', null),
   };
@@ -523,7 +548,20 @@ function registerShortcuts() {
 }
 
 // --------------------------------------------------------------------- IPC
-ipcMain.handle('player:select', (_e, steamid) => selectPlayer(String(steamid)));
+ipcMain.handle('player:lock', (_e, id, locked) => {
+  if (state.analysis?.player.steamid !== id || !id || state.selected !== id || typeof locked !== 'boolean') return false;
+  state.playerLocked = locked;
+  if (!locked) replayCamera.cancel();
+  pushSync();
+  return true;
+});
+ipcMain.handle('player:select', (_e, steamid) => {
+  const player = state.header?.players.find(p => p.steamid === String(steamid));
+  if (!player) return { ok:false, error:'Unknown player' };
+  if (replayCamera.pending || (netcon?.connected && playback?.previous && !playback.pending))
+    replayCamera.request(player, !!playback?.previous && !replayLaunch);
+  return selectPlayer(player.steamid);
+});
 ipcMain.handle('players:all', async () => {
   const header = state.header;
   try {
@@ -606,24 +644,28 @@ ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
 ipcMain.handle('replay:start', async event => {
   if (!replay || event.sender !== dashboard?.webContents || event.senderFrame !== dashboard.webContents.mainFrame)
-    return { ok: false, error: 'Launch is available in COPE on Windows.' };
-  if (importing || replayLaunch || restoringBookmark || playback.pending)
-    return { ok: false, error: 'Wait for the current operation to finish.' };
+    return { ok: false, error: 'Lancement disponible depuis COPE sous Windows.' };
+  if (importing || replayLaunch || restoringBookmark || watchingDuel || playback.pending)
+    return { ok: false, error: 'Attends la fin de l’opération en cours.' };
   replayLaunch = true;
   try {
-    const file = currentFile ?? null;
+    const file = currentFile;
+    const header = state.header;
     const result = await replay.start(file);
     if (!result.ok) return result;
+    if (file !== currentFile || state.header !== header) return { ok: false, error: 'La démo a changé.' };
+    let alreadyPlaying = false;
     if (result.existing && file) {
       const current = currentRecording(await netcon.readDemoPosition());
       if (!current && !(state.gameMenu && Date.now() - state.gsiSeen < 3000))
-        return { ok: false, error: 'Wait for CS2 to show the menu or the demo.' };
+        return { ok: false, error: 'Attends que CS2 affiche le menu ou la démo.' };
       if (file !== currentFile || !replay.session || !netcon.connected)
-        return { ok: false, error: 'The demo or session changed.' };
+        return { ok: false, error: 'La démo ou la session a changé.' };
       if (!current || path.win32.basename(current.file).toLowerCase() !== path.basename(file).toLowerCase()) {
-        if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: 'Could not open the demo.' };
-      }
+        if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: 'Ouverture de la démo impossible.' };
+      } else alreadyPlaying = true;
     }
+    if (file) replayCamera.request(header?.players.find(p => p.steamid === state.selected), alreadyPlaying);
     toggleOverlay(true);
     return { ok: true, saved: result.saved };
   } finally { replayLaunch = false; }
@@ -724,11 +766,11 @@ async function watchDuel(player, id, tick, options) {
     const seek = await jumpTo(tick, { preRoll: options?.atContact !== true, pauseAtTarget: clock.rate === 0 });
     if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
       return { ok: false, error: 'CS2 did not confirm the jump.' };
-    if (!netcon.spectate(analysis.player.name))
+    if (!aimAtPlayer(analysis.player.name))
       return { ok: false, error: 'Could not select the player in CS2.' };
     // Let the camera catch up before Follow CS2 can switch the analysis.
     const end = Date.now() + 1500;
-    while (settings.followSpectated && cameraPlayer() && cameraPlayer() !== player &&
+    while (cameraPlayer() && cameraPlayer() !== player &&
            Date.now() < end && !playback.pending && state.analysis === analysis)
       await new Promise(resolve => setTimeout(resolve, 50));
     if (cameraPlayer() && cameraPlayer() !== player)
@@ -842,6 +884,7 @@ app.whenReady().then(() => {
         return cfg && path.resolve(cfg, '../../bin/win64/cs2.exe');
       },
       notify: status => {
+        if (status.phase === 'idle') replayCamera.cancel();
         if (status.phase === 'idle' && state.overlayWanted) toggleOverlay(false);
         if (dashboard && !dashboard.isDestroyed()) dashboard.webContents.send('replay:status', status);
       },

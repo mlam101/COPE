@@ -31,6 +31,7 @@ require('./isolated-electron.cjs')(async () => {
   GsiServer.prototype.start = function () { gsi = this; return this; };
   Netcon.prototype.connect = function () { this.connected = true; this.emit('status', true); };
   Netcon.prototype.gotoTick = (target, paused) => { jumps.push([target, paused]); return true; };
+  Netcon.prototype.send = cmd => { assert.equal(cmd, 'spec_mode 1'); return true; };
   Netcon.prototype.spectate = name => { cameras.push(name); return true; };
   Netcon.prototype.readDemoPosition = async () => `Currently playing ${tick} of 11000 ticks. Minutes:2 File:selection.dem`;
   require('../src/main/main');
@@ -43,7 +44,9 @@ require('./isolated-electron.cjs')(async () => {
       for (let n = 0; n < 180; n++) { if (await fn()) return; await new Promise(r => setTimeout(r, 50)); }
       throw Error('Timed out waiting for ' + label);
     }
-    assert.ok((await hud('api.openRecent(' + JSON.stringify(file) + ')')).ok);
+    const dashboard = BrowserWindow.getAllWindows().find(w => !w.isAlwaysOnTop()).webContents;
+    if (dashboard.isLoading()) await new Promise(resolve => dashboard.once('did-finish-load', resolve));
+    assert.ok((await dashboard.executeJavaScript('api.openRecent(' + JSON.stringify(file) + ')')).ok);
     await until(() => hud('O.sync.anchorTick === 900'), 'initial position');
     camera('1');
     await until(() => hud("document.querySelectorAll('.up-row').length === 2"), 'upcoming rows');

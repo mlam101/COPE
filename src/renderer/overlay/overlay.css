@@ -212,3 +212,8 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 
 body.still * { transition: none !important; animation: none !important; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+#upcoming #upLock { display:flex; align-items:center; gap:7px; padding:6px 9px; margin-bottom:5px; background:#ffffff0b; color:#d5ddec; border:1px solid #ffffff21; width:100% }
+#upLock b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:auto }
+#upcoming #upLock:is(:hover,[aria-pressed=true]) { color:#ffcd72; border-color:#ffcd7285; background:#f2b33d16 }
+#upLock[aria-pressed=false] path { d:path('M5 8V5a4 4 0 0 1 8 0M9 12v1') }

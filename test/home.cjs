@@ -116,10 +116,14 @@ async function run() {
   await page.waitForSelector('#coachTip');
   await page.keyboard.press('Escape');
   await shot('duels');
+  await page.click('#lockPlayer');
+  await page.waitForSelector('#lockPlayer[aria-pressed=true]');
   await page.click('#playerSelect');
   await page.waitForSelector('#playerChoices button[aria-pressed=true]:has-text("donk")');
   await shot('selection');
   await page.keyboard.press('Escape');
+  await page.click('#lockPlayer');
+  await page.waitForSelector('#lockPlayer[aria-pressed=false]');
   await page.click('#mode');
   await page.waitForFunction(()=>document.querySelectorAll('.kpi').length===12 && !document.body.classList.contains('basic'));
   await page.selectOption('#lang','en');

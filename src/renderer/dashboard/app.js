@@ -75,7 +75,13 @@ function updatePlayerPicker() {
   $('playerName').textContent = active ? active.name || active.steamid : 'Choisir un joueur…';
   button.firstElementChild.textContent = active?.name?.slice(0,1).toUpperCase() || '?';
   for (const b of $('playerChoices').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.value === button.value));
+  const lock = $('lockPlayer'), pinned = !!S.sync?.playerLocked;
+  lock.disabled = !S.analysis || !!S.loading;
+  lock.setAttribute('aria-pressed',String(pinned));
+  lock.querySelector('span').textContent = pinned ? 'Verrouillé' : 'Verrouiller';
+  lock.title = pinned ? 'Déverrouiller le joueur' : 'Garder ses duels même si la caméra change';
 }
+$('lockPlayer').onclick = () => api.lockPlayer(S.analysis.player.steamid, !S.sync?.playerLocked);
 $('playerMenu').addEventListener('keydown', e => {
   const b=e.target.closest('button');
   if (!b || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) return;
@@ -102,7 +108,6 @@ function fillPlayerMenu(header) {
       $('playerMenu').hidePopover();
       $('playerSelect').focus();
       showTab('player');
-      if (followingPlayback()) setFollow(false);
       api.selectPlayer(p.steamid);
     };
     return b;
@@ -380,7 +385,15 @@ function selectDuel(id) {
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
   requestAnimationFrame(() => { if (S.analysis?.duels.includes(d) && S.selectedDuel === d.id) draw(); });
-  $('watch').onclick = () => api.gotoTick(d.firstContactTick);
+  $('watch').onclick = async () => {
+    if (!S.sync?.netcon || S.sync.anchorTick == null) {
+      showStatus('Ouvre cette démo avec le bouton de replay en haut de la fenêtre, puis sélectionne ce duel.', { error: true });
+      replayButton.focus();
+      return;
+    }
+    const result = await api.watchDuel(S.analysis.player.steamid, d.id, d.firstContactTick);
+    if (!result?.ok) showStatus('Saut indisponible. Attends que la démo soit synchronisée.', { error: true });
+  };
   const list = filteredDuels();
   const idx = list.findIndex((x) => x.id === d.id);
   $('prevDuel').onclick = () => list[idx - 1] && inspectDuel(list[idx - 1].id);
@@ -567,14 +580,16 @@ function syncDuel(force = false, confirmedTick = null) {
   return true;
 }
 function onSync(s) {
+  const changed = s?.playerLocked !== S.sync?.playerLocked;
   S.sync = s;
   if (!s) return;
   // Use a display-only copy for the badges below.
   s = { ...s, rate: F.playbackRate(s) };
   syncDuel();
+  if (changed) updatePlayerPicker();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   const synced = s.anchorTick != null && (s.netcon || live);
-  const label = s.awaitingSeek ? 'Saut en cours…' : synced ? (s.rate === 0 ? 'En pause' : 'Lecture · ' + Number(s.rate.toFixed(3)) + '×') :
+  const label = s.aiming ? 'Sélection de la caméra…' : s.awaitingSeek ? 'Saut en cours…' : synced ? (s.rate === 0 ? 'En pause' : 'Lecture · ' + Number(s.rate.toFixed(3)) + '×') :
     s.netcon ? 'En attente de la démo' : live ? 'CS2 détecté' : 'Analyse locale';
   const localized = window.Locale?.translate(label) ?? label;
   if ($('pillGsi').textContent !== localized) $('pillGsi').textContent = localized;
