@@ -134,7 +134,11 @@ function nowTick() {
   const target = syncedTick(), now = performance.now();
   if (target == null) { shown = null; return null; }
   const rate = O.sync.rate || 0;
-  if (!shown || Math.abs(target - shown.tick) > 0.5 * tr()) { shown = { tick: target, time: now }; return target; }
+  // Apply the confirmed console position on the first paused frame.
+  if (!shown || (O.sync.netcon && rate === 0) || Math.abs(target - shown.tick) > 0.5 * tr()) {
+    shown = { tick: target, time: now };
+    return target;
+  }
   const dt = Math.min(0.1, (now - shown.time) / 1000);
   const pred = shown.tick + rate * tr() * dt;
   let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
