@@ -6,12 +6,15 @@ const $ = (id) => document.getElementById(id);
 const pageReaders = new WeakMap();
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
 const AFTERGLOW_SEC = 3;
+const upcoming = createUpcoming(() => O, () => {
+  if (lastFrameTick != null && O.analysis) renderDuel(lastFrameTick, duelState(lastFrameTick));
+});
 
 api.getState().then((st) => {
   O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
   applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; upcoming.reset(); renderSummary(); });
 api.on('player:loading', (loading) => { O.loading = loading; });
 onPlayerSelection((analysis, sync) => {
   O.analysis = analysis; O.sync = sync; O.loading = null; O.lastKey = null; O.lastLimit = null;
@@ -19,7 +22,7 @@ onPlayerSelection((analysis, sync) => {
 });
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
-api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
+api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); upcoming.refresh(); });
 api.on('overlay:cycle', () => {
   if (!O.settings) return;
   const keys = ['duel', 'summary', 'speed', 'keys'];
@@ -50,6 +53,11 @@ function applySettings() {
     let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY - h - 10 : key === 'chip' ? 10 : H - 170);
     // keep at least part of every box on screen (a saved spot from a bigger monitor)
     x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
+    if (key === 'duel') {
+      x = Math.max(0, Math.min(W - w, x));
+      y = Math.min(y, Math.max(0, H - 300));
+      el.style.maxHeight = Math.max(0, H - y - 10) + 'px';
+    }
     el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   applyDensity();
@@ -111,7 +119,7 @@ function endDrag(e) {
   if (moved) api.setSettings({ widgets: { [w.dataset.key]: { x: w.offsetLeft, y: w.offsetTop } } });
   // give the mouse back to CS2 unless it is still on a handle
   const over = e && document.elementFromPoint(e.clientX, e.clientY);
-  if (!O.edit && !over?.closest('.w-handle, #pb, #hudOptions')) api.setInteractive(false);
+  if (!O.edit && !over?.closest('.w-handle, #pb, #hudOptions, #upcoming')) api.setInteractive(false);
 }
 document.addEventListener('pointerup', endDrag);
 document.addEventListener('pointercancel', endDrag);
@@ -239,15 +247,18 @@ function renderChip(tick) {
 
 function renderDuel(tick, st) {
   const body = $('duelBody');
+  const next = upcoming.render(O.analysis, tick);
   const d = st.active || st.recent;
   if (!d) {
-    O.lastKey = null;
-    if (st.next) {
-      const sec = (st.next.firstContactTick - tick) / tr();
-      const sameRound = roundAt(tick) && roundAt(tick).index === st.next.roundIndex;
-      body.innerHTML = `<div class="d-head"><span class="d-title">Next duel</span><span class="dim">#${st.next.id} · R${st.next.round}</span></div>
-        <div class="d-next">vs <b>${F.esc(st.next.enemyName)}</b> · ${F.weapon(st.next.weapon)} ${sameRound ? `in <b>${Math.max(0, sec).toFixed(1)}s</b>` : `in round ${st.next.round}`}</div>`;
-    } else body.innerHTML = '<div class="d-idle">No more duels for this player.</div>';
+    const sameRound = next && roundAt(tick)?.index === next.roundIndex;
+    const seconds = sameRound && Math.max(0, (next.firstContactTick - tick) / tr()).toFixed(1);
+    const key = 'next:' + next?.id + ':' + seconds;
+    if (O.lastKey === key) return;
+    O.lastKey = key;
+    if (next) {
+      body.innerHTML = `<div class="d-head"><span class="d-title">Next duel</span><span class="dim">#${next.id} · R${next.round}</span></div>
+        <div class="d-next">vs <b>${F.esc(next.enemyName)}</b> · ${F.esc(F.weapon(next.weapon))} ${sameRound ? `in <b>${seconds}s</b>` : `in round ${next.round}`}</div>`;
+    } else body.innerHTML = '<div class="d-idle">No upcoming duels.</div>';
     return;
   }
   const live = !!st.active;
@@ -644,9 +655,10 @@ function renderSummary() {
 let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
 function renderFrame() {
   const tick = nowTick();
+  const connectionChanged = O.sync?.netcon !== lastFrameSync?.netcon;
   if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
   lastFrameSync = O.sync;
-  if (tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
+  if (!connectionChanged && tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
   lastNoTarget = O.sync?.noCameraTarget;
   lastLoading = O.loading;
   lastFrameTick = tick; lastFrameAnalysis = O.analysis;
@@ -662,6 +674,7 @@ function renderFrame() {
     if (keysVisible) renderKeys(cur?.point);
   } else {
     O.lastKey = null;
+    upcoming.render(null, null);
     $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
   for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';

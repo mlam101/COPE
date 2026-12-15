@@ -73,6 +73,12 @@ In the dashboard, open **Bookmarks** to save a name and a playback speed, or use
 
 Use the overlay menu to toggle **Duel**, **Stats**, **Keys**, and **Graph** independently. These choices survive a restart. When the graph is hidden, the menu moves to the status chip. The movement, detailed, and status-only presets remain available with **Ctrl+Shift+H**.
 
+In **Duel**, expand **Upcoming** to browse later encounters by demo time, round, opponent and result. Scroll for more or collapse the list to hide future results. The first-shot symbol and ratio show how many shots were on the ground within COPE's speed limit. Hover over a row to see the sequence, first-shot timing and hits on that opponent.
+
+Use **Filters** to pick one or more opponents and results, then narrow the list by movement. For example, choose **Lost** and **All shots in** to find losses where every shot was within the movement window. The next-duel preview follows the filters while the live card always shows the current encounter. **Clear** removes all filters. Each player keeps their selection until you open another demo. See the [symbol guide and Cache examples](docs/upcoming-duels.md).
+
+With the CS2 console connected, click a row to jump to that player's first contact minus your configured pre-roll. A paused demo stays paused. COPE waits for the recording position before requesting the player's camera.
+
 ### Overlay frame pacing reference
 
 For a repeatable live check on the Spirit–Nemiga Cache recording, use donk at tick 18413 (4:47), 1× speed, the detailed overlay and the same CS2 video settings. Compare overlay animation-frame intervals over ticks 18420–19040 with those over 19360–19680 after the smoke. Keep CS2 in the foreground and compare the same COPE rendering setting across runs. On the reference machine, software rendering previously sustained about 60 frames/s through both intervals.
