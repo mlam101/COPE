@@ -772,7 +772,12 @@ app.whenReady().then(() => {
   gsi.on('error', (e) => broadcast('status', { error: `GSI listener: ${e.message}` }));
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
-  netcon.on('status', (on) => { state.netcon = on; playback.reset(); pushSync(); });
+  netcon.on('status', (on) => {
+    state.netcon = on;
+    if (!on) playback.lastSpeed = null;
+    playback.reset();
+    pushSync();
+  });
   let reconnect = Promise.resolve(false);
   if (process.platform === "win32") {
     replay = new ReplaySession({

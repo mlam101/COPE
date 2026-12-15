@@ -116,9 +116,10 @@ const resumed = 'CGameRules - unpaused on tick 109567, pause duration was 1 tick
 const drain = () => new Promise(resolve => setImmediate(resolve));
 
 test('a pause reads the current demo tick immediately, independently of the game tick', async t => {
-  const { client, clock, sample } = setup();
+  const { client, clock, monitor, sample } = setup();
   let time = 1000;
   t.mock.method(Date, 'now', () => time);
+  t.after(() => monitor.reset());
   await sample(position(100));
   time += 250;
   await sample(position(104));
@@ -137,6 +138,8 @@ test('a pause reads the current demo tick immediately, independently of the game
   assert.equal(clock.rate, 0);
   assert.equal(clock.tick(time + 5000), 105);
   client.emit('line', resumed);
+  // The resume notification starts its own verified read.
+  await drain();
   time += 250;
   await sample(position(109));
   assert.equal(clock.rate, 0.25);
