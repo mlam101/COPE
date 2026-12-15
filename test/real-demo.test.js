@@ -5,7 +5,59 @@ const test = require('node:test');
 const assert = require('node:assert');
 const file = process.env.DUELLENS_TEST_DEMO;
 
-test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, () => {
+// The loader rejects displacements above 600 u/s. A fast airborne segment
+// below that limit can be legitimate, so check the recording independently.
+function verifyTimelineSpeeds(rows, tickSource, id, tickrate) {
+  const fast = [];
+  for (const row of rows) {
+    const [tick, speed] = row;
+    if (speed === null) continue;
+    assert.ok(Number.isFinite(speed) && speed >= 0 && speed <= 600, 'invalid speed at tick ' + tick);
+    if (speed > 400) fast.push(row);
+  }
+  if (!fast.length) return fast;
+
+  const ticks = [...new Set(fast.flatMap(([tick]) => [tick - 1, tick]))];
+  const states = tickSource(ticks, [id]);
+  for (const [tick, speed, , , , , , airborne] of fast) {
+    const prev = states.get(tick - 1)?.get(id);
+    const curr = states.get(tick)?.get(id);
+    assert.ok([prev?.x, prev?.y, curr?.x, curr?.y].every(Number.isFinite), 'missing coordinates at tick ' + tick);
+    assert.ok(airborne && curr.airborne, 'unexpected fast movement on ground at tick ' + tick);
+    const expected = Math.round(Math.hypot(curr.x - prev.x, curr.y - prev.y) * tickrate);
+    assert.equal(speed, expected, 'speed disagrees with positions at tick ' + tick);
+  }
+  return fast;
+}
+
+test('ordinary and unknown speeds need no extra reads, malformed values fail', () => {
+  const noRead = () => assert.fail('unexpected position read');
+  verifyTimelineSpeeds([[1, null], [2, 0], [3, 400]], noRead, 'p', 64);
+  for (const speed of [-1, NaN, Infinity, undefined, '512', 601]) {
+    assert.throws(() => verifyTimelineSpeeds([[1, speed]], noRead, 'p', 64), /invalid speed at tick 1/);
+  }
+});
+
+test('fast timeline samples require airborne state and matching consecutive positions', () => {
+  const positions = (airborne = true, x = 0) => new Map([
+    [9, new Map([['p', { x, y: 0 }]])],
+    [10, new Map([['p', { x: 8, y: 0, airborne }]])],
+    [11, new Map([['p', { x: 8, y: 8, airborne }]])],
+  ]);
+  const row = [10, 512, 1, null, 0, 0, 0, 1];
+  const check = (rows, read) => verifyTimelineSpeeds(rows, read, 'p', 64);
+  check([row, [11, ...row.slice(1)]], (ticks, ids) => {
+    assert.deepEqual(ticks, [9, 10, 11]);
+    assert.deepEqual(ids, ['p']);
+    return positions();
+  });
+  assert.throws(() => check([row], () => positions(false)), /on ground/);
+  assert.throws(() => check([[...row.slice(0, 7), 0]], () => positions()), /on ground/);
+  assert.throws(() => check([row], () => positions(true, null)), /missing coordinates/);
+  assert.throws(() => check([row], () => positions(true, 1)), /disagrees with positions/);
+});
+
+test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, t => {
   const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../src/core/demo-loader');
   const { analyzePlayer } = require('../src/core/analyze');
   const d = loadDemo(file);
@@ -18,8 +70,13 @@ test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELL
   assert.ok(shots.every((s) => s.speed <= 400), 'shot speeds <= 400 u/s, max ' + Math.max(...shots.map((s) => s.speed)));
   assert.ok(a.summary.cope.all.firstShotSpeedAvg < 200, 'first-shot speed avg ' + a.summary.cope.all.firstShotSpeedAvg);
   assert.ok(shots.some((s) => s.speed > 1), 'shot speeds are not all zero');
-  const tl = speedTimeline(d.buffer, p.steamid, d.raw.meta.lastTick, TIMELINE_EVERY, d.raw.meta.buttonsProp);
-  assert.ok(tl.every((r) => r[1] <= 400), 'timeline speeds <= 400');
+  const { lastTick, buttonsProp, tickrate } = d.raw.meta;
+  const tl = speedTimeline(d.buffer, p.steamid, lastTick, TIMELINE_EVERY, buttonsProp, tickrate);
+  const fast = verifyTimelineSpeeds(tl, d.tickSource, p.steamid, tickrate);
+  if (fast.length) {
+    const peak = fast.reduce((max, row) => Math.max(max, row[1]), 0);
+    t.diagnostic(`${p.name}: verified ${fast.length} samples over 400 u/s, first tick ${fast[0][0]}, last tick ${fast.at(-1)[0]}, peak ${peak} u/s`);
+  }
   if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
 });
 

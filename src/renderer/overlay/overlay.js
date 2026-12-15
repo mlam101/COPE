@@ -6,12 +6,15 @@ const $ = (id) => document.getElementById(id);
 const pageReaders = new WeakMap();
 const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
 const AFTERGLOW_SEC = 3;
+const upcoming = createUpcoming(() => O, () => {
+  if (lastFrameTick != null && O.analysis) renderDuel(lastFrameTick, duelState(lastFrameTick));
+});
 
 api.getState().then((st) => {
   O.settings = st.settings; O.header = st.header; O.analysis = st.analysis?.timeline ? st.analysis : null; O.loading = st.loading; O.sync = st.sync;
   applySettings(); renderSummary();
 });
-api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; renderSummary(); });
+api.on('demo:loaded', (h) => { O.header = h; O.analysis = null; O.loading = null; O.lastLimit = null; upcoming.reset(); renderSummary(); });
 api.on('player:loading', (loading) => { O.loading = loading; });
 onPlayerSelection((analysis, sync) => {
   O.analysis = analysis; O.sync = sync; O.loading = null; O.lastKey = null; O.lastLimit = null;
@@ -19,7 +22,7 @@ onPlayerSelection((analysis, sync) => {
 });
 api.on('sync', (s) => { O.sync = s; });
 api.on('settings', (s) => { O.settings = s; applySettings(); });
-api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); });
+api.on('overlay:edit', (on) => { O.edit = on; document.body.classList.toggle('edit', on); applyDensity(); upcoming.refresh(); });
 api.on('overlay:cycle', () => {
   if (!O.settings) return;
   const keys = ['duel', 'summary', 'speed', 'keys'];
@@ -41,7 +44,8 @@ function applySettings() {
   root.style.opacity = s.overlayOpacity ?? 0.95;
   const W = window.innerWidth / (s.overlayScale || 1);
   const H = window.innerHeight / (s.overlayScale || 1);
-  for (const [key, pos] of Object.entries(s.widgets || {})) {
+  const { playback: controls = {}, ...widgets } = s.widgets || {};
+  for (const [key, pos] of Object.entries({ ...widgets, playback: controls })) {
     const el = document.querySelector(`[data-key="${key}"]`);
     if (!el) continue;
     const w = el.offsetWidth || 300, h = el.offsetHeight || 40;
@@ -50,8 +54,19 @@ function applySettings() {
     const hudY = H - (hud.offsetHeight || 280) - Math.max(80, 0.14 * H);
     let x = pos.x ?? ((key === 'speed' || key === 'keys') ? (W - w) / 2 : key === 'chip' ? 10 : W - w - 24);
     let y = pos.y ?? (key === 'speed' ? hudY : key === 'keys' ? hudY - h - 10 : key === 'chip' ? 10 : H - 170);
+    if (key === 'playback') {
+      x = pos.x ?? hud.offsetLeft + hud.offsetWidth - w;
+      y = pos.y ?? hud.offsetTop - h - 2;
+    }
+    x = Math.max(0, Math.min(W - w, x));
+    if (['keys','playback','speed'].includes(key)) y = Math.max(0, Math.min(H - h, y));
     // keep at least part of every box on screen (a saved spot from a bigger monitor)
     x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
+    if (key === 'duel') {
+      x = Math.max(0, Math.min(W - w, x));
+      y = Math.min(y, Math.max(0, H - 300));
+      el.style.maxHeight = Math.max(0, H - y - 10) + 'px';
+    }
     el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   applyDensity();
@@ -60,7 +75,8 @@ function applySettings() {
 function applyDensity() {
   lastFrameTick = undefined;
   for (const el of document.querySelectorAll('.w')) {
-    el.classList.toggle('hidden', !O.edit && O.settings?.widgets[el.dataset.key]?.visible === false);
+    const key = el.dataset.key === 'playback' ? 'speed' : el.dataset.key;
+    el.classList.toggle('hidden', !O.edit && O.settings?.widgets[key]?.visible === false);
   }
   // Keep the menu accessible when the graph is off or the camera has no samples.
   positionMenu();
@@ -70,7 +86,7 @@ function positionMenu() {
   const onGraph = !panel.classList.contains('hidden') && panel.style.visibility !== 'hidden';
   const host = onGraph ? $('graphMenuSlot') : $('chip');
   const options = $('hudOptions');
-  if (options.parentNode !== host) host.appendChild(options);
+  if (options.parentNode !== host) host.insertBefore(options,host.querySelector(':scope > .w-handle'));
 }
 
 // Moving boxes: every box (and the status chip) has a ⠿ handle, so it can be dragged at
@@ -79,7 +95,9 @@ function positionMenu() {
 // "Reset to default" in edit mode, to put boxes back.
 for (const el of document.querySelectorAll('[data-key]')) {
   const h = document.createElement('div');
-  h.className = 'w-handle'; h.textContent = '⠿'; h.title = 'Drag to move · double-click for the default spot';
+  h.className = 'w-handle'; h.title = 'Drag to move · double-click for the default spot';
+  h.innerHTML = '<svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">' +
+    [3,8,13].map(y => '<circle cx="3" cy="'+y+'" r="1.5"/><circle cx="9" cy="'+y+'" r="1.5"/>').join('') + '</svg>';
   el.appendChild(h);
   h.addEventListener('mouseenter', () => { if (!O.edit) api.setInteractive(true); });
   h.addEventListener('mouseleave', () => { if (!O.edit && !drag) api.setInteractive(false); });
@@ -96,14 +114,20 @@ document.addEventListener('pointerdown', (e) => {
   const sc = (O.settings && O.settings.overlayScale) || 1;
   drag = { w, dx: e.clientX / sc - w.offsetLeft, dy: e.clientY / sc - w.offsetTop, sc, moved: false };
   w.classList.add('dragging');
-  w.setPointerCapture(e.pointerId);
+  (handle || w).setPointerCapture(e.pointerId);
   e.preventDefault();
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag) return;
   drag.moved = true;
-  drag.w.style.left = Math.round(e.clientX / drag.sc - drag.dx) + 'px';
-  drag.w.style.top = Math.round(e.clientY / drag.sc - drag.dy) + 'px';
+  const {w,sc,dx,dy} = drag;
+  w.style.left = Math.max(0, Math.min(innerWidth / sc - w.offsetWidth, Math.round(e.clientX / sc - dx))) + 'px';
+  w.style.top = Math.max(0, Math.min(innerHeight / sc - Math.min(w.offsetHeight, 100), Math.round(e.clientY / sc - dy))) + 'px';
+  if (w.id === 'w-speed' && O.settings.widgets.playback?.x == null) {
+    const ctrl = $('w-playback');
+    ctrl.style.left = w.offsetLeft + w.offsetWidth - ctrl.offsetWidth + 'px';
+    ctrl.style.top = Math.max(0, w.offsetTop - ctrl.offsetHeight - 2) + 'px';
+  }
 });
 function endDrag(e) {
   if (!drag) return;
@@ -113,7 +137,7 @@ function endDrag(e) {
   if (moved) api.setSettings({ widgets: { [w.dataset.key]: { x: w.offsetLeft, y: w.offsetTop } } });
   // give the mouse back to CS2 unless it is still on a handle
   const over = e && document.elementFromPoint(e.clientX, e.clientY);
-  if (!O.edit && !over?.closest('.w-handle, #pb, #hudOptions')) api.setInteractive(false);
+  if (!O.edit && !over?.closest('.w-handle, #pb, #hudOptions, #upcoming')) api.setInteractive(false);
 }
 document.addEventListener('pointerup', endDrag);
 document.addEventListener('pointercancel', endDrag);
@@ -136,7 +160,11 @@ function nowTick() {
   const target = syncedTick(), now = performance.now();
   if (target == null) { shown = null; return null; }
   const rate = O.sync.rate || 0;
-  if (!shown || Math.abs(target - shown.tick) > 0.5 * tr()) { shown = { tick: target, time: now }; return target; }
+  // Apply the confirmed console position on the first paused frame.
+  if (!shown || (O.sync.netcon && rate === 0) || Math.abs(target - shown.tick) > 0.5 * tr()) {
+    shown = { tick: target, time: now };
+    return target;
+  }
   const dt = Math.min(0.1, (now - shown.time) / 1000);
   const pred = shown.tick + rate * tr() * dt;
   let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
@@ -228,7 +256,7 @@ function renderChip(tick) {
   } else {
     const r = roundAt(tick);
     // player · round · demo playback speed · manual sync nudge (only when not zero)
-    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : s.rate + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : F.playbackRate(s) + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
   }
   chip.className = 'chip ' + cls;
@@ -237,15 +265,18 @@ function renderChip(tick) {
 
 function renderDuel(tick, st) {
   const body = $('duelBody');
+  const next = upcoming.render(O.analysis, tick);
   const d = st.active || st.recent;
   if (!d) {
-    O.lastKey = null;
-    if (st.next) {
-      const sec = (st.next.firstContactTick - tick) / tr();
-      const sameRound = roundAt(tick) && roundAt(tick).index === st.next.roundIndex;
-      body.innerHTML = `<div class="d-head"><span class="d-title">Next duel</span><span class="dim">#${st.next.id} · R${st.next.round}</span></div>
-        <div class="d-next">vs <b>${F.esc(st.next.enemyName)}</b> · ${F.weapon(st.next.weapon)} ${sameRound ? `in <b>${Math.max(0, sec).toFixed(1)}s</b>` : `in round ${st.next.round}`}</div>`;
-    } else body.innerHTML = '<div class="d-idle">No more duels for this player.</div>';
+    const sameRound = next && roundAt(tick)?.index === next.roundIndex;
+    const seconds = sameRound && Math.max(0, (next.firstContactTick - tick) / tr()).toFixed(1);
+    const key = 'next:' + next?.id + ':' + seconds;
+    if (O.lastKey === key) return;
+    O.lastKey = key;
+    if (next) {
+      body.innerHTML = `<div class="d-head"><span class="d-title">Next duel</span><span class="dim">#${next.id} · R${next.round}</span></div>
+        <div class="d-next">vs <b>${F.esc(next.enemyName)}</b> · ${F.esc(F.weapon(next.weapon))} ${sameRound ? `in <b>${seconds}s</b>` : `in round ${next.round}`}</div>`;
+    } else body.innerHTML = '<div class="d-idle">No upcoming duels.</div>';
     return;
   }
   const live = !!st.active;
@@ -642,9 +673,10 @@ function renderSummary() {
 let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
 function renderFrame() {
   const tick = nowTick();
+  const connectionChanged = O.sync?.netcon !== lastFrameSync?.netcon;
   if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
   lastFrameSync = O.sync;
-  if (tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
+  if (!connectionChanged && tick === lastFrameTick && O.analysis === lastFrameAnalysis && O.loading === lastLoading && lastNoTarget === O.sync?.noCameraTarget) return;
   lastNoTarget = O.sync?.noCameraTarget;
   lastLoading = O.loading;
   lastFrameTick = tick; lastFrameAnalysis = O.analysis;
@@ -660,6 +692,7 @@ function renderFrame() {
     if (keysVisible) renderKeys(cur?.point);
   } else {
     O.lastKey = null;
+    upcoming.render(null, null);
     $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
   for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
