@@ -340,13 +340,41 @@ function renderWeapons() {
 function currentTick() {
   const s = S.sync;
   if (!s || s.anchorTick == null) return null;
-  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * 64;
+  const tickrate = S.analysis?.tickrate || S.header?.meta.tickrate || 64;
+  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tickrate;
   if (s.maxTick != null) t = Math.min(t, s.maxTick);
   return Math.round(t + (s.offsetTicks || 0));
 }
+function followingPlayback() {
+  const s = S.sync;
+  return $('followCs2').checked && s?.anchorTick != null && !s.awaitingSeek &&
+    (s.netcon || (s.gsiAge != null && s.gsiAge < 3000));
+}
+
+function syncDuel(force = false) {
+  if (!S.analysis || S.loading || !followingPlayback()) return false;
+  const { duels, tickrate, player } = S.analysis;
+  const { active, recent, next } = window.DemoSync.duelCardAt(duels, currentTick(), tickrate);
+  const duel = S.sync.noCameraTarget ? null : active || recent;
+  const id = duel?.id ?? null;
+  // A new player can have the same duel number as the previous one.
+  if (force || S.selectedDuel !== id) {
+    selectDuel(id);
+    $('duelTable').querySelector('tr.sel')?.scrollIntoView({ block: 'nearest' });
+  }
+  if (!duel) {
+    const message = S.sync.noCameraTarget ? 'Waiting for a player in the CS2 camera' :
+      'Between duels · ' + player.name + (next ? ' · Next: #' + next.id + ' vs ' + next.enemyName : '');
+    if ($('detail').textContent !== message) $('detail').textContent = message;
+  }
+  return true;
+}
+
 function onSync(s) {
   S.sync = s;
   if (!s) return;
+  // Use a display-only copy for the badges below.
+  s = { ...s, rate: F.playbackRate(s) };
   syncDuel();
   const live = s.gsiAge != null && s.gsiAge < 3000;
   $('pillGsi').className = 'pill ' + (live ? 'on' : '');

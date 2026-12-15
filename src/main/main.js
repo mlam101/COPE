@@ -3,12 +3,16 @@ const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell } = r
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
+const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
 const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
+
+const isWindows = process.platform === 'win32';
+if (isWindows) app.setAppUserModelId(taskbar.appId);
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
@@ -17,6 +21,7 @@ const DEFAULT_SETTINGS = {
   softwareRendering: false,
   widgets: {
     duel: { x: 24, y: 120, visible: false },
+    playback: { x: null, y: null, visible: true }, // docks above the graph until moved
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: false },  // null = right edge
@@ -92,7 +97,7 @@ async function restoreSession() {
 
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
-let overlayEdit = false, restoringBookmark = false;
+let overlayEdit = false, restoringBookmark = false, watchingDuel = false;
 const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
@@ -231,14 +236,15 @@ async function startCameraPreparation(loadId, file) {
   }
   if (state.loadId !== loadId) return;
   choosingFirstPlayer = false;
-  if (id) selectPlayer(id, true);
+  if (id && !restoringBookmark) selectPlayer(id, true);
   worker.postMessage({ type: 'firstPlayer', loadId, steamid: id });
   if (!id) followCamera();
 }
 
 function followCamera() {
+  if (watchingDuel) return;
   const sid = cameraPlayer();
-  if (choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (restoringBookmark || choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
   selectPlayer(sid, true);
 }
@@ -338,10 +344,15 @@ async function selectPlayer(steamid, fromCamera = false) {
 }
 
 // ------------------------------------------------------------------- sync
+const rateLabel = new (require('./playback-rate-label').PlaybackRateLabel)();
 function syncPayload() {
+  const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
+    displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
-    gsiAge: state.gsiSeen ? Date.now() - state.gsiSeen : null, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
+    noCameraTarget: !!(settings.followSpectated && state.header && state.cameraMap === state.header.meta.map &&
+      gsiAge != null && gsiAge < 3000 && !state.header.players.some(p => p.steamid === state.spectating)),
+    gsiAge, netcon: state.netcon, spectating: state.spectating, phase: state.lastPhase,
   };
 }
 let syncTimer = null, playback = null;
@@ -353,16 +364,16 @@ function pushSync() {
 function onGsi(data, at) {
   state.gsiSeen = at;
   state.gameMenu = !data.map && data.player?.activity === 'menu';
-  const sid = data.player?.steamid ? String(data.player.steamid) : null;
-  const changedSpectating = sid !== state.spectating;
-  state.spectating = sid;
+  state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
   state.cameraMap = data.map?.name;
-  if (changedSpectating && sid && !restoringBookmark && settings.followSpectated &&
-      state.header && state.header.players.some((p) => p.steamid === sid) && sid !== state.selected) selectPlayer(sid);
   if (!state.header) return;
   state.lastPhase = data.phase_countdowns ? data.phase_countdowns.phase : null;
-  const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
-  clock.update(est ? est.tick : null, at);
+  // Console readbacks own the playhead during a seek. Let pushSync select
+  // the camera player through the same checks as a normal playback update.
+  if (!state.netcon && state.cameraMap === state.header.meta.map) {
+    const est = estimateTickFromGsi(state.header.rounds, data, clock.tr, clock.tick(at));
+    clock.update(est ? est.tick : null, at);
+  }
   pushSync();
 }
 
@@ -385,9 +396,20 @@ function stepDuel(dir) {
 // ----------------------------------------------------------------- windows
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'DuelLens',
+    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'COPE',
+    icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  if (isWindows) {
+    // Supply the pinning metadata before the first taskbar button appears.
+    dashboard.setAppDetails(taskbar.details({
+      packaged: app.isPackaged,
+      executable: process.execPath,
+      appPath: app.getAppPath(),
+      portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+    }));
+    dashboard.show();
+  }
   restoreWindowPlayers(dashboard);
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));
   dashboard.on('closed', () => { dashboard = null; app.quit(); });
@@ -610,6 +632,35 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
   finally { restoringBookmark = false; pushSync(); }
 });
 ipcMain.handle('demo:goto', (_e, tick, preRoll = true, pauseAtTarget = false) => jumpTo(Number(tick), { preRoll, pauseAtTarget }));
+ipcMain.handle('demo:watchDuel', async (_e, player, id, tick) => {
+  const analysis = state.analysis;
+  if (watchingDuel || restoringBookmark || playback?.pending || !playback?.previous || !netcon?.connected)
+    return { ok: false, error: 'Wait for CS2 to confirm playback.' };
+  if (state.loading || state.selected !== player || analysis?.player.steamid !== player ||
+      !analysis.duels.some(d => d.id === id && d.firstContactTick === tick))
+    return { ok: false, error: 'The selected player or duel changed.' };
+
+  // Ignore transient camera updates while CS2 loads the target round.
+  watchingDuel = true;
+  try {
+    const seek = await jumpTo(tick, { pauseAtTarget: clock.rate === 0 });
+    if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
+      return { ok: false, error: 'CS2 did not confirm the jump.' };
+    if (!netcon.spectate(analysis.player.name))
+      return { ok: false, error: 'Could not select the player in CS2.' };
+    // Let the camera catch up before Follow CS2 can switch the analysis.
+    const end = Date.now() + 1500;
+    while (settings.followSpectated && cameraPlayer() && cameraPlayer() !== player &&
+           Date.now() < end && !playback.pending && state.analysis === analysis)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    if (cameraPlayer() && cameraPlayer() !== player)
+      return { ok: false, error: 'CS2 switched to another player.' };
+    return seek;
+  } finally {
+    watchingDuel = false;
+    pushSync();
+  }
+});
 ipcMain.handle('demo:cmd', (_e, cmd) => {
   if (!netcon) return false;
   switch (cmd && cmd.type) {

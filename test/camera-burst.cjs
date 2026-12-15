@@ -13,14 +13,20 @@ require('./isolated-electron.cjs')(async () => {
   fs.writeFileSync(file, 'cache identity fixture');
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ followSpectated: true, autoInstallGsi: false, gsiPort: 0, netconPort: 0 }));
   const players = ['Alpha', 'Bravo', 'Charlie'].map((name, i) => ({ steamid: String(i + 1), name, team: i ? 3 : 2 }));
-  const { raw, tickSource } = buildMatch({ players, me: '1', rounds: 1, duels: [] });
+  const duels = [10, 40].map(at => ({
+    round: 0, enemy: '3', at, dist: 900, weapon: 'ak47', enemyWeapon: 'ak47', move: 'still',
+    shots: [{ dt: 0.1, hit: true }], enemyShots: [{ dt: 0.15, hit: true }],
+  }));
+  const { raw, tickSource } = buildMatch({ players, me: '1', rounds: 1, duels });
   const header = { meta: { ...raw.meta, file: path.basename(file) }, rounds: raw.rounds, players, movementRoster: players.map(p => p.steamid) };
   const saved = Object.fromEntries(players.map(p => [p.steamid, { ...analyzePlayer(raw, p.steamid, tickSource), timeline: [[900, 0, 1]] }]));
   new AnalysisCache(path.join(profile, 'analysis-cache')).write(file, { header, players: saved, all: [] });
   let gsi;
   GsiServer.prototype.start = function () { gsi = this; return this; };
   Netcon.prototype.connect = function () { this.connected = true; this.emit('status', true); };
-  Netcon.prototype.readDemoPosition = async () => 'Currently playing 900 of 11000 ticks. Minutes:2 File:selection.dem';
+  let tick = 900;
+  Netcon.prototype.gotoTick = () => true; // Keep reporting the old tick until the test confirms the seek.
+  Netcon.prototype.readDemoPosition = async () => `Currently playing ${tick} of 11000 ticks. Minutes:2 File:selection.dem`;
   require('../src/main/main');
   try {
     await app.whenReady();
@@ -44,6 +50,40 @@ require('./isolated-electron.cjs')(async () => {
     assert.equal(await read("S.analysis.player.name"), 'Charlie');
     assert.equal(await overlay.executeJavaScript("O.analysis.player.name"), 'Charlie');
     if (hot) assert.deepEqual(await read('loadNames'), []);
+    const [first, second] = saved['3'].duels;
+    await until(() => read("$('detail').textContent.includes('Next: #1')"));
+    const seek = read(`api.gotoTick(${second.firstContactTick}, false, true)`);
+    await until(() => read('S.sync.awaitingSeek'));
+    gsi.emit('state', { map: { name: raw.meta.map, round: 0 }, player: { steamid: '3' },
+      phase_countdowns: { phase: 'live', phase_ends_in: '105' } }, Date.now());
+    await until(() => read("S.sync.phase === 'live'"));
+    assert.deepEqual(await read('[S.sync.anchorTick, S.selectedDuel]'), [null, null]);
+    tick = second.firstContactTick;
+    assert.ok((await seek).ok);
+    await until(() => read("S.selectedDuel === 2 && $('detail').querySelector('h2')?.textContent.includes('Duel 2')"));
+    await until(async () => await overlay.executeJavaScript('duelState(nowTick()).active?.id') === second.id);
+    // A countdown from another map must not override a confirmed console tick.
+    gsi.emit('state', { map: { name: 'de_nuke', round: 0 }, player: { steamid: '1' },
+      phase_countdowns: { phase: 'live', phase_ends_in: '105' } }, Date.now());
+    await until(() => read("S.sync.spectating === '1'"));
+    assert.deepEqual(await read('[S.analysis.player.name, S.selectedDuel]'), ['Charlie', second.id]);
+    // A spectator without a matching player must not keep the old duel on screen.
+    gsi.emit('state', { map: { name: raw.meta.map } }, Date.now());
+    await until(() => read("S.selectedDuel === null && $('detail').textContent.includes('Waiting for a player')"));
+    gsi.emit('state', { map: { name: raw.meta.map }, player: { steamid: '3' } }, Date.now());
+    await until(() => read('S.selectedDuel === 2'));
+    await read("document.querySelector('#duelTable tr[data-id=\"1\"]').click()");
+    tick = first.firstContactTick;
+    await until(() => read("!$('followCs2').checked && S.sync.anchorTick === " + tick));
+    tick = second.firstContactTick;
+    await until(() => read('S.sync.anchorTick === ' + tick));
+    assert.equal(await read('S.selectedDuel'), first.id);
+    await read("$('followCs2').click()");
+    await until(() => read("S.selectedDuel === 2 && $('followCs2').checked"));
+    if (process.env.COPE_TEST_SCREENSHOT) {
+      await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+      fs.writeFileSync(process.env.COPE_TEST_SCREENSHOT, (await dash.capturePage()).toPNG());
+    }
     console.log('Both renderers committed the last of four camera updates', hot ? 'with prepared curves' : '');
     app.exit(0);
   } catch (e) { console.error(e); app.exit(1); }
