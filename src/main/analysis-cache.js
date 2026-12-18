@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 // Saved analyses, so a demo opened again (also after a restart) does not have
 // to be parsed and analyzed again. One gzipped JSON file per demo, keyed by the
 // demo's path, size and modified time, plus a fingerprint of the analysis code:
@@ -8,7 +9,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 
-const CORE = ['analyze.js', 'demo-loader.js', 'movement-samples.js', 'batch.js', 'weapons.js', 'stats.js'];
+const CORE = ['analyze.js', 'demo-loader.js', 'movement-samples.js', 'batch.js', 'weapons.js', 'weapon-limits.js', 'weapon-versions.js', 'stats.js'];
 const MAX_DEMOS = 60;
 
 // all is set only after every shooter has been analyzed.
@@ -19,7 +20,8 @@ function batchSummary(entry) {
     if (!entry.players?.[steamid] || !counters?.all || !counters?.cope) return null;
     analyses.push({ player: { steamid, name }, summary: { counters } });
   }
-  return { map: entry.header.meta.map, analyses };
+  const weaponData = versions.identity(entry.header.meta.weaponData);
+  return { map: entry.header.meta.map, analyses, ...(weaponData && { weaponData }) };
 }
 
 class AnalysisCache {
@@ -52,7 +54,7 @@ class AnalysisCache {
     try {
       const { key } = this.keyFor(file);
       const data = JSON.parse(fs.readFileSync(this.summaryFile(key), 'utf8'));
-      if (data.key === key && Array.isArray(data.summary?.analyses) &&
+      if (data.key === key && versions.compatible(data.summary?.weaponData) && Array.isArray(data.summary?.analyses) &&
           data.summary.analyses.every(a => a?.player?.steamid && a.summary?.counters?.all && a.summary.counters.cope))
         return data.summary;
     } catch { /* missing, obsolete or incomplete */ }
@@ -71,7 +73,9 @@ class AnalysisCache {
     try { id = this.keyFor(file); } catch { return null; }
     try {
       const data = JSON.parse(zlib.gunzipSync(fs.readFileSync(this.fileOf(id.key))).toString('utf8'));
-      if (data.version !== this.version) return null;
+      const meta = data.header?.meta;
+      if (data.version !== this.version || !versions.compatible(meta?.weaponData)) return null;
+      if (meta?.weaponData) meta.weaponData = versions.resolve(meta.weaponData.patch);
       return { ...data, key: id.key };
     } catch { return null; }
   }

@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
@@ -429,7 +430,7 @@ parentPort.on('message', async (msg) => {
         const { player, duels } = demo.cache.get(steamid);
         return { steamid, name: player.name, duels: duels.map(d => compact(d)) };
       });
-      reply({ ok: true, prepared: { players, map: demo.header.meta.map, rounds: demo.header.rounds } });
+      reply({ ok: true, prepared: { players, weaponData: versions.identity(demo.header.meta.weaponData), map: demo.header.meta.map, rounds: demo.header.rounds } });
     } else if (msg.type === 'analyzeAll') {
       if (!current) throw new Error('No demo loaded');
       const demo = current;
@@ -458,7 +459,7 @@ parentPort.on('message', async (msg) => {
         try {
           const r = await batchDemo(file, report);
           items.push({ file, group, analyses: r.analyses });
-          demos.push({ file, group, map: r.map, ok: true, players: r.analyses.length, cached: r.cached });
+          demos.push({ file, group, map: r.map, weaponData: r.weaponData, ok: true, players: r.analyses.length, cached: r.cached });
         } catch (e) {
           demos.push({ file, group, ok: false, error: String(e.message || e) });
         }

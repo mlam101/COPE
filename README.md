@@ -67,7 +67,11 @@ Open **Spread** from the start screen or under **Progress** during a match. Choo
 
 Try 34 firearms and the Zeus x27 across 46 configurations. Depending on the weapon, you can switch the scope, silencer, burst fire or rapid fire on and off. **Restore game values** resets your edits for the selected configuration.
 
-The parameters come from CS2 1.42.0.2. Hit chances are estimates for a first shot aimed at the head of a stationary target. Shotgun percentages apply to one pellet.
+At startup, COPE reads weapon values from your local CS2 installation. **Spread** shows the source and version. After an update, open **Weapon changes** to see which values changed. If the game files are missing or incomplete, COPE keeps the last valid values or uses its built-in set. Manual edits only affect the simulator.
+
+COPE keeps a local snapshot for each patch it reads. Duels and the overlay use the demo's movement limits when a matching snapshot is available. In **Spread**, clear **Use demo values** to compare with the current version. If the original values are unavailable, COPE flags the estimate. Changes to the game's movement formula or file format may still require an app update.
+
+Hit chances are estimates for a first shot aimed at the head of a stationary target. Shotgun percentages apply to one pellet.
 
 ## Get started
 

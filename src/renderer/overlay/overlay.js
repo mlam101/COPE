@@ -218,16 +218,8 @@ function displaySpeed(tick, current) {
   return current.speed + (next.speed - current.speed) * (tick - Math.floor(tick));
 }
 
-const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
-  deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
-const ALIAS = { 'ak-47': 'ak47', 'm4a4': 'm4a1', 'm4a1-s': 'm4a1_silencer', 'galil ar': 'galilar', 'sg 553': 'sg556', 'desert eagle': 'deagle', 'r8 revolver': 'revolver', 'ssg 08': 'ssg08', 'scar-20': 'scar20', 'mp5-sd': 'mp5sd', 'ump-45': 'ump45', 'sawed-off': 'sawedoff' };
 function limitFor(weapon, scoped) {
-  if (!weapon) return null;
-  const k0 = String(weapon).toLowerCase().replace(/^weapon_/, '');
-  const k = ALIAS[k0] || k0;
-  if (/knife|bayonet|karambit|dagger|c4|grenade|flashbang|smoke|molotov|decoy|incgren/.test(k)) return null;
-  const s = SPEEDS[k] || [240];
-  return (scoped && s[1] ? s[1] : s[0]) * 0.34;
+  return window.WeaponLimits.limit(weapon, scoped, O.header?.meta?.weaponData?.speeds);
 }
 
 function duelState(tick) {

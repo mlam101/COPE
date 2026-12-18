@@ -286,7 +286,17 @@
   <section class="tab page" id="tab-lab" hidden>
     <div class="card lab">
       <div class="lab-picker">
-        <div id="labGroups" class="lab-buttons" role="group" aria-label="Weapon class"></div>
+        <div class="lab-catalog">
+          <div id="labGroups" class="lab-buttons" role="group" aria-label="Weapon class"></div>
+          <label class="chk" hidden><input type="checkbox" id="labHistorical"> Use demo values</label>
+          <span id="labSource"><span id="labOrigin"></span> · <span id="labVersion"></span></span>
+        </div>
+        <div id="labEstimate" class="warn" hidden><span>Demo patch</span> <b id="labPatch"></b> · <span>Original values unavailable. Movement thresholds are estimates.</span></div>
+        <div id="labSaveWarning" class="warn" hidden>Could not save this version for future replays.</div>
+        <details id="labChanges" hidden>
+          <summary><span>Weapon changes</span> · <span id="labRevisions"></span></summary>
+          <div><table><tbody id="labDiff"></tbody></table></div>
+        </details>
         <div id="labWeapon" class="lab-buttons" role="group" aria-label="Weapon"></div>
       </div>
       <div class="lab-top">
@@ -314,7 +324,7 @@
           <div id="labCurve" class="chart-box"></div>
         </div>
         <div class="lab-note">
-          <div class="sub-head"><h3 id="labName"></h3><span class="dim" id="labSource"></span></div>
+          <div class="sub-head"><h3 id="labName"></h3></div>
           <p>Movement adds no penalty up to 34% of maximum speed. Walking with Shift uses a gentler curve up to 52%.</p>
           <p id="labModel"></p>
           <p id="labLimit" class="warn" hidden>Above crouch speed. This simulates a transition.</p>

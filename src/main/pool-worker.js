@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 const { parentPort, workerData } = require('node:worker_threads');
 const { loadDemo, movementColumns } = require('../core/demo-loader');
 const { packMovement, movementReader } = require('../core/movement-samples');
@@ -28,7 +29,7 @@ function build(file, prepared, loaded) {
   if (prepared) {
     for (const player of prepared.players)
       for (const duel of player.duels) duel.side = sides.get(player.steamid)?.get(duel.r);
-    return { key, map: prepared.map, rounds: rounds.length, players: prepared.players };
+    return { key, weaponData: prepared.weaponData, map: prepared.map, rounds: rounds.length, players: prepared.players };
   }
   const { meta } = raw;
   const live = (e) =>
@@ -63,7 +64,7 @@ function build(file, prepared, loaded) {
     const analysis = analyzePlayer(raw, steamid, source);
     return { steamid, name, duels: analysis.duels.map((d) => compact(d, sides.get(steamid)?.get(d.round))) };
   });
-  return { key, map: meta.map, rounds: rounds.length, players };
+  return { key, weaponData: versions.identity(meta.weaponData), map: meta.map, rounds: rounds.length, players };
 }
 if (parentPort && require.main === module) parentPort.postMessage(build(workerData.file, workerData.prepared));
 module.exports = { build };

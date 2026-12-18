@@ -77,7 +77,7 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null) {
   const raw = {
     meta: {
       file: path.basename(file), map: header.map_name || 'unknown', server: header.server_name || null,
-      tickrate: 64, lastTick,
+      tickrate: 64, lastTick, weaponData: require('./weapon-versions').resolve(header.patch_version),
     },
     players: [...names.values()].filter((p) => p.team === 2 || p.team === 3 || fires.some((f) => f.steamid === p.steamid)),
     rounds, fires, hurts, deaths,

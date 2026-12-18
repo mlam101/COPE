@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const CHANNELS = ['batch:progress','review:search','review:goals','review:progress','review:history','demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status', 'import:progress', 'import:choices'];
 
 contextBridge.exposeInMainWorld('api', {
+  weaponCatalog: () => ipcRenderer.invoke('weapons:catalog'),
   poolRead:(file,key,identity)=>ipcRenderer.invoke('review:pool',file,key,identity),
   poolStamp:files=>ipcRenderer.invoke('review:catalog',files),
   goalDetails:key=>ipcRenderer.invoke('review:goalDetails',key),

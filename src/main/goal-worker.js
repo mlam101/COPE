@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
@@ -60,7 +61,8 @@ function shotDetails({ raw, buffer, tickSource }, ids) {
   return Object.fromEntries(ids.map(id=>[id,analyzePlayer(raw,id,source)]));
 }
 
-function enrich({ file, data, cacheDir }, progress = () => {}) {
+function enrich({ file, data, cacheDir, weaponBank }, progress = () => {}) {
+  if (weaponBank) versions.install(weaponBank);
   progress('read');
   const st = fs.statSync(file);
   const resume = createHash('sha256').update(JSON.stringify([path.resolve(file),st.size,st.mtimeMs])).digest('hex');

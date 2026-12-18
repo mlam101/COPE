@@ -1,5 +1,5 @@
 'use strict';
-/* global V, F, Spread, $, svgEl */
+/* global api, V, F, Spread, $, svgEl */
 // The simulator is shared by the standalone and match-backed progress views.
 const renderLab = (() => {
   const groups = { rifle: 'Rifles', sniper: 'Sniper rifles', pistol: 'Pistols', smg: 'SMGs',
@@ -9,6 +9,42 @@ const renderLab = (() => {
   const weapons = Object.entries(Spread.WEAPONS);
   const defaultAlt = w => w.mode === 'Scoped' || w.mode === 'Silencer';
   const remembered = new Map();
+
+  const sourceNames = {
+    game: 'Installed game', cache: 'Last known values', bundled: 'Built-in values',
+    historical: 'Demo version', custom: 'Custom values',
+  };
+  const fields = { maxSpeed: 'max speed', base: 'Standing base', crouch: 'Crouched base', move: 'Run penalty', spread: 'Intrinsic spread' };
+  const units = { maxSpeed: ' u/s', range: ' u', pellets: '' };
+  let catalog = { current: window.SpreadData, source: 'bundled' };
+  let request = 0;
+
+  async function loadCatalog() {
+    const id = ++request;
+    const updated = await api.weaponCatalog().catch(() => null);
+    if (!updated?.current || request !== id) return;
+    catalog = updated;
+    const { current, historical, changes, previous, demo, saved } = catalog;
+    $('labHistorical').parentElement.hidden = !historical;
+    $('labHistorical').checked = !!historical;
+    $('labEstimate').hidden = !demo || demo.exact;
+    $('labPatch').textContent = demo?.patch ?? '—';
+    $('labSaveWarning').hidden = saved !== false;
+    $('labChanges').hidden = !changes.length;
+    $('labRevisions').textContent = previous ? previous + ' → ' + current.version : '';
+    const labels = { ...fields, range: 'Weapon range', pellets: 'Pellets' };
+    $('labDiff').replaceChildren();
+    for (const change of changes) {
+      const row = $('labDiff').insertRow();
+      const unit = units[change.field] ?? ' mrad';
+      for (const value of [current.weapons[change.key].name, change.mode, labels[change.field],
+        change.from + unit, '→', change.to + unit]) row.insertCell().textContent = value;
+    }
+    render();
+  }
+  $('labHistorical').onchange = render;
+  api.on('demo:loaded', loadCatalog);
+  loadCatalog();
 
   function button(parent, name, key, action) {
     const b = document.createElement('button');
@@ -120,7 +156,6 @@ const renderLab = (() => {
   }
   function parameters(w, id) {
     const params = $('labParams');
-    const fields = { maxSpeed: 'max speed', base: 'Standing base', crouch: 'Crouched base', move: 'Run penalty', spread: 'Intrinsic spread' };
     const display = Object.entries(fields).map(([key, title]) =>
       `<label>${title} <input type="number" data-p="${key}" value="${w[key]}" step="any" min="${key === 'maxSpeed' ? 1 : 0}" max="1000"></label>`).join('');
     if (params.dataset.id === id && params.dataset.display === display) return;
@@ -143,12 +178,13 @@ const renderLab = (() => {
 
   function render() {
     if (!Object.hasOwn(Spread.WEAPONS, state.weapon)) state.weapon = 'ak47';
-    const base = Spread.WEAPONS[state.weapon];
+    const selected = $('labHistorical').checked && catalog.historical || catalog.current;
+    const base = selected.weapons[state.weapon];
     state.alt = !!base.alt && (state.alt ?? defaultAlt(base));
     state.pct = Math.max(0, Math.min(100, Number(state.pct) || 0));
     state.walk = !!state.walk && !state.crouch && state.pct <= Spread.WALK;
-    const id = state.weapon + ':' + state.alt;
-    const w = { ...Spread.profile(state.weapon, state.alt), ...overrides.get(id) };
+    const id = [selected.version, state.weapon, state.alt].join(':');
+    const w = { ...Spread.profile(state.weapon, state.alt, selected.weapons), ...overrides.get(id) };
     remembered.set(w.cls, state.weapon);
     for (const b of $('labGroups').children) b.setAttribute('aria-pressed', b.dataset.key === w.cls);
     for (const b of $('labWeapon').children) {
@@ -176,7 +212,12 @@ const renderLab = (() => {
     const error = Spread.inaccuracy(w, pct, state.crouch, state.walk);
     $('labValue').textContent = error.toFixed(2) + ' mrad';
     $('labName').textContent = w.name;
-    $('labSource').textContent = overrides.has(id) ? 'Custom values' : 'CS2 ' + Spread.version;
+    const source = overrides.has(id) ? 'custom' : selected === catalog.historical ? 'historical' : catalog.source;
+    if ($('labSource').dataset.source !== source) {
+      $('labSource').dataset.source = source;
+      $('labOrigin').textContent = sourceNames[source];
+    }
+    $('labVersion').textContent = 'CS2 ' + selected.version;
     $('labModel').textContent = w.pellets > 1
       ? 'Estimate per pellet. The fixed pattern of a full shell is not simulated.'
       : w.key === 'taser' ? 'Estimated contact within Zeus range. Aim at the head of a stationary target.'

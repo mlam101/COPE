@@ -16,7 +16,7 @@ function readAt(file, offset, length) {
   } finally { fs.closeSync(fd); }
 }
 
-function overviewIndex(dir, archive = 'pak01_dir.vpk') {
+function overviewIndex(dir, archive = 'pak01_dir.vpk', weaponsOnly = false) {
   const file = path.join(dir, archive);
   const base = archive.replace(/(?:_dir)?\.vpk$/i, '');
   const h = readAt(file,0,28);
@@ -40,11 +40,12 @@ function overviewIndex(dir, archive = 'pak01_dir.vpk') {
     for (let name; (name=word());) {
       const preload = tree.readUInt16LE(i+4);
       check(tree.readUInt16LE(i+16) === 65535 && i+18+preload <= tree.length);
-      if (keep) {
+      if (weaponsOnly ? folder === 'scripts' && ext === 'vdata_c' && name === 'weapons' : keep) {
         const part = tree.readUInt16LE(i+6);
         const external = part !== 0x7fff;
         const prefix = mapPackage ? 'map/' : preview ? 'preview/' : equipment ? 'gear/' : '';
         index.set(prefix+name,{
+          crc: tree.readUInt32LE(i),
           file: external ? path.join(dir,base+'_'+String(part).padStart(3,'0')+'.vpk') : file,
           offset: tree.readUInt32LE(i+8) + (external ? 0 : start+tree.length),
           size: tree.readUInt32LE(i+12),
@@ -234,4 +235,4 @@ function loadOverview(dir, map) {
   }
   return {...info, icons:equipmentIcons(index), upper:image(map), lower:info.split!=null ? image(map+'_lower') : null};
 }
-module.exports={loadOverview, loadPreview, previewPng, calibration, texture, expandBlock, overviewIndex};
+module.exports={asset, loadOverview, loadPreview, previewPng, calibration, texture, expandBlock, overviewIndex};

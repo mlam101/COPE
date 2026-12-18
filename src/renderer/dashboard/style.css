@@ -242,6 +242,18 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 #tab-review main:has(> #rvLabSlot) > .rvHead:has(#rvStatus:empty) { display: none; }
 #rvLabSlot .sub-head h3 { margin: 0; font-size: 12px; }
 .lab-picker { display: grid; gap: 7px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.lab-catalog { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+#labGroups { margin-right: auto; }
+#labSource { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+#labSource::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: currentColor; }
+#labSource[data-source=game]::before { background: var(--zone-edge); }
+#labSource[data-source=cache]::before, #labChanges summary { color: var(--accent); }
+#labSource[data-source=custom]::before { background: var(--hit); }
+#labSource[data-source=historical]::before { background: #c3a6ff; }
+#labChanges summary { cursor: pointer; }
+#labChanges > div { max-height: 160px; overflow: auto; }
+#labChanges table { max-width: 760px; }
+#labDiff td:nth-child(n+4) { text-align: right; font-variant-numeric: tabular-nums; }
 .lab-buttons, .lab-legend, .lab-values { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lab-buttons [aria-pressed=true] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 #labGroups button:not([aria-pressed=true]) { color: var(--ink-2); background: transparent; border-color: transparent; }

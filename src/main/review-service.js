@@ -16,6 +16,7 @@ function install(app, context) {
     ipcMain.handle('review:' + channel, async (e, ...args) => {
       const ctx = context();
       if (!ctx.win || e.sender !== ctx.win.webContents || e.senderFrame !== e.sender.mainFrame) return null;
+      if (['pool', 'read', 'goalDetails'].includes(channel)) await ctx.weaponReady;
       return fn(ctx, ...args);
     });
   }

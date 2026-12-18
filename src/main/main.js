@@ -89,7 +89,12 @@ function saveSession(patch) {
 function saveBatchResult(result) {
   try { const tmp = batchResultFile() + '.tmp'; fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(result))); fs.renameSync(tmp, batchResultFile()); } catch { /* ignore */ }
 }
-function readBatchResult() { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(batchResultFile())).toString('utf8')); } catch { return null; } }
+function readBatchResult() {
+  try {
+    const result = JSON.parse(zlib.gunzipSync(fs.readFileSync(batchResultFile())).toString('utf8'));
+    return result.demos.every(d => !d.ok || (d.weaponData && weaponVersions.compatible(d.weaponData))) ? result : null;
+  } catch { return null; }
+}
 async function restoreSession() {
   if (session.demo && !currentFile && !importing) await loadDemo(session.demo, { restoring: true });
 }
@@ -188,10 +193,26 @@ ipcMain.on('player:cached', (event, loadId, steamid) => {
 function rememberDetails(details) {
   for (const analysis of details) playerDetails.set(analysis.player.steamid, analysis);
 }
-const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
+const weaponVersions = require('../core/weapon-versions');
+const builtIn = require('../renderer/shared/spread-data');
+let worker;
+const weaponReady = require('./weapon-sync').start(path.join(app.getPath('userData'), 'weapon-data-v1'))
+  .catch(() => null).then(result => {
+    const catalog = result ?? { current: builtIn, versions: { [builtIn.version]: builtIn }, source:'bundled', changes:[] };
+    weaponVersions.install(weaponVersions.profiles(catalog.current, catalog.versions));
+    worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
+    worker.on('message', onWorkerMessage);
+    return catalog;
+  });
+ipcMain.handle('weapons:catalog', async () => {
+  const { current, versions, previous, source, changes, saved } = await weaponReady;
+  const demo = state.header?.meta?.weaponData;
+  return { current, previous, source, changes, saved, demo,
+    historical: demo?.exact && demo.version !== current.version ? versions[demo.version] : null };
+});
 let reqId = 0;
 const pending = new Map();
-worker.on('message', (m) => {
+function onWorkerMessage(m) {
   if (m.preparedCurve) {
     if (m.loadId === state.loadId) {
       const id = m.details.player.steamid;
@@ -222,8 +243,12 @@ worker.on('message', (m) => {
     return;
   }
   if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
-  const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
-const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
+  const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); }
+}
+const ask = async (msg) => {
+  await weaponReady;
+  return new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
+};
 
 function broadcast(channel, payload) {
   for (const w of [dashboard, overlay]) if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
@@ -914,7 +939,10 @@ ipcMain.handle('cache:clear', async () => {
   try { fs.unlinkSync(batchResultFile()); } catch { /* none */ }
   return true;
 });
-ipcMain.handle('session:get', () => ({ batchFiles: session.batchFiles || [], batch: readBatchResult() }));
+ipcMain.handle('session:get', async () => {
+  await weaponReady;
+  return { batchFiles: session.batchFiles || [], batch: readBatchResult() };
+});
 ipcMain.handle('session:batchFiles', (_e, files) => { saveSession({ batchFiles: Array.isArray(files) ? files : [] }); return true; });
 ipcMain.handle('gsi:cfgDir', () => findCs2CfgDir());
 ipcMain.handle('export:json', async () => {
@@ -1000,11 +1028,11 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
-app.on('will-quit', () => { radar.close(); globalShortcut.unregisterAll(); clearInterval(syncTimer); replay?.stop(); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
+app.on('will-quit', () => { radar.close(); globalShortcut.unregisterAll(); clearInterval(syncTimer); replay?.stop(); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker?.terminate(); });
 app.on('window-all-closed', () => app.quit());
 
 require('./review-service').install(app,()=>({
-  relinkHistory,
+  weaponReady, relinkHistory,
   win:dashboard,key:state.header?.resumeKey,file:currentFile,player:state.selected,
   recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
   poolDetails:loadId => ask({ type:'poolDetails', loadId }).then(r => r.prepared),

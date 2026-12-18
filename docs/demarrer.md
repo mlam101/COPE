@@ -53,6 +53,10 @@ Ouvre **Dispersion** depuis l’accueil ou **Progression → Dispersion** pendan
 
 Les 34 armes à feu et le Zeus proposent 46 configurations au total. Selon l’arme, tu peux activer la lunette, le silencieux, la rafale ou le tir rapide. **Valeurs du jeu** rétablit les paramètres de la configuration sélectionnée.
 
+Au démarrage, COPE lit les valeurs des armes dans les fichiers de CS2. **Dispersion** indique leur source et la version du jeu. Après une mise à jour, ouvre **Modifications des armes** pour comparer les anciennes et les nouvelles valeurs. Si le jeu manque ou si ses fichiers sont incomplets, COPE reprend les dernières valeurs valides ou les valeurs intégrées. Les réglages manuels restent propres au simulateur.
+
+COPE conserve localement chaque version lue. Les duels et la surimpression utilisent les seuils de la démo si cette version est disponible. Décoche **Utiliser les valeurs de la démo** pour comparer avec la version actuelle dans le simulateur. Si les valeurs d’époque manquent, COPE indique que les seuils sont estimés. Un changement de formule ou de format de fichier peut nécessiter une mise à jour de COPE.
+
 Les probabilités sont des estimations pour un premier tir, viseur sur la tête d’une cible immobile. Pour les fusils à pompe, elles concernent un seul plomb.
 
 ## Adapter l’affichage

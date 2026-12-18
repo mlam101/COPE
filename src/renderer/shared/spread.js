@@ -8,8 +8,8 @@
   const RANGES = [{ name: 'Close', units: 254 }, { name: 'Mid', units: 654 }, { name: 'Long', units: 1142 }];
   const THRESHOLD = 34, FULL = 95, WALK = 52;
 
-  function profile(key, alt) {
-    const w = WEAPONS[key];
+  function profile(key, alt, weapons = WEAPONS) {
+    const w = weapons[key];
     return { ...w, ...(alt && w.alt), key, secondary: !!(alt && w.alt) };
   }
 

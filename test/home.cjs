@@ -91,6 +91,9 @@ async function run() {
   await page.check('#labCrouch');
   assert.equal(await page.locator('.rc-head b').first().textContent(), 'Courte distance');
   assert.equal(await page.isVisible('.rule-toggle'), false);
+  await page.waitForSelector('#labSource[data-source]');
+  assert.match(await page.textContent('#labOrigin'), /Jeu installé|Dernières valeurs connues|Valeurs intégrées/);
+  const source = await page.getAttribute('#labSource', 'data-source');
   await shot('dispersion');
   await page.uncheck('#labCrouch');
   const profiles = await page.evaluate(() => {
@@ -124,7 +127,9 @@ async function run() {
   await page.press('#labParams [data-p=base]', 'Enter');
   await page.locator('#labParams [data-p=base]').blur();
   assert.equal(await page.textContent('#labValue'), '5.00 mrad');
+  assert.equal(await page.getAttribute('#labSource','data-source'), 'custom');
   await page.click('#labParams button');
+  assert.equal(await page.getAttribute('#labSource','data-source'), source);
   assert.equal(await page.textContent('#labValue'), '80.80 mrad');
   await page.click('#labGroups [data-key=rifle]');
   await page.click('#labWeapon [data-key=ak47]');
@@ -134,6 +139,7 @@ async function run() {
   await page.selectOption('#lang', 'en');
   await page.waitForSelector('#labGroups button:has-text("Rifles")');
   await page.waitForSelector('#labWalkKey:has-text("Walking (Shift)")');
+  assert.match(await page.textContent('#labOrigin'), /Installed game|Last known values|Built-in values/);
   if (shots) await page.locator('#tab-lab .lab').screenshot({ path: path.join(shots, 'spread.png') });
   await page.selectOption('#lang', 'fr');
   await page.waitForSelector('#labWalkKey:has-text("Marche (Maj)")');
@@ -269,6 +275,12 @@ async function run() {
   await page.selectOption('#lang','fr');
   await page.waitForSelector('.rvNav [data-go="16"]:has-text("Dispersion")');
   await page.waitForSelector('#rvLabSlot .rc-head b:has-text("Courte distance")');
+  const catalog = await page.evaluate(() => api.weaponCatalog());
+  assert.equal(catalog.demo.patch, '14200');
+  assert.equal(await page.isVisible('#labEstimate'), !catalog.demo.exact);
+  if (!catalog.demo.exact) {
+    assert.match(await page.textContent('#labEstimate'), /14200.*estimés/);
+  }
   await shot('progress-spread');
   await page.click('.rvNav [data-go="9"]');
   await page.waitForSelector('#rvSearch');

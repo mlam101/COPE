@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { createHash, randomUUID } = require('node:crypto');
@@ -37,7 +38,7 @@ class PoolCache {
     if (!/^[a-f0-9]{64}$/.test(key)) return null;
     try {
       const data = JSON.parse(await fs.readFile(path.join(this.dir, key + '.json'), 'utf8'));
-      return data.key === key && data.players?.length && data.players.every((p) => Array.isArray(p.duels))
+      return data.key === key && data.weaponData && versions.compatible(data.weaponData) && data.players?.length && data.players.every((p) => Array.isArray(p.duels))
         ? data
         : null;
     } catch {
@@ -112,7 +113,7 @@ class PoolCache {
             });
             child.once('error', reject);
             child.once('exit', () => resolve(null));
-            const input = { file, data, cacheDir };
+            const input = { file, data, cacheDir, weaponBank: versions.active() };
             if (child.postMessage) child.postMessage(input);
             else child.send(input);
           });
