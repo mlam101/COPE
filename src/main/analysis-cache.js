@@ -30,7 +30,11 @@ class AnalysisCache {
     const fingerprint = h.digest('hex').slice(0, 12);
     // These Windows builds produce identical stored analyses. Keep
     // existing curves after the switch to columnar reads. Future edits get a new key.
-    this.version = ['8fd2c006645a', '2b7f3242eff3'].includes(fingerprint) ? '15edd098009d' : fingerprint;
+    // The optional event batch for goals leaves regular analyses unchanged.
+    this.version = ({
+      '8fd2c006645a': '15edd098009d', '2b7f3242eff3': '15edd098009d',
+      ffdc728701e0: 'b3226dfd7253',
+    })[fingerprint] ?? fingerprint;
     try { fs.mkdirSync(dir, { recursive: true }); } catch { /* read-only: cache just misses */ }
   }
 

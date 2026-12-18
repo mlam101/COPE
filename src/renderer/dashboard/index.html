@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
@@ -10,66 +10,109 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="home.css">
   <link rel="stylesheet" href="experience.css">
+  <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="goals.css">
 </head>
 <body class="at-home no-demo">
   <header class="topbar">
-    <div class="brand"><span class="logo">◎</span> COPE <span class="tag">Analyse CS2</span></div>
-    <div class="file" id="fileInfo">Aucune démo ouverte</div>
+    <div class="brand"><span class="logo">◎</span> COPE <span class="tag">CS2 analysis</span></div>
+    <div class="file" id="fileInfo">No demo open</div>
     <div class="player-pick" id="playerPickWrap" hidden>
-      <button id="playerSelect" popovertarget="playerMenu" title="Changer de joueur">
+      <button id="playerSelect" popovertarget="playerMenu" title="Switch player">
         <span class="player-avatar" aria-hidden="true">?</span>
-        <span><small>Joueur analysé</small><b id="playerName"></b></span>
+        <span><small>Analyzed player</small><b id="playerName"></b></span>
         <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
       </button>
       <button id="lockPlayer" aria-pressed="false" disabled>
         <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><rect x="3" y="8" width="12" height="9" rx="2"/><path d="M5 8V5a4 4 0 0 1 8 0v3M9 12v1"/></svg>
-        <span>Verrouiller</span>
+        <span>Lock player</span>
       </button>
       <div id="playerMenu" popover>
-        <strong>Changer de joueur</strong>
+        <strong>Switch player</strong>
         <div id="playerChoices"></div>
       </div>
     </div>
     <div class="spacer"></div>
-    <label class="chk" title="Afficher automatiquement la fiche du duel en cours dans CS2"><input id="followCs2" type="checkbox" checked> Syncro CS2</label>
-    <div class="pills">
-      <span class="pill" id="pillGsi" title="État de la lecture dans CS2. L’analyse locale reste accessible sans le jeu.">Analyse locale</span>
-      <span class="pill" id="pillNetcon" title="Console CS2 pour les commandes et les sauts aux duels">Console</span>
+    <button class="btn" id="btnOpen">Open demo</button>
+    <button class="btn" id="btnBookmarks">Bookmarks</button>
+    <button class="btn" id="gameMenuButton" popovertarget="gameMenu">CS2 <span class="pill" id="pillGsi">Local analysis</span> ▾</button>
+    <div id="gameMenu" popover>
+      <strong>CS2 replay</strong>
+      <p class="hint">Analysis and 2D replay work even when CS2 is closed.</p>
+      <span class="pill" id="pillNetcon" title="CS2 controls and duel navigation">Console</span>
+      <label class="chk" title="Automatically show the current duel in CS2"><input id="followCs2" type="checkbox" checked> CS2 sync</label>
+      <button class="btn" id="btnOverlay" disabled>Show overlay</button>
+      <button class="btn" id="checkGame">CS2 diagnostics</button>
     </div>
-    <button class="btn" id="btnBookmarks">Signets</button>
-    <button class="btn" id="btnOpen">Ouvrir une démo</button>
-    <button class="btn primary" id="btnOverlay" disabled>Afficher l’overlay</button>
-    <button class="btn small" id="checkGame">Diagnostic CS2</button>
-    <select id="lang" aria-label="Langue" title="Langue"><option value="fr">FR</option><option value="en">EN</option></select>
-    <button class="btn ghost" id="btnHelp" title="Guide et raccourcis (F1)">Aide</button>
-    <button class="btn ghost icon" id="btnSettings" title="Réglages" aria-label="Réglages">⚙</button>
+    <select id="lang" aria-label="Language" title="Language"><option value="en">EN</option><option value="fr">FR</option></select>
+    <button class="btn ghost" id="btnHelp" title="Guide and shortcuts (F1)">Help</button>
+    <button class="btn ghost icon" id="btnSettings" title="Settings" aria-label="Settings">⚙</button>
   </header>
   <nav class="tabs" id="tabs">
-    <button data-tab="home" class="on">Accueil</button>
-    <button data-tab="player" disabled>Duels</button>
-    <button data-tab="all" disabled>Joueurs</button>
-    <button data-tab="batch">Comparer des démos</button>
-    <button data-tab="lab">Dispersion</button>
+    <button id="navBack" disabled title="Alt + ←" aria-label="Back">←</button>
+    <button id="navForward" disabled title="Alt + →" aria-label="Forward">→</button>
+    <button data-tab="home" class="on">Library</button>
+    <button data-tab="review" disabled>Match</button>
+    <button id="navProgress">Progress</button>
+    <span class="context-nav">
+      <button data-tab="batch">Compare demos</button>
+      <button data-tab="all" disabled>Players</button>
+    </span>
     <span class="spacer"></span>
-    <button id="mode" aria-pressed="false" hidden>Mode expert</button>
-    <button id="btnReplay" type="button" hidden title="Session locale avec -insecure et mot de passe temporaire. Ferme CS2 avant de jouer en ligne.">
+    <label class="chk rvAutoPlay"><input id="rvAutoPlay" type="checkbox"><span>Autoplay</span></label>
+    <button id="navSession" hidden><span>My session</span> <b id="rvSessionCount">0</b></button>
+    <button id="mode" aria-pressed="false" hidden>Expert mode</button>
+    <button id="btnReplay" type="button" hidden title="Local session with -insecure and a temporary password. Exit CS2 before playing online.">
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2.5a1 1 0 0 1 1.5-.86l9 5.5a1 1 0 0 1 0 1.72l-9 5.5A1 1 0 0 1 3 13.5Z"/></svg>
-      <span>Lancer CS2 en mode replay</span>
+      <span>Launch CS2 in replay mode</span>
     </button>
-    <label class="rule-toggle" title="Rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"><input type="checkbox" id="copeRules" checked> Règles COPE</label>
+    <label class="rule-toggle" title="Checked — Stats count only rifle and Desert Eagle duels ending in a kill or death, and only shots in the last 2 seconds before it.&#10;Unchecked — Stats include every duel, every weapon and every shot, even without a kill."><input type="checkbox" id="copeRules" checked> COPE rules</label>
   </nav>
-  <div class="status-line"><div class="statusbar" id="status" role="status"></div><button class="btn small" id="errorDetail" hidden>Détails</button><span id="timelineProgress" role="status" hidden></span></div>
+  <div class="status-line"><div class="statusbar" id="status" role="status"></div><button class="btn small" id="errorDetail" hidden>Details</button><span id="timelineProgress" role="status" hidden></span>
+    <div class="index-controls">
+      <span id="indexState" role="status"></span>
+      <button id="indexNow" class="btn small" hidden>Index this demo</button>
+    </div>
+  </div>
+  <dialog id="removeIndex" aria-labelledby="removeTitle">
+    <h2 id="removeTitle">Remove this demo from the index?</h2>
+    <b id="removeName"></b>
+    <p>Both teams’ stats will be removed from tracking. The file, notes and bookmarks will be kept.</p>
+    <p id="removeHint">To add it back, click “Index” in My demos.</p>
+    <form method="dialog" class="dialog-actions">
+      <button class="btn" value="cancel" autofocus>Cancel</button>
+      <button class="btn" id="confirmRemove" value="remove">Remove from index</button>
+    </form>
+  </dialog>
 
-  <div id="workBar" hidden><span id="workStage"></span><progress id="workProgress"></progress><span id="workEta"></span><button class="btn small" id="cancelTransfer">Annuler</button></div>
-
+  <dialog id="actionDialog" aria-labelledby="actionTitle" aria-describedby="actionMessage">
+    <h2 id="actionTitle"></h2>
+    <p id="actionMessage"></p>
+    <form method="dialog" class="dialog-actions">
+      <button class="btn" id="actionCancel" value="cancel" autofocus></button>
+      <button class="btn primary" id="actionAccept" value="accept"></button>
+    </form>
+  </dialog>
+  <div id="workBar" hidden>
+    <span id="workStage"></span>
+    <div class="work-track"><progress id="workProgress"></progress></div>
+    <span id="workEta"></span><button class="btn small" id="cancelTransfer">Cancel</button>
+  </div>
+  <div id="updateAvailable" hidden><button class="link" id="viewUpdate">Verified update available</button></div>
+  <dialog class="sideDrawer" id="sessionDrawer"></dialog>
+  <section class="tab" id="tab-review" hidden></section>
   <section class="tab page" id="tab-home">
     <main id="empty" class="home">
       <section id="drop" class="intro">
         <div class="eyebrow">COUNTER-STRIKE 2</div>
-        <h1>Revois tes duels.</h1>
-        <p>Analyse tes déplacements et tes tirs, puis retrouve<br>chaque duel dans CS2 avec l’overlay de COPE.</p>
-        <div class="actions"><button class="btn primary" id="btnOpen2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Ouvrir une démo</button><button id="fromLink" class="btn">Importer un lien</button></div>
-        <div class="dropTypes">Ou dépose un fichier ici · DEM, ZIP, RAR, 7Z, BZ2</div>
+        <h1>Review your duels.</h1>
+        <p>Analyze movement and shots, then revisit<br>each duel in CS2 with the COPE overlay.</p>
+        <div class="actions"><button class="btn primary" id="btnOpen2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Open demo</button><button id="fromLink" class="btn">Import a link</button></div>
+        <div class="dropTypes">Or drop a file here · DEM, ZIP, RAR, 7Z, BZ2</div>
+        <div class="opening-choice">
+          <label>When opening <select id="openMode" aria-describedby="modeHelp"><option value="auto">Index all players</option><option value="off">Open without indexing</option></select></label>
+          <small id="modeHelp"></small>
+        </div>
         <svg class="trace" aria-hidden="true" viewBox="0 0 460 240">
           <defs>
             <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#828fa4" opacity=".27"/></pattern>
@@ -85,74 +128,93 @@
           <circle cx="243" cy="162" r="13" fill="none" stroke="#b9f477" stroke-width="2"/>
         </svg>
       </section>
-      <div class="helpRow"><button class="link" id="learn">▷ Essayer avec une démo guidée</button><button class="link" id="rescan">↻ Rechercher les démos de CS2</button></div>
+      <div class="helpRow"><button class="link" id="learn">▷ Try a guided demo</button><button class="link" id="rescan">↻ Find CS2 demos</button></div>
       <section class="library" id="recent" hidden>
-        <div class="library-bar"><h2>Mes démos <span id="demoCount"></span></h2>
-          <select id="sourceFilter" aria-label="Origine"><option value="">Toutes</option><option value="history">Récentes</option><option value="discovered">Détectées</option></select>
-          <input type="search" id="demoSearch" placeholder="Carte, joueur ou fichier…" aria-label="Rechercher une démo">
-          <button class="btn" aria-pressed="false" id="favorites">☆ Favoris</button>
+        <div class="library-bar"><h2>My demos <span id="demoCount"></span></h2>
+          <select id="sourceFilter" aria-label="Source"><option value="">All</option><option value="pool">Entire index</option><option value="ready">Indexed</option><option value="outside">Not indexed</option><option value="history">Recent</option><option value="discovered">Discovered</option></select>
+          <input type="search" id="demoSearch" placeholder="Map, player or file…" aria-label="Search demos">
+          <button class="btn" aria-pressed="false" id="favorites">☆ Favorites</button>
         </div>
-        <ul id="recentList"></ul><p id="noResults" hidden>Aucune démo ne correspond. <button class="link" id="resetSearch">Tout afficher</button></p>
+        <div id="poolInfo"></div>
+        <div id="librarySelection" hidden>
+          <label><input id="selectAllDemos" type="checkbox"><span id="selectAllLabel"></span></label>
+          <strong id="selectionCount" role="status"></strong>
+          <button class="btn" id="bulkIndex"></button>
+          <button class="btn" id="bulkExclude"></button>
+          <button class="btn" id="bulkInclude"></button>
+          <button class="btn" id="bulkRemove"></button>
+          <button class="link" id="clearSelection"></button>
+        </div>
+        <ul id="recentList"></ul><p id="noResults" hidden>No matching demos. <button class="link" id="resetSearch">Show all</button></p>
       </section>
-      <section id="guide"><h2>Premiers pas</h2>
-        <ol><li><b>Choisis un match</b>Ouvre une démo ou son archive. L’analyse se fait sur ton PC.</li>
-          <li><b>Sélectionne un joueur</b>Parcours ses duels et ses statistiques, même si CS2 est fermé.</li>
-          <li><b>Regarde le replay</b>Ouvre Steam, ferme CS2, puis clique sur « Lancer CS2 en mode replay ».</li></ol>
+      <section id="guide"><h2>Getting started</h2>
+        <ol><li><b>Choose a match</b>Open a demo or archive. Analysis runs on your PC.</li>
+          <li><b>Select a player</b>Review their duels and stats even with CS2 closed.</li>
+          <li><b>Watch the replay</b>Open Steam, close CS2 and select “Launch CS2 in replay mode”.</li></ol>
       </section>
-      <footer><button class="link" id="findDemo">Où trouver une démo ?</button><label class="chk"><input type="checkbox" id="resumeLast"> Rouvrir la dernière démo au démarrage</label></footer>
+      <footer><button class="link" id="findDemo">Where can I find a demo?</button><label class="chk"><input type="checkbox" id="resumeLast"> Reopen the last demo on startup</label></footer>
     </main>
   </section>
-  <div id="dropHint" hidden>Dépose une démo ou une archive ici</div>
+  <div id="dropHint" hidden>Drop a demo or archive here</div>
   <dialog id="linkDialog">
-    <form id="linkForm"><h2>Importer un lien</h2><p>Utilise un lien HTTPS direct vers une démo ou une archive publique (2 Go maximum). Les pages de match et les liens nécessitant une connexion ne sont pas pris en charge.</p>
-    <input required type="url" pattern="https://.+" id="address" placeholder="https://…" aria-label="Lien HTTPS" autocomplete="off">
-    <div class="dialog-actions"><button type="button" class="btn" data-close>Annuler</button><button class="btn primary">Télécharger</button></div></form>
+    <form id="linkForm"><h2>Import a link</h2><p>Use a direct HTTPS link to a public demo or archive (2 GB maximum). Match pages and links requiring sign-in are unsupported.</p>
+    <input required type="url" pattern="https://.+" id="address" placeholder="https://…" aria-label="HTTPS link" autocomplete="off">
+    <div class="dialog-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Download</button></div></form>
   </dialog>
-  <dialog id="entries"><h2>Choisis la démo à extraire</h2><div id="entryList"></div><button class="btn" data-close>Annuler</button></dialog>
-  <dialog id="health"><h2>Diagnostic CS2</h2><div id="checks" role="status"></div>
-    <div class="dialog-actions"><button id="again" class="btn">Vérifier à nouveau</button><button id="fix" class="btn">Réglages</button><button class="btn primary" data-close>Fermer</button></div>
+  <dialog id="entries"><h2>Choose a demo to extract</h2><div id="entryList"></div><button class="btn" data-close>Cancel</button></dialog>
+  <dialog id="health"><h2>CS2 diagnostics</h2><div id="checks" role="status"></div>
+    <div class="dialog-actions"><button id="again" class="btn">Check again</button><button id="fix" class="btn">Settings</button><button class="btn primary" data-close>Close</button></div>
   </dialog>
   <dialog id="tour"><div class="eyebrow" id="step"></div><h2 id="tourTitle"></h2><p id="guideText"></p><div id="tourContent"></div>
-    <div class="dialog-actions"><button class="btn" data-close>Quitter</button><span class="spacer"></span><button id="goBack" class="btn">Précédent</button><button id="goNext" class="btn primary">Suivant</button></div>
+    <div class="dialog-actions"><button class="btn" data-close>Exit</button><span class="spacer"></span><button id="goBack" class="btn">Previous</button><button id="goNext" class="btn primary">Next</button></div>
   </dialog>
   <dialog id="help" aria-labelledby="helpTitle">
-    <h2 id="helpTitle">Bien démarrer avec COPE</h2>
-    <h3>Où trouver une démo ?</h3>
-    <p>Dans CS2, télécharge une partie depuis ton historique de matchs. Dans Steam, ouvre les fichiers locaux de CS2 puis le dossier <code>game › csgo › replays</code>. Tu peux aussi ouvrir directement une archive ZIP, RAR, 7Z ou BZ2.</p>
-    <h3>Comment reprendre une analyse ?</h3>
-    <p>Dans Accueil, clique sur une démo pour retrouver le dernier joueur consulté. L’étoile l’ajoute aux favoris. Garde le fichier à son emplacement pour pouvoir le rouvrir.</p>
-    <h3>Comment voir l’overlay sous Windows ?</h3>
-    <p>Ouvre Steam et ferme CS2. Depuis Duels, lance le mode replay. Dans CS2, choisis le plein écran fenêtré. L’overlay s’affiche lorsque CS2 est au premier plan.</p>
-    <p>Le mode replay lance le jeu avec <code>-insecure</code> et un mot de passe temporaire. Ferme CS2 et relance-le normalement depuis Steam avant de jouer en ligne.</p>
-    <h3>Raccourcis</h3>
-    <p><kbd>Ctrl + O</kbd> Ouvrir une démo　 <kbd>Ctrl + L</kbd> Accueil　 <kbd>F1</kbd> Aide</p>
-    <p><kbd>Ctrl + Maj + O</kbd> Afficher ou masquer l’overlay</p>
-    <p><kbd>Ctrl + Maj + E</kbd> Déplacer les panneaux de l’overlay</p>
-    <form method="dialog" class="dialog-actions"><button class="btn primary">Fermer</button></form>
+    <h2 id="helpTitle">Getting started with COPE</h2>
+    <h3>Which view should I use?</h3>
+    <p>In Match, pick a round and an event. The map and timeline stay visible. Choose Duels to compare shots and My session to save sequences for practice.</p>
+    <p>Use Progress → Demo history to review a player across demos. Use Compare demos to compare groups of players by folder.</p>
+    <h3>Where can I find a demo?</h3>
+    <p>Download a match from your match history in CS2. In Steam, browse the local files for CS2 and open <code>game › csgo › replays</code>. You can also open a ZIP, RAR, 7Z or BZ2 archive directly.</p>
+    <h3>How do I resume an analysis?</h3>
+    <p>In Library, click a demo to return to the last player viewed. Use the star to mark favorites. COPE reads local .dem files in place. If you move them, choose Find missing demos… in Library and select the new folder.</p>
+    <h3>How do I display the overlay on Windows?</h3>
+    <p>Open Steam and close CS2. From Match, start replay mode. Set CS2 to Fullscreen Windowed. The overlay appears when CS2 is in the foreground.</p>
+    <p>Replay mode starts the game with <code>-insecure</code> and a temporary password. Exit CS2 and relaunch normally through Steam before playing online.</p>
+    <h3>Shortcuts</h3>
+    <p><kbd>Ctrl + O</kbd> Open demo　 <kbd>Ctrl + L</kbd> Library　 <kbd>Alt + ←</kbd> Back　 <kbd>Alt + →</kbd> Forward　 <kbd>F1</kbd> Help</p>
+    <h3>While CS2 is in the foreground</h3>
+    <p><kbd>Ctrl + Shift + ← / →</kbd> Previous or next duel in CS2</p>
+    <p><kbd>Ctrl + Shift + ↑ / ↓</kbd> Adjust sync by 0.25 seconds</p>
+    <p><kbd>Ctrl + Shift + R</kbd> Replay the current duel</p>
+    <p><kbd>Ctrl + Shift + H</kbd> Cycle overlay details</p>
+    <p><kbd>Ctrl + Shift + O</kbd> Show or hide the overlay</p>
+    <p><kbd>Ctrl + Shift + E</kbd> Move overlay panels</p>
+    <form method="dialog" class="dialog-actions"><button class="btn primary">Close</button></form>
   </dialog>
-  <div id="updateAvailable" hidden><button class="link" id="viewUpdate">Mise à jour vérifiée disponible</button></div>
-  <dialog id="diagnostic"><h2>Détails de l’erreur</h2><pre></pre><form method="dialog"><button class="btn">Fermer</button></form></dialog>
+  <dialog id="diagnostic"><h2>Error details</h2><pre></pre><form method="dialog"><button class="btn">Close</button></form></dialog>
   <section class="tab" id="tab-player" hidden>
-    <div id="roster" hidden><h1>Quel joueur veux-tu analyser ?</h1><p>Choisis un joueur pour afficher ses duels. Tu pourras en changer en haut de la fenêtre.</p><div id="teams"></div></div>
+    <div id="roster" hidden><h1>Which player would you like to analyze?</h1><p>Choose a player to view their duels. Switch players at the top of the window.</p><div id="teams"></div></div>
     <div id="waiting" hidden role="status"></div>
   <main id="app" class="app" hidden>
     <section class="kpis" id="kpis"></section>
 
     <section class="grid-2">
-      <div class="card duel-list-card">
+      <div class="card duel-list-card" id="duelListCard">
         <div class="card-head">
-          <h2>Duels</h2>
+          <h2>Duels <span class="hint" id="duelCount" role="status"></span></h2>
+          <button id="resetDuels" class="link" hidden>Clear filters</button>
           <div class="filters">
-            <select id="fOutcome"><option value="">Tous les résultats</option><option value="won">Gagné</option><option value="lost">Perdu</option><option value="traded">Échangé</option><option value="other">Autre</option></select>
-            <select id="fWeapon"><option value="">Toutes les armes</option></select>
-            <select id="fMove"><option value="">Tous les mouvements</option><option value="counter-strafed">Touche opposée détectée</option><option value="braked-mixed">Touche opposée + impact</option><option value="braked-hit">Ralenti après un impact</option><option value="braked">Autre freinage</option><option value="braked-no-input">Freinage · touches inconnues</option><option value="stationary">Sous le seuil de vitesse</option><option value="moving">Tir en mouvement</option></select>
-            <label class="chk"><input type="checkbox" id="fOpening"> Ouvertures</label>
+            <select id="fOutcome"><option value="">All outcomes</option><option value="won">Won</option><option value="lost">Lost</option><option value="traded">Traded</option><option value="other">Other</option></select>
+            <select id="fWeapon" aria-label="Weapon"><option value="">All weapons</option></select>
+            <select id="fMove"><option value="">Any movement</option><option value="counter-strafed">Opposite key detected</option><option value="braked-mixed">Opposite key + hit</option><option value="braked-hit">Slowed after a hit</option><option value="braked">Other braking</option><option value="braked-no-input">Braked · inputs unavailable</option><option value="stationary">Within the movement limit</option><option value="moving">Shot while moving</option></select>
+            <label class="chk"><input type="checkbox" id="fOpening"> Opening only</label>
           </div>
         </div>
         <div class="table-wrap"><table class="duels" id="duelTable"><thead><tr>
-          <th data-k="id">#</th><th data-k="round">M.</th><th data-k="enemyName">Adversaire</th><th data-k="weapon">Arme</th>
-          <th data-k="outcome">Résultat</th><th data-k="shotsFired" class="num">Tirs</th><th data-k="accuracy" class="num">Préc.</th>
-          <th data-k="firstShotSpeed" class="num" title="Vitesse au premier tir">Vit. 1</th><th data-k="counterStrafe">Dépl.</th><th data-k="timeToKillMs" class="num">TTK</th>
+          <th data-k="id">#</th><th data-k="round">Rd</th><th data-k="enemyName">Opponent</th><th data-k="weapon">Weapon</th>
+          <th data-k="outcome">Result</th><th data-k="shotsFired" class="num">Shots</th><th data-k="accuracy" class="num">Acc</th>
+          <th data-k="firstShotSpeed" class="num" title="Speed at first shot">1st spd</th><th data-k="counterStrafe">Move type</th><th data-k="timeToKillMs" class="num">TTK</th>
+          <th data-k="damageDealt" class="num" title="Raw damage">Dmg</th><th class="rvAction">Session</th>
         </tr></thead><tbody></tbody></table></div>
       </div>
 
@@ -161,16 +223,16 @@
 
     <section class="grid-3">
       <div class="card">
-        <div class="card-head"><h2>Précision selon la vitesse</h2><span class="hint">part de la vitesse maximale au moment du tir</span></div>
+        <div class="card-head"><h2>Accuracy by movement speed</h2><span class="hint">share of max speed when firing</span></div>
         <div id="speedBuckets" class="chart-box"></div>
-        <p class="note">La bande verte indique la zone sous le seuil de mouvement de 34 %.</p>
+        <p class="note">The green band marks the area below the 34% movement limit.</p>
       </div>
       <div class="card">
-        <div class="card-head"><h2>Duels par manche</h2><div class="legend"><span><span class="sq good"></span>Gagné</span><span><span class="sq critical"></span>Perdu</span><span><span class="sq warning"></span>Échangé</span><span><span class="sq neutral"></span>Sans élimination</span></div></div>
+        <div class="card-head"><h2>Duels by round</h2><div class="legend"><span><span class="sq good"></span>Won</span><span><span class="sq critical"></span>Lost</span><span><span class="sq warning"></span>Traded</span><span><span class="sq neutral"></span>No kill</span></div></div>
         <div id="roundStrip" class="round-strip"></div>
       </div>
       <div class="card">
-        <div class="card-head"><h2>Par arme</h2></div>
+        <div class="card-head"><h2>By weapon</h2></div>
         <table class="mini" id="weaponTable"></table>
       </div>
     </section>
@@ -180,8 +242,8 @@
   <section class="tab page" id="tab-all" hidden>
     <div class="card">
       <div class="card-head">
-        <h2>Joueurs de la démo</h2>
-        <div class="filters"><input type="search" id="allSearch" placeholder="Chercher un joueur…"><button class="btn small" id="btnAllRun" title="Analyse automatique à l’ouverture">Relancer l’analyse</button><button class="btn small" id="btnAllCsv">Exporter en CSV</button></div>
+        <h2>Players in this demo</h2>
+        <div class="filters"><input type="search" id="allSearch" placeholder="Search players…"><button class="btn small" id="btnAllRun" title="Automatic analysis on open">Re-analyze</button><button class="btn small" id="btnAllCsv">Export CSV</button></div>
       </div>
       <p class="hint" id="allHint">Analyze every player of the loaded demo and compare their run-and-gun numbers. Click a row to open that player's duels.</p>
       <div class="table-wrap tall"><table class="cope" id="allTable"></table></div>
@@ -192,10 +254,21 @@
   <section class="tab page" id="tab-batch" hidden>
     <div class="card">
       <div class="card-head">
-        <h2>Comparer des démos</h2>
-        <div class="filters"><button class="btn small" id="btnBatchAdd">Ajouter des démos ou des dossiers…</button><button class="btn small primary" id="btnBatchRun" disabled>Analyser</button><button class="btn small" id="btnBatchCsv" disabled>Exporter en CSV</button></div>
+        <h2>Compare groups of players</h2>
+        <div class="filters">
+          <button class="btn small" id="btnBatchIndexed">Choose indexed demos…</button>
+          <button class="btn small" id="btnBatchAdd">Add demos…</button><button class="btn small" id="btnBatchFolder">Add folders…</button><button class="btn small primary" id="btnBatchRun" disabled>Analyze</button><button class="btn small" id="btnBatchCsv" disabled>Export CSV</button></div>
       </div>
-      <p class="hint">Le nom du dossier détermine le groupe. Place les démos de chaque groupe dans un dossier distinct pour comparer les joueurs.</p>
+      <p class="hint">Compare player stats across groups. Each folder forms a group. For indexed demos, you can name your own groups.</p>
+      <p class="hint">To track a player across matches, open a demo and select the player in Match. <button id="toTrends" class="link">View demo history</button></p>
+      <div id="batchNotice" role="status" class="hint"></div>
+      <div id="batchProgress" hidden>
+        <div class="batch-stage">
+          <strong id="batchCount"></strong><span id="batchName"></span>
+          <span id="batchStep" role="status"></span><span id="batchElapsed"></span>
+        </div>
+        <div class="work-track"><progress id="batchMeter" aria-labelledby="batchCount batchName batchStep"></progress></div>
+      </div>
       <div id="batchFiles" class="batch-files"></div>
     </div>
     <div id="batchResults" hidden>
@@ -203,8 +276,8 @@
       <div class="card" id="speedDistCard"></div>
       <div class="card" id="bulletsCard"></div>
       <div class="card">
-        <div class="card-head"><h2>Joueurs de toutes les démos</h2><input type="search" id="batchSearch" placeholder="Chercher un joueur…"></div>
-        <p class="hint">Clique sur un joueur pour l’ajouter au graphique.</p>
+        <div class="card-head"><h2>Players across demos</h2><input type="search" id="batchSearch" placeholder="Search players…"></div>
+        <p class="hint">Click a player to add them to the chart.</p>
         <div class="table-wrap tall"><table class="cope" id="batchTable"></table></div>
       </div>
     </div>
@@ -239,71 +312,97 @@
     </div>
   </section>
 
-  <dialog id="bookmarks" aria-labelledby="bookmarksTitle">
-    <h2 id="bookmarksTitle">Signets</h2>
+  <dialog class="sideDrawer" id="indexedChooser" aria-labelledby="indexedTitle">
+    <form method="dialog" class="rvHead">
+      <h2 id="indexedTitle"><span data-add-only>Indexed demos</span><span data-edit-only hidden>Edit group</span></h2>
+      <button class="btn">Cancel</button>
+    </form>
+    <p data-edit-only hidden>Uncheck a demo to remove it from this group. Selecting a demo from another group will move it here when you save.</p>
+    <p data-add-only>Choose demos for this comparison. Your tracking settings will stay the same.</p>
+    <input id="indexedFind" type="search" aria-label="Search by demo, map or player" placeholder="Search by demo, map or player" autofocus>
+    <button id="indexedBrowse" data-edit-only hidden class="btn small">Add demos…</button>
+    <p id="indexedBrowseError" role="alert" hidden>Could not open the selection. Check file access and try again.</p>
+    <label class="pickerAll" data-add-only><input type="checkbox" id="indexedAll"> Select all visible demos</label>
+    <div id="indexedRows"></div>
+    <p id="indexedPending" hidden>Some demos are still being indexed.</p>
+    <p id="indexedEmpty" hidden>No indexed demos yet. Add demos from the library or choose files directly.</p>
+    <p id="indexedNone" hidden>No matching demos.</p>
+    <form id="indexedConfirm">
+      <label for="indexedGroup"><span data-add-only>Group name (optional)</span><span data-edit-only hidden>Group name</span></label>
+      <input id="indexedGroup" type="text" maxlength="60" placeholder="Use each demo’s folder name">
+      <p id="indexedConflict" role="alert" hidden>This group name is already in use.</p>
+      <p id="indexedMinimum" hidden>Keep at least one demo or remove the entire group from the comparison.</p>
+      <button class="btn primary" disabled><span data-add-only>Add to comparison</span><span data-edit-only hidden>Save changes</span> · <span id="indexedCount" aria-live="polite">0</span></button>
+    </form>
+  </dialog>
+  <dialog class="sideDrawer" id="bookmarks" aria-labelledby="bookmarksTitle">
+    <form method="dialog" class="rvHead">
+      <h2 id="bookmarksTitle">Bookmarks</h2>
+      <button class="btn">Close</button>
+    </form>
     <form id="bookmarkForm" class="bookmark-form">
-      <input id="bookmarkName" aria-label="Nom du signet" maxlength="100" placeholder="Nom (facultatif)">
-      <select id="bookmarkRate" aria-label="Vitesse de lecture">
-        <option value="">Vitesse actuelle</option><option>0.1</option><option>0.125</option><option>0.25</option>
+      <input id="bookmarkName" type="text" autofocus aria-label="Bookmark name" maxlength="100" placeholder="Name (optional)">
+      <select id="bookmarkRate" aria-label="Playback speed">
+        <option value="">Current speed</option><option>0.1</option><option>0.125</option><option>0.25</option>
         <option>0.5</option><option>1</option><option>1.5</option><option>2</option><option>4</option><option>8</option>
       </select>
-      <button class="btn primary">Enregistrer ce moment</button>
+      <button class="btn primary">Save this moment</button>
     </form>
     <div id="bookmarkNotice" role="status"></div>
     <ul id="bookmarkList"></ul>
-    <form method="dialog" class="dialog-actions"><button class="btn">Fermer</button></form>
   </dialog>
   <dialog id="settings">
     <form method="dialog">
-      <h2>Réglages de COPE</h2>
+      <h2>COPE settings</h2>
       <section id="preferences">
-        <label>Thème <select id="theme"><option value="midnight">Minuit</option><option value="slate">Ardoise</option><option value="contrast">Contraste élevé</option></select></label>
-        <label>Taille du texte <select id="fontScale"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option></select></label>
-        <label>Accent <select id="accent"><option value="gold">Or</option><option value="blue">Bleu</option><option value="mint">Menthe</option><option value="rose">Rose</option></select></label>
+        <label>Theme <select id="theme"><option value="midnight">Midnight</option><option value="slate">Slate</option><option value="contrast">High contrast</option></select></label>
+        <label>Text size <select id="fontScale"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option></select></label>
+        <label>Accent <select id="accent"><option value="gold">Gold</option><option value="blue">Blue</option><option value="mint">Mint</option><option value="rose">Pink</option></select></label>
         <label><input id="animate" type="checkbox"> Animations</label>
-        <label><input id="expert" type="checkbox"> Mode expert</label>
+        <label><input id="expert" type="checkbox"> Expert mode</label>
       </section>
-      <details id="releases"><summary>Mises à jour</summary>
-        <p id="releaseState"></p><label><input type="checkbox" id="autoUpdate"> Vérifier et télécharger automatiquement</label>
-        <div class="dialog-actions"><button type="button" id="checkRelease" class="btn">Vérifier</button><button type="button" class="btn primary" id="applyRelease" hidden>Installer</button></div>
+      <details id="releases"><summary>Updates</summary>
+        <p id="releaseState"></p><label><input type="checkbox" id="autoUpdate"> Check and download automatically</label>
+        <div class="dialog-actions"><button type="button" id="checkRelease" class="btn">Check</button><button type="button" class="btn primary" id="applyRelease" hidden>Install</button></div>
       </details>
       <div class="setup-step">
-        <h3>1 · Synchronisation avec CS2</h3>
-        <p>Le fichier GSI permet à CS2 de transmettre le temps et le joueur observé à COPE.</p>
+        <h3>1 · Sync with CS2</h3>
+        <p>GSI lets CS2 send COPE the clock and current player.</p>
         <p id="gsiAuto" class="hint"></p>
-        <button type="button" class="btn" id="btnInstallGsi">Réinstaller la configuration GSI</button> <span id="gsiResult" class="hint"></span>
+        <button type="button" class="btn" id="btnInstallGsi">Reinstall GSI configuration</button> <span id="gsiResult" class="hint"></span>
       </div>
       <div class="setup-step">
-        <h3>2 · Lecture de démos</h3>
-        <p>Sous Windows, clique sur <b>Lancer CS2 en mode replay</b>. COPE utilise <code>-insecure</code> avec un mot de passe temporaire et se reconnecte si tu le rouvres. Avant de jouer en ligne, ferme CS2 et relance-le depuis Steam.</p>
+        <h3>2 · Demo playback</h3>
+        <p>On Windows, click <b>Launch CS2 in replay mode</b>. COPE uses <code>-insecure</code> with a temporary password and reconnects when reopened. Exit CS2 and restart from Steam before online play.</p>
       </div>
       <div class="setup-step">
-        <h3>3 · Affichage</h3>
-        <p>Dans les réglages vidéo de CS2, choisis le <b>plein écran fenêtré</b> pour voir l’overlay.</p>
+        <h3>3 · Display</h3>
+        <p>In CS2 video settings, select <b>Fullscreen Windowed</b> to see the overlay.</p>
       </div>
       <h3>Options</h3>
-      <label class="row"><input type="checkbox" id="optFollow"> Afficher automatiquement la fiche du duel en cours dans CS2</label>
-      <label class="row"><input type="checkbox" id="optAutoHide"> Afficher l’overlay uniquement quand CS2 est au premier plan</label>
-      <label class="row"><input type="checkbox" id="optAutoGsi"> Installer automatiquement la configuration GSI au démarrage</label>
-      <label class="row">Analyses enregistrées <button type="button" class="btn small" id="btnClearSaved">Effacer</button> <span id="savedResult" class="hint">Les fichiers .dem sont conservés.</span></label>
-      <label class="row">Avance avant le duel <input type="number" id="optPreRoll" min="0" max="10" step="0.5"> s</label>
-      <label class="row">Disposition <button type="button" class="btn small" id="btnResetLayout">Réinitialiser</button> <span class="hint">Déplace un panneau avec sa poignée ⠿. Double-clique pour le remettre à sa place.</span></label>
-      <label class="row">Taille de l’overlay <input type="range" id="optScale" min="0.7" max="1.6" step="0.05"></label>
-      <label class="row">Opacité de l’overlay <input type="range" id="optOpacity" min="0.4" max="1" step="0.05"></label>
-      <label class="row"><input type="checkbox" id="optSoftwareRendering"> Utiliser le rendu logiciel (redémarrage nécessaire)</label>
-      <h3>Raccourcis globaux</h3>
+      <label class="row"><input type="checkbox" id="optFollow"> Automatically show the current duel in CS2</label>
+      <label class="row"><input type="checkbox" id="optAutoHide"> Only show the overlay when CS2 is in the foreground</label>
+      <label class="row"><input type="checkbox" id="optAutoGsi"> Install GSI configuration automatically at startup</label>
+      <label class="row">Saved analyses <button type="button" class="btn small" id="btnClearSaved">Clear</button> <span id="savedResult" class="hint">Your .dem files are kept.</span></label>
+      <label class="row">Pre-roll before duel <input type="number" id="optPreRoll" min="0" max="10" step="0.5"> s</label>
+      <label class="row">Layout <button type="button" class="btn small" id="btnResetLayout">Reset to default</button> <span class="hint">Drag a panel using its ⠿ handle. Double-click to reset its position.</span></label>
+      <label class="row">Overlay scale <input type="range" id="optScale" min="0.7" max="1.6" step="0.05"></label>
+      <label class="row">Overlay opacity <input type="range" id="optOpacity" min="0.4" max="1" step="0.05"></label>
+      <label class="row"><input type="checkbox" id="optSoftwareRendering"> Use software rendering (restart required)</label>
+      <h3>Global shortcuts</h3>
       <table class="mini keys">
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></td><td>Afficher ou masquer l’overlay</td></tr>
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd> / <kbd>←</kbd></td><td>Duel suivant ou précédent</td></tr>
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></td><td>Revoir le duel</td></tr>
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Ajuster la synchronisation de ±0,25 s</td></tr>
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd></td><td>Changer le niveau de détail</td></tr>
-        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></td><td>Déplacer les panneaux de l’overlay</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd></td><td>Show or hide the overlay</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>→</kbd> / <kbd>←</kbd></td><td>Next or previous duel</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></td><td>Replay duel</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Adjust sync by ±0.25 s</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>H</kbd></td><td>Cycle detail level</td></tr>
+        <tr><td><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd></td><td>Move overlay panels</td></tr>
       </table>
-      <div class="dialog-actions"><button class="btn" id="btnExport" type="button">Exporter l’analyse en JSON</button><span class="spacer"></span><button class="btn primary" value="close">Fermer</button></div>
+      <div class="dialog-actions"><button class="btn" id="btnExport" type="button">Export analysis as JSON</button><span class="spacer"></span><button class="btn primary" value="close">Close</button></div>
     </form>
   </dialog>
 
+  <script src="../../i18n/messages.js"></script>
   <script src="../../core/sync.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
@@ -314,6 +413,8 @@
   <script src="../../core/radar.js"></script>
   <script src="radar.js"></script>
   <script src="app.js"></script>
+  <script src="pool.js"></script>
+  <script src="library-selection.js"></script>
   <script src="home.js"></script>
   <script src="bookmarks.js"></script>
   <script src="views.js"></script>
@@ -321,5 +422,14 @@
   <script src="experience.js"></script>
   <script src="tour.js"></script>
   <script src="../shared/locale.js"></script>
+  <script src="../../core/review.js"></script>
+  <script src="marks.js"></script>
+  <script src="board.js"></script>
+  <script src="navigation.js"></script>
+  <script src="../../core/goals.js"></script>
+  <script src="goal-panel.js"></script>
+  <script src="duel-search.js"></script>
+  <script src="sequence-layout.js"></script>
+  <script src="review.js"></script>
 </body>
 </html>

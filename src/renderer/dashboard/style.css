@@ -191,7 +191,13 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 .batch-files { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .bf-group { border: 1px solid var(--line); background: var(--surface-2); border-radius: 10px; padding: 8px 10px; min-width: 220px; max-width: 360px; }
 .bf-head { display: flex; gap: 8px; align-items: baseline; }
-.bf-head .link { margin-left: auto; }
+.bf-head .nm { overflow-wrap: anywhere; }
+.bf-head .dim { white-space: nowrap; }
+.bf-head [data-edit-group] { margin-left: auto; }
+.bf-list .nm { overflow-wrap: anywhere; }
+#batchFiles .bf-head { align-items: center; }
+#indexedConflict, #indexedMinimum, .pickerDemo .transfer { color: var(--accent); }
+.pickerDemo .transfer { max-width: 40%; overflow-wrap: anywhere; text-align: right; }
 .bf-list { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--ink-2); font-size: 11px; margin-top: 4px; }
 .grid-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .gm.wide { grid-column: 1 / -1; }
@@ -259,8 +265,9 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 .sd-ref-list { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 4px; }
 
 .bookmark-form, #bookmarkList li { display: flex; align-items: center; gap: 8px; }
-#bookmarks { width: min(620px, 90vw); }
-#bookmarkList { list-style: none; padding: 0; max-height: 45vh; overflow: auto; }
+.bookmark-form { flex-wrap: wrap; }
+#bookmarkName { flex: 1; min-width: 120px; }
+#bookmarkList { list-style: none; padding: 0; }
 #bookmarkList li { margin: 6px 0; }
-#bookmarkList .open-mark { flex: 1; text-align: left; }
+#bookmarkList .open-mark { flex: 1; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 #bookmarkNotice { margin-top: 8px; }

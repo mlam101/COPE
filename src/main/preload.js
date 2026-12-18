@@ -1,13 +1,26 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status'];
+const CHANNELS = ['batch:progress','review:search','review:goals','review:progress','review:history','demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status', 'import:progress', 'import:choices'];
 
-CHANNELS.push('import:progress', 'import:choices');
 contextBridge.exposeInMainWorld('api', {
+  poolRead:(file,key,identity)=>ipcRenderer.invoke('review:pool',file,key,identity),
+  poolStamp:files=>ipcRenderer.invoke('review:catalog',files),
+  goalDetails:key=>ipcRenderer.invoke('review:goalDetails',key),
+  poolRemove:key=>ipcRenderer.invoke('review:poolRemove',key),
+  poolClear:()=>ipcRenderer.invoke('review:poolClear'),
+  reviewPick:()=>ipcRenderer.invoke('review:pick'),
+  findMissing:rows=>ipcRenderer.invoke('review:findMissing',rows),
+  cancelSearch:()=>ipcRenderer.invoke('review:cancelSearch'),
+  reviewPath:(key)=>ipcRenderer.invoke('review:path',key),
+  reviewRead:(key,file)=>ipcRenderer.invoke('review:read',key,file),
+  reviewCamera:(key,target,tick)=>ipcRenderer.invoke('review:camera',key,target,tick),
+  reviewSave:(type,data)=>ipcRenderer.invoke('review:save',type,data),
   downloadDemo: url => ipcRenderer.invoke('import:link',url),
   chooseEntry: index => ipcRenderer.invoke('import:choose',index),
   cancelImport: () => ipcRenderer.invoke('import:cancel'),
+  showInFolder: file => ipcRenderer.invoke('library:reveal',file),
+  mapThumbnail: map => ipcRenderer.invoke('library:thumbnail',map),
   discover: () => ipcRenderer.invoke('library:discover'),
   diagnostics: () => ipcRenderer.invoke('connection:test'),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),
@@ -43,7 +56,7 @@ contextBridge.exposeInMainWorld('api', {
   openRecent: (file) => ipcRenderer.invoke('demo:openPath', file),
   exportJson: () => ipcRenderer.invoke('export:json'),
   analyzeAll: () => ipcRenderer.invoke('players:all'),
-  pickBatch: () => ipcRenderer.invoke('batch:pick'),
+  pickBatch: folders => ipcRenderer.invoke('batch:pick', folders === true),
   runBatch: (files) => ipcRenderer.invoke('batch:run', files),
   exportCsv: (name, csv) => ipcRenderer.invoke('export:csv', name, csv),
   setInteractive: (on) => ipcRenderer.invoke('overlay:interactive', on),

@@ -34,22 +34,24 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 }
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
-function loadDemo(file, buf = fs.readFileSync(file)) {
+function loadDemo(file, buf = fs.readFileSync(file), events = null) {
+  // The goal worker already has a batch of events from this exact buffer.
+  const event = events ? (_, name) => events.filter(e => e.event_name === name) : safeEvent;
   const header = dp().parseHeader(buf) || {};
   const playerInfo = dp().parsePlayerInfo(buf) || [];
 
-  const fires = safeEvent(buf, 'weapon_fire', ['team_num']).map((e) => ({
+  const fires = event(buf, 'weapon_fire', ['team_num']).map((e) => ({
     tick: e.tick, steamid: sid(e.user_steamid), team: e.user_team_num, weapon: e.weapon, name: e.user_name,
   })).filter((e) => e.steamid);
 
-  const hurts = safeEvent(buf, 'player_hurt', ['team_num']).map((e) => ({
+  const hurts = event(buf, 'player_hurt', ['team_num']).map((e) => ({
     tick: e.tick,
     attacker: sid(e.attacker_steamid), attackerTeam: e.attacker_team_num,
     victim: sid(e.user_steamid), victimTeam: e.user_team_num,
     weapon: e.weapon, dmg: e.dmg_health, armorDmg: e.dmg_armor, hitgroup: e.hitgroup, health: e.health,
   }));
 
-  const deaths = safeEvent(buf, 'player_death', ['team_num']).map((e) => ({
+  const deaths = event(buf, 'player_death', ['team_num']).map((e) => ({
     tick: e.tick,
     attacker: sid(e.attacker_steamid), attackerTeam: e.attacker_team_num,
     victim: sid(e.user_steamid), victimTeam: e.user_team_num,
@@ -59,10 +61,10 @@ function loadDemo(file, buf = fs.readFileSync(file)) {
   }));
 
   const rounds = buildRounds(
-    safeEvent(buf, 'round_start'),
-    safeEvent(buf, 'round_freeze_end', [], ['total_rounds_played', 'is_warmup_period']),
-    safeEvent(buf, 'round_end'),
-    safeEvent(buf, 'bomb_planted'),
+    event(buf, 'round_start'),
+    event(buf, 'round_freeze_end', [], ['total_rounds_played', 'is_warmup_period']),
+    event(buf, 'round_end'),
+    event(buf, 'bomb_planted'),
   );
 
   const names = new Map();
@@ -168,7 +170,7 @@ function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   for (let i = 0; i < all.length; i += CHUNK) {
     for (const r of dp().parseTicks(buf, p, all.slice(i, i + CHUNK), steamids || null) || []) byKey.set(sid(r.steamid) + '|' + r.tick, r);
   }
-  for (const [key, r] of byKey) {
+  for (const r of byKey.values()) {
     if (!want.has(r.tick)) continue;
     const prev = byKey.get(sid(r.steamid) + '|' + (r.tick - 1));
     const [vx, vy, vz] = velocityBetween(prev, r, tickrate);

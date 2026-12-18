@@ -1,5 +1,5 @@
 'use strict';
-// Only read installed overview metadata and radar textures. No game assets
+// Read overview metadata, map previews, radar textures and equipment icons from the local installation. No game assets
 // are written to the project, the analysis cache or the installer.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,8 +16,9 @@ function readAt(file, offset, length) {
   } finally { fs.closeSync(fd); }
 }
 
-function overviewIndex(dir) {
-  const file = path.join(dir,'pak01_dir.vpk');
+function overviewIndex(dir, archive = 'pak01_dir.vpk') {
+  const file = path.join(dir, archive);
+  const base = archive.replace(/(?:_dir)?\.vpk$/i, '');
   const h = readAt(file,0,28);
   check(h.readUInt32LE(0) === 0x55aa1234 && [1,2].includes(h.readUInt32LE(4)));
   const start = h.readUInt32LE(4) === 2 ? 28 : 12;
@@ -31,7 +32,10 @@ function overviewIndex(dir) {
   }
   const index = new Map();
   for (let ext; (ext=word());) for (let folder; (folder=word());) {
-    const keep = (ext==='txt' && folder==='resource/overviews') ||
+    const equipment = ext==='vsvg_c' && folder==='panorama/images/icons/equipment';
+    const preview = ext === 'vtex_c' && folder === 'panorama/images/map_icons/screenshots/360p';
+    const mapPackage = ext === 'vpk' && folder === 'maps';
+    const keep = mapPackage || preview || equipment || (ext==='txt' && folder==='resource/overviews') ||
       (ext==='vtex_c' && folder==='panorama/images/overheadmaps');
     for (let name; (name=word());) {
       const preload = tree.readUInt16LE(i+4);
@@ -39,8 +43,9 @@ function overviewIndex(dir) {
       if (keep) {
         const part = tree.readUInt16LE(i+6);
         const external = part !== 0x7fff;
-        index.set(name,{
-          file: external ? path.join(dir,'pak01_'+String(part).padStart(3,'0')+'.vpk') : file,
+        const prefix = mapPackage ? 'map/' : preview ? 'preview/' : equipment ? 'gear/' : '';
+        index.set(prefix+name,{
+          file: external ? path.join(dir,base+'_'+String(part).padStart(3,'0')+'.vpk') : file,
           offset: tree.readUInt32LE(i+8) + (external ? 0 : start+tree.length),
           size: tree.readUInt32LE(i+12),
           prefix: Buffer.from(tree.subarray(i+18,i+18+preload)),
@@ -130,14 +135,103 @@ function texture(buf) {
   return { width, height, pixels };
 }
 
-let index;
+// Keep SVGs in image context, never insert game markup into the dashboard DOM.
+function equipmentIcons(index) {
+  const icons={};
+  for(const name of ('flashbang hegrenade smokegrenade incgrenade molotov decoy ak47 m4a1 m4a1_silencer awp ssg08 galilar famas aug sg556 mac10 mp9 mp7 mp5sd bizon p90 ump45 glock hkp2000 usp_silencer p250 fiveseven tec9 deagle elite revolver cz75a nova xm1014 mag7 sawedoff negev m249 g3sg1 scar20 vest vesthelm defuser c4').split(' ')){
+    try{
+      const entry=index.get('gear/'+name);
+      if(!entry||entry.size>256*1024)continue;
+      const buf=asset(entry),start=buf.indexOf('<svg'),end=buf.indexOf('</svg>',start);
+      if(start>=0&&end>start)icons[name]='data:image/svg+xml;base64,'+buf.subarray(start,end+6).toString('base64');
+    }catch{ /* The dashboard has fallback pictograms. */ }
+  }
+  return icons;
+}
+let index, indexedDir;
+function gameIndex(dir) {
+  if (indexedDir !== dir) {
+    index = overviewIndex(dir);
+    indexedDir = dir;
+  }
+  return index;
+}
+
+// Workshop packages are named after an item ID, not after the playable map.
+// Only inspect their directory trees if the game itself has no matching map.
+let workshop;
+function workshopMaps(dir) {
+  const root = path.resolve(dir, '../../../../workshop/content/730');
+  if (workshop?.root === root && Date.now() < workshop.until) return workshop.maps;
+  const maps = new Map();
+  let items;
+  try { items = fs.readdirSync(root); }
+  catch (error) {
+    if (error.code === 'ENOENT') return maps;
+    throw error;
+  }
+  for (const id of items) {
+    if (!/^\d+$/.test(id)) continue;
+    const folder = path.join(root, id);
+    const archive = fs.existsSync(path.join(folder, id+'_dir.vpk')) ? id+'_dir.vpk' : id+'.vpk';
+    try {
+      const entries = overviewIndex(folder, archive);
+      for (const key of entries.keys()) {
+        if (!key.startsWith('map/')) continue;
+        const name = key.slice(4);
+        const preview = entries.get('preview/'+name+'_png');
+        maps.set('workshop/'+id+'/'+name, preview);
+        if (!maps.has(name) || preview) maps.set(name, preview);
+      }
+    } catch { /* An incomplete download must not hide other Workshop items. */ }
+  }
+  workshop = { root, maps, until: Date.now()+60000 };
+  return maps;
+}
+
+// Panorama's 360p previews contain a PNG immediately after the resource header.
+function previewPng(buf) {
+  const offset = buf.readUInt32LE(0);
+  check(offset >= 16 && offset + 33 <= buf.length);
+  check(buf.toString('hex',offset,offset+16) === '89504e470d0a1a0a0000000d49484452');
+  check(buf.readUInt32BE(offset+16) === 640 && buf.readUInt32BE(offset+20) === 360);
+  return 'data:image/png;base64,' + buf.subarray(offset).toString('base64');
+}
+
+function loadPreview(dir, map) {
+  check(/^(?:workshop\/\d{1,20}\/)?[a-z0-9_-]{1,64}$/.test(map));
+  if (!dir) return {state:'no-game'};
+  const name = path.basename(map);
+  let entry, state = 'unknown';
+  try {
+    const files = gameIndex(dir);
+    if (map === name) entry = files.get('preview/'+name+'_png');
+    if (map === name && files.has('map/'+name)) state = 'available';
+  } catch { /* Map packages may still be accessible without Panorama. */ }
+  try {
+    const maps = path.join(dir, 'maps');
+    if (map === name && fs.statSync(path.join(maps,name+'.vpk'), {throwIfNoEntry:false})?.isFile()) {
+      state = 'available';
+    } else if (state !== 'available' && fs.statSync(maps).isDirectory()) {
+      const items = workshopMaps(dir);
+      state = items.has(map) ? 'available' : 'missing';
+      entry ??= items.get(map);
+    }
+  } catch { /* Do not report a missing map when the directory is inaccessible. */ }
+  if (entry && entry.size <= 2*1024*1024) {
+    try { return {state, url:previewPng(asset(entry))}; }
+    catch { /* Preserve availability even when the image format is unsupported. */ }
+  }
+  return {state};
+}
+
 function loadOverview(dir, map) {
   check(/^[\w-]+$/.test(map));
-  index ??= overviewIndex(dir);
+  const index = gameIndex(dir);
   const info=calibration(asset(index.get(map)).toString('utf8').replace(/\/\/[^\n]*/g,''));
   function image(name) {
     return texture(asset(index.get(name+'_radar_psd') || index.get(name+'_radar_tga')));
   }
-  return {...info, upper:image(map), lower:info.split!=null ? image(map+'_lower') : null};
+  return {...info, icons:equipmentIcons(index), upper:image(map), lower:info.split!=null ? image(map+'_lower') : null};
 }
-module.exports={loadOverview, calibration, texture, expandBlock, overviewIndex};
+module.exports={loadOverview, loadPreview, previewPng, calibration, texture, expandBlock, overviewIndex};

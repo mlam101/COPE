@@ -4,13 +4,13 @@ const http = require('http');
 const { EventEmitter } = require('events');
 
 class GsiServer extends EventEmitter {
-  constructor({ port = 3555, token = 'duellens' } = {}) {
+  constructor({ port = 3555, token = 'COPE' } = {}) {
     super();
     this.port = port; this.token = token; this.server = null; this.lastAt = 0;
   }
   start() {
     this.server = http.createServer((req, res) => {
-      if (req.method !== 'POST') { res.writeHead(200); res.end('DuelLens GSI listener'); return; }
+      if (req.method !== 'POST') { res.writeHead(200); res.end('COPE GSI listener'); return; }
       let body = '';
       req.on('data', (c) => { body += c; if (body.length > 2e6) req.destroy(); });
       req.on('end', () => {

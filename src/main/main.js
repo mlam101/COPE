@@ -1,32 +1,37 @@
 'use strict';
+const Messages = require('../i18n/messages');
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
 const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
+const { PlaybackRateLabel } = require('./playback-rate-label');
 const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { ReplaySession } = require('./replay-session');
-const { installCfg, ensureCfg, findCs2CfgDir } = require('./gsi-config');
-const { ForegroundWatcher, overlayShouldShow } = require('./foreground');
+const { installCfg, ensureCfg, findCs2CfgDir, defaultGsiToken } = require('./gsi-config');
+const { ForegroundWatcher, overlayShouldShow, shortcutContext, isCs2 } = require('./foreground');
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
 const isWindows = process.platform === 'win32';
 if (isWindows) app.setAppUserModelId(taskbar.appId);
+// Renaming the executable must not strand existing settings and demo caches.
+if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
+  app.setPath('userData', path.join(app.getPath('appData'), 'duellens'));
 
 // ---------------------------------------------------------------- settings
 const DEFAULT_SETTINGS = {
-  gsiPort: 3555, gsiToken: 'duellens', netconPort: 2121,
+  gsiPort: 3555, gsiToken: defaultGsiToken(), netconPort: 2121,
   layout: 5, followSpectated: true, autoInstallGsi: true, autoHideOverlay: true, preRollSec: 4, overlayOpacity: 0.95, overlayScale: 1,
   softwareRendering: false, resumeLast: false, language:'en', theme:'midnight', fontScale:1, expert:false, animate:true, autoUpdate:true,
   widgets: {
     duel: { x: 24, y: 120, visible: false },
-    playback: { x: null, y: null, visible: true }, // docks above the graph until moved
     speed: { x: null, y: null, visible: true }, // null = centred near the bottom (movement HUD, includes the timeline)
     keys: { x: null, y: null, visible: true },  // null = bottom-right, level with the HUD
     summary: { x: null, y: 120, visible: false },  // null = right edge
     chip: { x: null, y: null, visible: true },    // null = top-left corner
+    playback: { x: null, y: null, visible: true }, // docks above the graph until moved
   },
 };
 let settings = DEFAULT_SETTINGS;
@@ -58,10 +63,6 @@ function deepMerge(a, b) {
 }
 
 // Electron selects its compositor before the first window is created.
-// Renaming the executable must not strand existing settings and demo caches.
-if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
-  app.setPath('userData', path.join(app.getPath('appData'), 'duellens'));
-
 loadSettings();
 if (settings.softwareRendering === true) app.disableHardwareAcceleration();
 
@@ -90,9 +91,37 @@ function saveBatchResult(result) {
 }
 function readBatchResult() { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(batchResultFile())).toString('utf8')); } catch { return null; } }
 async function restoreSession() {
-  if (session.demo && !currentFile && !importing) await loadDemo(session.demo);
+  if (session.demo && !currentFile && !importing) await loadDemo(session.demo, { restoring: true });
 }
 const history = () => Array.isArray(session.recent) ? session.recent : [];
+function resumeKey(file, stat) {
+  return require('node:crypto').createHash('sha256').update(JSON.stringify([file, stat.size, stat.mtimeMs])).digest('hex');
+}
+function relinkHistory(matches) {
+  const byPath = new Map(matches.map(m => [m.oldFile, m]));
+  const updated = file => byPath.get(file)?.file ?? file;
+  const recent = history().map(item => {
+    const m = byPath.get(item.file);
+    if (!m) return item;
+    m.oldResume = item.key;
+    m.newResume = resumeKey(m.file, m);
+    return { ...item, file: m.file, key: m.newResume };
+  });
+  const cfg = findCs2CfgDir();
+  const exe = cfg && path.resolve(cfg, '../../bin/win64/cs2.exe');
+  const marks = bookmarks().map(mark => {
+    const file = updated(mark.file);
+    if (file === mark.file) return mark;
+    const recording = exe ? require('./replay-session').demoName(file, exe) : file.replaceAll('\\', '/');
+    return { ...mark, file, recording: recording || '' };
+  });
+  return saveSession({
+    demo: updated(session.demo),
+    recent: recent.filter((item, i) => recent.findIndex(x => x.file === item.file) === i),
+    bookmarks: marks,
+    batchFiles: (session.batchFiles || []).map(x => ({ ...x, file: updated(x.file) })),
+  });
+}
 let importing = false;
 
 // ------------------------------------------------------------------ state
@@ -101,6 +130,8 @@ let overlayEdit = false, restoringBookmark = false, watchingDuel = false;
 const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
+const rateLabel = new PlaybackRateLabel();
+const radar = new (require('./radar-service').RadarService)();
 let gsi = null, netcon = null, fgWatch = null;
 let replay = null, replayLaunch = false, currentFile = null;
 const { ReplayCamera } = require('./replay-camera');
@@ -110,9 +141,8 @@ function aimAtPlayer(name) {
   return true;
 }
 const replayCamera = new ReplayCamera(aimAtPlayer, player => {
-  broadcast('status', { error: settings.language === 'en'
-    ? 'CS2 did not confirm the camera for ' + player.name + '. Choose a duel to try again.'
-    : 'Vue de ' + player.name + ' non confirmée par CS2. Choisis un duel pour réessayer.' });
+  const message = Messages.text('CS2 did not confirm the camera for {player}. Choose a duel to try again.', settings.language);
+  broadcast('status', { error: message.replace('{player}', () => player.name) });
 });
 
 // ----------------------------------------------------------------- worker
@@ -158,8 +188,6 @@ ipcMain.on('player:cached', (event, loadId, steamid) => {
 function rememberDetails(details) {
   for (const analysis of details) playerDetails.set(analysis.player.steamid, analysis);
 }
-const radar = new (require('./radar-service').RadarService)();
-app.once('will-quit', () => radar.close());
 const worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
 let reqId = 0;
 const pending = new Map();
@@ -189,6 +217,10 @@ worker.on('message', (m) => {
     }
     return;
   }
+  if (m.progress?.batch) {
+    dashboard?.webContents.send('batch:progress', m.progress.batch);
+    return;
+  }
   if (m.progress) { broadcast('status', { busy: true, text: m.progress.text }); return; }
   const p = pending.get(m.id); if (p) { pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); } });
 const ask = (msg) => new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
@@ -197,15 +229,16 @@ function broadcast(channel, payload) {
   for (const w of [dashboard, overlay]) if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
 }
 
-async function loadDemo(file) {
-  if (importing || replayLaunch) return { ok: false, error: 'Une démo est déjà en cours d’ouverture.' };
+async function loadDemo(file, { restoring = false } = {}) {
+  if (importing) return { ok: false, error: "A demo is already opening." };
   importing = true;
   const absolute = path.resolve(file);
-  broadcast('status', { busy: true, opening: true, text: `Ouverture de ${path.basename(file)}…` });
+  broadcast('status', { busy: true, opening: true,
+    text: Messages.text('Opening {file}…', settings.language).replace('{file}', () => path.basename(file)) });
   try {
     const stat = await fs.promises.stat(absolute);
-    if (!stat.isFile() || !/\.dem$/i.test(absolute)) throw Error('Sélectionne un fichier .dem de CS2.');
-    const key = require('node:crypto').createHash('sha256').update(JSON.stringify([absolute, stat.size, stat.mtimeMs])).digest('hex');
+    if (!stat.isFile() || !/\.dem$/i.test(absolute)) throw Error("Select a CS2 .dem file.");
+    const key = resumeKey(absolute, stat);
     const previous = history().find(item => item.file === absolute);
     const player = previous ? (previous.key === key ? previous.player : null) : session.demo === absolute && session.player;
     const importCamera = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
@@ -213,13 +246,13 @@ async function loadDemo(file) {
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
     state.importCamera = importCamera;
     state.loadId = r.loadId;
-    state.radarFile = path.resolve(file);
-    r.header.radarKey = r.loadId;
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
     currentFile = absolute;
     r.header.resumeKey = key;
+    // The session key is path-based. Index membership uses file identity and, later, content.
+    r.header.library = { file: absolute, identity: await require('./pool-cache').stamp(absolute), restoring };
     const item = { file: absolute, key, map: r.header.meta.map, rounds: r.header.rounds.length, openedAt: Date.now(),
       player: player || null, name: player ? r.header.players.find(p => p.steamid === player)?.name : null };
     saveSession({ demo: absolute, player: item.player, recent: [item, ...history().filter(x => x.file !== absolute)].slice(0, 60) });
@@ -229,9 +262,9 @@ async function loadDemo(file) {
       await selectPlayer(player);
     return { ok: true, header: r.header };
   } catch (e) {
-    const error = e.code === 'ENOENT' ? 'Fichier introuvable. Utilise « Ouvrir une démo » pour le retrouver.' :
-      e.code === 'EACCES' ? 'Accès refusé. Copie la démo dans ton dossier Documents puis réessaie.' :
-      'Lecture impossible. Vérifie que le fichier .dem est complet, décompressé et compatible avec CS2.';
+    const error = e.code === 'ENOENT' ? "File not found. Use “Open demo” to locate it." :
+      e.code === 'EACCES' ? "Access denied. Copy the demo to Documents and try again." :
+      "Could not read the file. Check that the demo is complete and compatible with CS2.";
     broadcast('status', { busy: false, opening: false, error, detail: e.message });
     return { ok: false, error, detail: e.message };
   } finally { importing = false; }
@@ -380,12 +413,11 @@ async function selectPlayer(steamid, fromCamera = false) {
 }
 
 // ------------------------------------------------------------------- sync
-const rateLabel = new (require('./playback-rate-label').PlaybackRateLabel)();
 function syncPayload() {
   const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
-    displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
+    displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     playerLocked: !!state.playerLocked, aiming: !!replayCamera.pending,
     noCameraTarget: !!(!state.playerLocked && !replayCamera.pending && state.header && state.cameraMap === state.header.meta.map &&
       gsiAge != null && gsiAge < 3000 && !state.header.players.some(p => p.steamid === state.spectating)),
@@ -443,28 +475,28 @@ function goToDuel(duel) {
 
 // ----------------------------------------------------------------- windows
 function setDashboardMenu() {
-  if (process.platform !== 'win32' || !dashboard) return;
+  if (!isWindows || !dashboard) return;
   const { Menu } = require('electron');
-  const label = (fr,en) => settings.language === 'en' ? en : fr;
-  const item = (role,fr,en) => ({role,label:label(fr,en)});
+  const label = english => Messages.text(english, settings.language);
+  const item = (role, english) => ({ role, label:label(english) });
   const line = {type:'separator'};
   dashboard.setMenu(Menu.buildFromTemplate([
-    {label:label('Fichier','File'),submenu:[item('quit','Quitter','Quit')]},
-    {label:label('Édition','Edit'),submenu:[
-      item('undo','Annuler','Undo'),item('redo','Rétablir','Redo'),line,
-      item('cut','Couper','Cut'),item('copy','Copier','Copy'),item('paste','Coller','Paste'),
-      item('delete','Supprimer','Delete'),item('selectAll','Tout sélectionner','Select all')]},
-    {label:label('Affichage','View'),submenu:[
-      item('reload','Recharger','Reload'),item('forceReload','Forcer le rechargement','Force reload'),
-      item('toggleDevTools','Outils de développement','Developer tools'),line,
-      item('resetZoom','Taille réelle','Actual size'),item('zoomIn','Zoom avant','Zoom in'),
-      item('zoomOut','Zoom arrière','Zoom out'),line,item('togglefullscreen','Plein écran','Full screen')]},
-    {label:label('Fenêtre','Window'),submenu:[item('minimize','Réduire','Minimize'),item('close','Fermer','Close')]},
+    {label:label('File'),submenu:[item('quit','Quit')]},
+    {label:label('Edit'),submenu:[
+      item('undo','Undo'),item('redo','Redo'),line,
+      item('cut','Cut'),item('copy','Copy'),item('paste','Paste'),
+      item('delete','Delete'),item('selectAll','Select all')]},
+    {label:label('View'),submenu:[
+      item('reload','Reload'),item('forceReload','Force reload'),
+      item('toggleDevTools','Developer tools'),line,
+      item('resetZoom','Actual size'),item('zoomIn','Zoom in'),
+      item('zoomOut','Zoom out'),line,item('togglefullscreen','Full screen')]},
+    {label:label('Window'),submenu:[item('minimize','Minimize'),item('close','Close')]},
   ]));
 }
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0e14', title: 'COPE',
+    width: 1500, height: 940, minWidth: 960, minHeight: 600, backgroundColor: '#0b0e14', title: 'COPE', autoHideMenuBar: true,
     icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
@@ -478,8 +510,16 @@ function createDashboard() {
     }));
     dashboard.show();
   }
+  setDashboardMenu();
+  // Release immediately, before the foreground notification arrives.
+  dashboard.on('focus', () => setShortcutScope(''));
   restoreWindowPlayers(dashboard);
   dashboard.loadFile(path.join(__dirname, '../renderer/dashboard/index.html'));
+  dashboard.on('app-command', (event, cmd) => {
+    if (!['browser-backward', 'browser-forward'].includes(cmd)) return;
+    event.preventDefault();
+    dashboard.webContents.send('review:history', cmd === 'browser-backward' ? -1 : 1);
+  });
   dashboard.on('closed', () => { dashboard = null; app.quit(); });
 }
 
@@ -492,6 +532,8 @@ function createOverlay() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlay.on('focus', updateShortcuts);
+  overlay.on('blur', updateShortcuts);
   overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlay.setIgnoreMouseEvents(true, { forward: true });
   restoreWindowPlayers(overlay);
@@ -502,10 +544,19 @@ function createOverlay() {
 function setOverlayEdit(on) {
   overlayEdit = on;
   if (!overlay) return;
+  // Dragging a widget only needs pointer input. Keep the keyboard in CS2
+  // throughout in-game edits instead of asking Windows to restore focus later.
+  const focusEditor = on && !isCs2(fgWatch?.current);
   overlay.setIgnoreMouseEvents(!on, { forward: true });
-  overlay.setFocusable(on);
-  if (on) { state.overlayWanted = true; overlay.showInactive(); overlay.focus(); broadcast('overlay:visible', true); }
+  if (overlay.isFocusable() !== focusEditor) overlay.setFocusable(focusEditor);
+  if (on) {
+    state.overlayWanted = true;
+    if (!overlay.isVisible()) overlay.showInactive();
+    if (focusEditor) overlay.focus();
+    broadcast('overlay:visible', true);
+  }
   overlay.webContents.send('overlay:edit', on);
+  updateShortcuts();
   applyOverlayVisibility();
 }
 
@@ -522,29 +573,45 @@ function toggleOverlay(force) {
   if (!overlay) createOverlay();
   const want = force ?? !state.overlayWanted;
   state.overlayWanted = want;
-  if (!want) setOverlayEdit(false);
+  if (!want && overlayEdit) setOverlayEdit(false);
   applyOverlayVisibility();
   if (want && !overlay.isVisible()) broadcast('status', { busy: false, text: 'Overlay on: it appears when CS2 is the active window' });
   broadcast('overlay:visible', want);
   return want;
 }
 
-function registerShortcuts() {
-  const map = {
-    'CommandOrControl+Shift+O': () => toggleOverlay(),
-    'CommandOrControl+Shift+E': () => setOverlayEdit(!overlayEdit),
-    'CommandOrControl+Shift+Right': () => stepDuel(1),
-    'CommandOrControl+Shift+Left': () => stepDuel(-1),
-    'CommandOrControl+Shift+Up': () => { clock.nudge(0.25); pushSync(); },
-    'CommandOrControl+Shift+Down': () => { clock.nudge(-0.25); pushSync(); },
-    'CommandOrControl+Shift+R': () => {
+// An inactive global shortcut still swallows the keystroke. Release the
+// accelerators themselves whenever the game loses the foreground.
+let shortcutScope = '';
+function updateShortcuts() {
+  const scope = shortcutContext(fgWatch?.current, overlayEdit && overlay?.isFocused());
+  setShortcutScope(scope === 'game' && overlayEdit ? 'editor' : scope);
+}
+function setShortcutScope(scope) {
+  if (scope === shortcutScope) return;
+  globalShortcut.unregisterAll();
+  shortcutScope = scope;
+  if (!scope) return;
+  const commands = {
+    // Let Electron finish dispatching before changing shortcut registrations.
+    O: () => setImmediate(() => toggleOverlay()),
+    E: () => setImmediate(() => setOverlayEdit(!overlayEdit)),
+    H: () => broadcast('overlay:cycle', null),
+  };
+  if (scope === 'game') Object.assign(commands, {
+    Right: () => stepDuel(1),
+    Left: () => stepDuel(-1),
+    Up: () => { clock.nudge(0.25); pushSync(); },
+    Down: () => { clock.nudge(-0.25); pushSync(); },
+    R: () => {
       if (!state.analysis) return;
       const { active } = duelAt(state.analysis.duels, clock.tick(Date.now()) ?? -1);
       if (active) goToDuel(active);
     },
-    'CommandOrControl+Shift+H': () => broadcast('overlay:cycle', null),
-  };
-  for (const [acc, fn] of Object.entries(map)) { try { globalShortcut.register(acc, fn); } catch { /* taken */ } }
+  });
+  for (const [key, fn] of Object.entries(commands)) {
+    try { globalShortcut.register('CommandOrControl+Shift+' + key, fn); } catch { /* Already in use. */ }
+  }
 }
 
 // --------------------------------------------------------------------- IPC
@@ -574,17 +641,32 @@ ipcMain.handle('players:all', async () => {
   }
   catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
 });
-ipcMain.handle('batch:pick', async () => {
-  const r = await dialog.showOpenDialog(dashboard, { title: settings.language === 'en' ? 'Add demos (sub-folder name = group)' : 'Ajouter des démos (un groupe par sous-dossier)', filters: [{ name: settings.language === 'en' ? 'CS2 demo' : 'Démo CS2', extensions: ['dem'] }], properties: ['openFile', 'openDirectory', 'multiSelections'] });
+ipcMain.handle('batch:pick', async (_event, folders) => {
+  // On Windows a combined file/directory picker only accepts directories.
+  const r = await dialog.showOpenDialog(dashboard, {
+    title: Messages.text(folders ? 'Add folders' : 'Add demos', settings.language),
+    filters: folders ? [] : [{ name: 'CS2', extensions: ['dem'] }],
+    properties: [folders ? 'openDirectory' : 'openFile', 'multiSelections'],
+  });
   if (r.canceled) return [];
   const { groupOf } = require('../core/batch');
   const out = [];
-  const walk = (p, root) => {
-    const st = fs.statSync(p);
-    if (st.isDirectory()) for (const f of fs.readdirSync(p)) walk(path.join(p, f), root);
-    else if (p.toLowerCase().endsWith('.dem')) out.push({ file: p, group: groupOf(p, root) });
-  };
-  for (const p of r.filePaths) walk(p, fs.statSync(p).isDirectory() ? p : path.dirname(p));
+  const visited = new Set();
+  async function walk(file) {
+    const key = process.platform === 'win32' ? file.toLowerCase() : file;
+    if (visited.has(key)) return;
+    visited.add(key);
+    const stat = await fs.promises.stat(file);
+    if (stat.isDirectory()) {
+      for (const entry of await fs.promises.readdir(file, { withFileTypes: true })) {
+        if (entry.isDirectory() || (entry.isFile() && /\.dem$/i.test(entry.name)))
+          await walk(path.join(file, entry.name));
+      }
+    } else if (stat.isFile() && /\.dem$/i.test(file)) {
+      out.push({ file, group: groupOf(file) });
+    }
+  }
+  for (const file of r.filePaths) await walk(file);
   return out;
 });
 ipcMain.handle('batch:run', async (_e, files) => {
@@ -607,16 +689,22 @@ ipcMain.handle('demo:step', (_e, ticks) => {
   const t = Math.max(0, now + Number(ticks));
   return jumpTo(t, { preRoll: false, pauseAtTarget: true });
 });
+ipcMain.handle('library:thumbnail', (e, map) => {
+  if (e.sender !== dashboard?.webContents || e.senderFrame !== e.sender.mainFrame ||
+      typeof map !== 'string' || !/^(?:workshop\/\d{1,20}\/)?[a-z0-9_-]{1,64}$/.test(map)) return null;
+  return radar.request({thumbnail:map});
+});
+// The renderer can only request validated intervals from its current demo.
 ipcMain.handle('radar:overview', (e, key) => {
-  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey) return null;
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.resumeKey) return null;
   return radar.request({map:state.header.meta.map});
 });
 ipcMain.handle('radar:positions', (e, key, player, id) => {
-  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.radarKey ||
+  if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.resumeKey ||
       state.analysis?.player.steamid !== player || state.selected !== player) return null;
   const duel = state.analysis.duels.find(d => d.id === id);
   if (!duel) return null;
-  return radar.request({file:state.radarFile, start:Math.max(0,duel.startTick), end:duel.endTick,
+  return radar.request({file:currentFile, start:Math.max(0,duel.startTick), end:duel.endTick,
     players:state.header.players.map(({name,steamid})=>({name,steamid}))});
 });
 ipcMain.handle('state:get', (_event, detailsOnly) => {
@@ -644,25 +732,25 @@ ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
 ipcMain.handle('replay:start', async event => {
   if (!replay || event.sender !== dashboard?.webContents || event.senderFrame !== dashboard.webContents.mainFrame)
-    return { ok: false, error: 'Lancement disponible depuis COPE sous Windows.' };
+    return { ok: false, error: "Launch is available in COPE on Windows." };
   if (importing || replayLaunch || restoringBookmark || watchingDuel || playback.pending)
-    return { ok: false, error: 'Attends la fin de l’opération en cours.' };
+    return { ok: false, error: "Wait for the current operation to finish." };
   replayLaunch = true;
   try {
     const file = currentFile;
     const header = state.header;
     const result = await replay.start(file);
     if (!result.ok) return result;
-    if (file !== currentFile || state.header !== header) return { ok: false, error: 'La démo a changé.' };
+    if (file !== currentFile || state.header !== header) return { ok: false, error: "The demo changed." };
     let alreadyPlaying = false;
     if (result.existing && file) {
       const current = currentRecording(await netcon.readDemoPosition());
       if (!current && !(state.gameMenu && Date.now() - state.gsiSeen < 3000))
-        return { ok: false, error: 'Attends que CS2 affiche le menu ou la démo.' };
+        return { ok: false, error: "Wait for CS2 to show the menu or the demo." };
       if (file !== currentFile || !replay.session || !netcon.connected)
-        return { ok: false, error: 'La démo ou la session a changé.' };
+        return { ok: false, error: "The demo or session changed." };
       if (!current || path.win32.basename(current.file).toLowerCase() !== path.basename(file).toLowerCase()) {
-        if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: 'Ouverture de la démo impossible.' };
+        if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: "Could not open the demo." };
       } else alreadyPlaying = true;
     }
     if (file) replayCamera.request(header?.players.find(p => p.steamid === state.selected), alreadyPlaying);
@@ -682,12 +770,12 @@ ipcMain.handle('bookmarks:remove', (_e, id) => writeBookmarks(bookmarks().filter
 ipcMain.handle('bookmarks:add', async (_e, name, chosenRate) => {
   const loadId = state.loadId, file = currentFile, steamid = state.spectating;
   if (!netcon.connected || !file || !steamid || restoringBookmark || playback.pending)
-    return { ok: false, error: 'Lance le replay et choisis un joueur dans CS2 avant de créer un signet.' };
+    return { ok: false, error: "Start the replay and select a player in CS2 before adding a bookmark." };
   const pos = currentRecording(await netcon.readDemoPosition());
   const player = state.header?.players.find(p => p.steamid === steamid);
   if (!pos || !player || loadId !== state.loadId || path.basename(file).toLowerCase() !== path.win32.basename(pos.file).toLowerCase() ||
       state.spectating !== steamid || state.cameraMap !== state.header.meta.map || Date.now() - state.gsiSeen > 3000)
-    return { ok: false, error: 'Vérifie que la démo et le joueur correspondent à ceux affichés dans CS2.' };
+    return { ok: false, error: "The current demo and player must match CS2." };
   const rate = chosenRate ?? playback.lastSpeed ?? null;
   if (rate !== null && (!Number.isFinite(rate) || rate <= 0 || rate > 10)) return { ok: false, error: 'Invalid playback speed.' };
   const mark = { id: require('node:crypto').randomUUID(), name: String(name || '').trim().slice(0, 100),
@@ -705,7 +793,7 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
   try {
     const current = currentRecording(await netcon.readDemoPosition());
     if (!current && !(netcon.connected && state.gameMenu && Date.now() - state.gsiSeen < 3000))
-      throw Error('Lance CS2 en mode replay avant d’ouvrir un signet.');
+      throw Error("Launch CS2 in replay mode to restore a bookmark.");
     const matches = pos => pos && pos.file.toLowerCase() === mark.recording.toLowerCase() && pos.total === mark.total;
     if (!matches(current)) {
       const start = Math.max(0, mark.tick - 2 * mark.tickrate);
@@ -763,6 +851,7 @@ async function watchDuel(player, id, tick, options) {
   // Ignore transient camera updates while CS2 loads the target round.
   watchingDuel = true;
   try {
+    // The dashboard's between-duels shortcuts land inside the card even when paused.
     const seek = await jumpTo(tick, { preRoll: options?.atContact !== true, pauseAtTarget: clock.rate === 0 });
     if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
       return { ok: false, error: 'CS2 did not confirm the jump.' };
@@ -833,7 +922,8 @@ ipcMain.handle('export:json', async () => {
   const r = await dialog.showSaveDialog(dashboard, { defaultPath: `duels-${state.analysis.player.name}.json` });
   if (r.canceled) return { ok: false };
   const { timeline, ...rest } = state.analysis;
-  fs.writeFileSync(r.filePath, JSON.stringify({ header: state.header, analysis: rest }, null, 1));
+  const { library, ...header } = state.header;
+  fs.writeFileSync(r.filePath, JSON.stringify({ header, analysis: rest }, null, 1));
   return { ok: true, file: r.filePath };
 });
 ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
@@ -842,9 +932,6 @@ ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(url)) shel
 app.whenReady().then(() => {
   loadSession();
   createDashboard();
-  dashboard.setMinimumSize(960,600);
-  dashboard.setAutoHideMenuBar(true);
-  setDashboardMenu();
   require('./experience').toolsForDashboard({dashboard, settings:()=>settings, load:loadDemo,
     busy:()=>importing || restoringBookmark || replayLaunch,
     connection:()=>({
@@ -853,30 +940,31 @@ app.whenReady().then(() => {
       loaded:!!state.header, synced:!!playback?.previous && clock.anchorTick != null, overlay:state.overlayWanted
     })});
   createOverlay();
-  registerShortcuts();
   // GSI config: installed (or updated) automatically, every start
   if (settings.autoInstallGsi) {
     state.gsiCfg = ensureCfg({ port: settings.gsiPort, token: settings.gsiToken });
     const msg = state.gsiCfg.ok
-      ? (state.gsiCfg.changed ? 'Synchronisation configurée. Si CS2 était ouvert, relance-le une fois.' : null)
-      : 'Synchronisation avec CS2 indisponible. L’analyse locale reste disponible. Consulte les réglages pour connecter le jeu.';
+      ? (state.gsiCfg.changed ? "Sync configured. Restart CS2 once if it was already running." : null)
+      : "CS2 sync unavailable. Local analysis is available. See Settings to connect.";
     if (msg) dashboard.webContents.once('did-finish-load', () => broadcast('status', { busy: false, text: state.gsiCfg.ok ? msg : undefined, error: state.gsiCfg.ok ? undefined : msg }));
   }
   fgWatch = new ForegroundWatcher().start();
   fgWatch.on('change', applyOverlayVisibility);
+  fgWatch.on('change', updateShortcuts);
+  updateShortcuts();
   gsi = new GsiServer({ port: settings.gsiPort, token: settings.gsiToken }).start();
   gsi.on('state', onGsi);
-  gsi.on('error', e => broadcast('status', { error: 'Synchronisation indisponible. Vérifie que COPE n’est pas déjà ouvert.', detail: e.message }));
+  gsi.on('error', e => broadcast('status', { error: "Sync unavailable. Check that COPE isn’t already open.", detail: e.message }));
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
+  let reconnect = Promise.resolve(false);
   netcon.on('status', (on) => {
     state.netcon = on;
     if (!on) playback.lastSpeed = null;
     playback.reset();
     pushSync();
   });
-  let reconnect = Promise.resolve(false);
-  if (process.platform === "win32") {
+  if (isWindows) {
     replay = new ReplaySession({
       directory: app.getPath('userData'), safeStorage, netcon, defaultPort: settings.netconPort,
       executable: () => {
@@ -912,5 +1000,34 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); replay?.stop(); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
+app.on('will-quit', () => { radar.close(); globalShortcut.unregisterAll(); clearInterval(syncTimer); replay?.stop(); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());
+
+require('./review-service').install(app,()=>({
+  relinkHistory,
+  win:dashboard,key:state.header?.resumeKey,file:currentFile,player:state.selected,
+  recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
+  poolDetails:loadId => ask({ type:'poolDetails', loadId }).then(r => r.prepared),
+  async camera(key,target,tick) {
+    const header=state.header,player=header?.players.find(p=>p.steamid===target);
+    if(!player||header.resumeKey!==key||!netcon?.connected||!playback?.previous||
+      !Number.isInteger(tick)||tick<0||tick>header.meta.lastTick||watchingDuel||restoringBookmark||
+      replayLaunch||playback.pending||importing)return false;
+    watchingDuel=true;
+    try {
+      if(!readPosition(await netcon.readDemoPosition(),currentFile)||header!==state.header)return false;
+      const seek=await jumpTo(tick,{preRoll:false,pauseAtTarget:true});
+      if(!seek.ok||header!==state.header||!aimAtPlayer(player.name))return false;
+      const start=Date.now();
+      while(Date.now()-start<2300 && header===state.header) {
+        if(state.gsiSeen>=start&&state.spectating===target&&state.cameraMap===header.meta.map) {
+          state.playerLocked=true;
+          return true;
+        }
+        await new Promise(resolve=>setTimeout(resolve,60));
+      }
+      return false;
+    } catch {return false;}
+    finally {watchingDuel=false;pushSync();}
+  }
+}));

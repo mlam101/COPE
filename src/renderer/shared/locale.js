@@ -1,6 +1,46 @@
 'use strict';
 window.Locale = (() => {
   const pairs = [
+    ["Dépl.","Move type"],["Suivant","Forward"],
+    ["Ajouter des démos…","Add demos…"], ["Ajouter des dossiers…","Add folders…"],
+    ["Analyse des démos…","Analyzing demos…"],
+    ["Sélection inaccessible. Vérifie les droits de lecture et réessaie.","Could not open the selection. Check file access and try again."],
+    ["Un seul groupe sélectionné. Choisis un autre nom de groupe ou ajoute un autre dossier pour comparer les groupes.","One group selected. Choose another group name or add a different folder to compare groups."],
+    ["Choisir des démos indexées…","Choose indexed demos…"],
+    ["Démos indexées","Indexed demos"],
+    ["Sélectionne les démos à comparer. Les réglages du suivi resteront inchangés.","Choose demos for this comparison. Your tracking settings will stay the same."],
+    ["Rechercher une démo, une carte ou un joueur","Search by demo, map or player"],
+    ["Sélectionner toutes les démos visibles","Select all visible demos"],
+    ["Certaines démos sont en cours d’indexation.","Some demos are still being indexed."],
+    ["Aucune démo indexée. Ajoute des démos depuis la bibliothèque ou choisis directement des fichiers.","No indexed demos yet. Add demos from the library or choose files directly."],
+    ["Aucune démo correspondante.","No matching demos."],
+    ["Nom du groupe (facultatif)","Group name (optional)"],
+    ["Utiliser le nom du dossier de chaque démo","Use each demo’s folder name"],
+    ["Ajouter à la comparaison","Add to comparison"],
+    ["Déjà ajoutée","Already added"],
+    ["Modifier","Edit"],
+    ["Modifier le groupe","Edit group"],
+    ["Nom du groupe","Group name"],
+    ["Enregistrer les modifications","Save changes"],
+    ["Ce nom de groupe est déjà utilisé.","This group name is already in use."],
+    ["Garde au moins une démo ou retire le groupe entier de la comparaison.","Keep at least one demo or remove the entire group from the comparison."],
+    ["Décoche une démo pour la retirer de ce groupe. Si tu coches une démo d’un autre groupe, elle sera déplacée ici à l’enregistrement.","Uncheck a demo to remove it from this group. Selecting a demo from another group will move it here when you save."],
+    ["Déplacer depuis","Move from"],
+    ["Relance l’analyse pour actualiser les résultats.","Run the analysis again to update the results."],
+    ["↓ Liste des duels","↓ Duel list"],["‹ Retour à la carte","‹ Back to map"],["Séance","Session"],["Dégâts bruts","Raw damage"],
+    ["Comparaison impossible. Vérifie les fichiers sélectionnés.","Could not compare demos. Check the selected files."],
+    ["Voir dans CS2","Watch in CS2"],
+    ["Replay CS2","CS2 replay"],
+    ["L’analyse et le replay 2D fonctionnent même si CS2 est fermé.","Analysis and 2D replay work even when CS2 is closed."],
+    ["Quelle vue choisir ?","Which view should I use?"],
+    ["Dans Match, choisis une manche puis un événement. La carte et la chronologie restent visibles. Clique sur Duels pour comparer les tirs et sur Ma séance pour garder les séquences à travailler.","In Match, pick a round and an event. The map and timeline stay visible. Choose Duels to compare shots and My session to save sequences for practice."],
+    ["Pour suivre un joueur sur plusieurs démos, utilise Progression → Historique des démos. Pour comparer des groupes de joueurs par dossier, utilise Comparer des démos.","Use Progress → Demo history to review a player across demos. Use Compare demos to compare groups of players by folder."],
+    ["Effacer les filtres","Clear filters"],
+    ["Efface les filtres pour retrouver les duels du joueur.","Clear filters to see this player’s duels."],
+    ["▶ Replay 2D","▶ 2D replay"],
+    ["Comparer des groupes de joueurs","Compare groups of players"],
+    ["Pour suivre un joueur sur plusieurs matchs, ouvre une démo et choisis le joueur dans Match.","To track a player across matches, open a demo and select the player in Match."],
+    ["Voir l’historique des démos","View demo history"],
     ["grille = 200 unités","grid = 200 units"],
     ["Autres joueurs","Other players"],["Carte","Map"],["Étage","Floor"],
     ["Haut","Upper"],["Bas","Lower"],["Niveau haut","Upper level"],["Niveau bas","Lower level"],
@@ -136,6 +176,7 @@ window.Locale = (() => {
     ["Marche","WALK"],
     ["Accroupi","DUCK"],
     ["Saut","JUMP"],
+    ["Bibliothèque","Library"],["Courbes des duels","Duel charts"],["Ma séance","My session"],["Progression","Progress"],["Retour","Back"],["Suivant","Next"],
     ["Analyse CS2","CS2 analysis"],
     ["Aucune démo ouverte","No demo open"],
     ["Joueur","Player"],
@@ -164,8 +205,19 @@ window.Locale = (() => {
     ["▷ Essayer avec une démo guidée","▷ Try a guided demo"],
     ["↻ Rechercher les démos de CS2","↻ Find CS2 demos"],
     ["Mes démos","My demos"],
+    ["À l’ouverture","When opening"],
+    ["Indexer tous les joueurs","Index all players"],
+    ["Lire sans indexer","Open without indexing"],
+    ["Indexer cette démo","Index this demo"],
+    ["Tout l’index","Entire index"],
+    ["Indexées","Indexed"],
+    ["Non indexées","Not indexed"],
+    ["Retirer cette démo de l’index ?","Remove this demo from the index?"],
+    ["Les statistiques des deux équipes seront retirées du suivi. Le fichier, les notes et les signets seront conservés.","Both teams’ stats will be removed from tracking. The file, notes and bookmarks will be kept."],
+    ["Pour la réintégrer, clique sur « Indexer » dans Mes démos.","To add it back, click “Index” in My demos."],
+    ["Retirer de l’index","Remove from index"],
     ["Toutes","All"],
-    ["Récentes","Recent"],
+    ["Suivi","Tracked"],["Récentes","Recent"],
     ["Détectées","Discovered"],
     ["☆ Favoris","☆ Favorites"],
     ["Aucune démo ne correspond.","No matching demos."],
@@ -193,12 +245,21 @@ window.Locale = (() => {
     ["Dans CS2, télécharge une partie depuis ton historique de matchs. Dans Steam, ouvre les fichiers locaux de CS2 puis le dossier","Download a match from your match history in CS2. In Steam, browse the local files for CS2 and open"],
     [". Tu peux aussi ouvrir directement une archive ZIP, RAR, 7Z ou BZ2.",". You can also open a ZIP, RAR, 7Z or BZ2 archive directly."],
     ["Comment reprendre une analyse ?","How do I resume an analysis?"],
-    ["Dans Accueil, clique sur une démo pour retrouver le dernier joueur consulté. L’étoile l’ajoute aux favoris. Garde le fichier à son emplacement pour pouvoir le rouvrir.","On Home, click a demo to return to the last player viewed. Use the star to mark favorites. Keep the file in place to reopen it."],
+    ["Dans Bibliothèque, clique sur une démo pour retrouver le dernier joueur consulté. L’étoile l’ajoute aux favoris. COPE lit les fichiers .dem locaux sur place. Si tu les déplaces, clique sur Retrouver les démos… dans Bibliothèque et choisis le nouveau dossier.","In Library, click a demo to return to the last player viewed. Use the star to mark favorites. COPE reads local .dem files in place. If you move them, choose Find missing demos… in Library and select the new folder."],
     ["Comment voir l’overlay sous Windows ?","How do I display the overlay on Windows?"],
-    ["Ouvre Steam et ferme CS2. Depuis Duels, lance le mode replay. Dans CS2, choisis le plein écran fenêtré. L’overlay s’affiche lorsque CS2 est au premier plan.","Open Steam and close CS2. From Duels, start replay mode. Set CS2 to Fullscreen Windowed. The overlay appears when CS2 is in the foreground."],
+    ["Ouvre Steam et ferme CS2. Depuis Match, lance le mode replay. Dans CS2, choisis le plein écran fenêtré. L’overlay s’affiche lorsque CS2 est au premier plan.","Open Steam and close CS2. From Match, start replay mode. Set CS2 to Fullscreen Windowed. The overlay appears when CS2 is in the foreground."],
     ["Le mode replay lance le jeu avec","Replay mode starts the game with"],
     ["et un mot de passe temporaire. Ferme CS2 et relance-le normalement depuis Steam avant de jouer en ligne.","and a temporary password. Exit CS2 and relaunch normally through Steam before playing online."],
     ["Raccourcis","Shortcuts"],
+    ["Quand CS2 est au premier plan","While CS2 is in the foreground"],
+    ["Ctrl + Maj + ← / →","Ctrl + Shift + ← / →"],
+    ["Ctrl + Maj + ↑ / ↓","Ctrl + Shift + ↑ / ↓"],
+    ["Ctrl + Maj + R","Ctrl + Shift + R"],
+    ["Ctrl + Maj + H","Ctrl + Shift + H"],
+    ["Duel précédent ou suivant dans CS2","Previous or next duel in CS2"],
+    ["Ajuster la synchronisation de 0,25 seconde","Adjust sync by 0.25 seconds"],
+    ["Rejouer le duel en cours","Replay the current duel"],
+    ["Changer les détails de l’overlay","Cycle overlay details"],
     ["Ctrl + Maj + O","Ctrl + Shift + O"],
     ["Afficher ou masquer l’overlay","Show or hide the overlay"],
     ["Ctrl + Maj + E","Ctrl + Shift + E"],
@@ -240,7 +301,7 @@ window.Locale = (() => {
     ["Exporter en CSV","Export CSV"],
     ["Ajouter des démos ou des dossiers…","Add demos or folders…"],
     ["Analyser","Analyze"],
-    ["Le nom du dossier détermine le groupe. Place les démos de chaque groupe dans un dossier distinct pour comparer les joueurs.","Folder names define groups. Put each group's demos in a separate folder to compare players."],
+    ["Compare les statistiques des joueurs de plusieurs groupes. Chaque dossier forme un groupe. Pour les démos indexées, tu peux nommer tes propres groupes.","Compare player stats across groups. Each folder forms a group. For indexed demos, you can name your own groups."],
     ["Joueurs de toutes les démos","Players across demos"],
     ["Clique sur un joueur pour l’ajouter au graphique.","Click a player to add them to the chart."],
     ["Compare les joueurs de la démo. Clique sur une ligne pour voir les duels du joueur.","Analyze every player of the loaded demo and compare their run-and-gun numbers. Click a row to open that player's duels."],
@@ -322,7 +383,7 @@ window.Locale = (() => {
     ["Nom du signet","Bookmark name"],
     ["Nom (facultatif)","Name (optional)"],
     ["Vitesse de lecture","Playback speed"],
-    ["Fusils et Deagle, duels avec élimination, tirs dans les 2 s précédant celle-ci","Rifles + Deagle only, duels that ended in a kill, bullets in the 2 s before the kill"],
+    ["Coché — Les statistiques retiennent les duels au fusil ou au Desert Eagle qui se terminent par une élimination ou ta mort. Seuls les tirs des 2 dernières secondes comptent.\nDécoché — Les statistiques incluent tous les duels, toutes les armes et tous les tirs, même sans élimination.","Checked — Stats count only rifle and Desert Eagle duels ending in a kill or death, and only shots in the last 2 seconds before it.\nUnchecked — Stats include every duel, every weapon and every shot, even without a kill."],
     ["Choisir un joueur…","Choose a player…"],
     ["En pause","Paused"],
     ["CS2 détecté","CS2 detected"],
@@ -490,9 +551,9 @@ window.Locale = (() => {
     ["vitesse maximale","max speed"],
     ["base (mrad)","base (mrad)"],
     ["pénalité en course (mrad)","full-run penalty (mrad)"],
-    ["Courte","Close"],
-    ["Moyenne","Mid"],
-    ["Longue","Long"],
+    ["Courte distance","Close range"],
+    ["Moyenne distance","Mid range"],
+    ["Longue distance","Long range"],
     ["Prochains","Upcoming"],
     ["Filtres","Filters"],
     ["Adversaires","Opponents"],
@@ -671,7 +732,7 @@ window.Locale = (() => {
     if (!dictionaries.fr.has(en)) dictionaries.fr.set(en,fr);
     if (!dictionaries.en.has(fr)) dictionaries.en.set(fr,en);
   }
-  let lang = 'fr';
+  let lang = 'en';
   const base = new WeakMap();
   const enPatterns = [
     [/^Batch done: 1 demos$/,'Batch complete · 1 demo'],[/ · 1 demos$/,' · 1 demo'],[/^1 demos$/,'1 demo'],
@@ -695,14 +756,29 @@ window.Locale = (() => {
   ];
   const frLabel = label => dictionaries.fr.get(label) || label;
   const frPatterns = [
-    [/^Between duels · /,'Entre deux duels · '],[/ · Next: #/,' · Prochain duel nº '],
-    [/^Next duel #/,'Prochain duel nº '],[/^Previous duel #/,'Duel précédent nº '],
+    [/^Parsing /,'Lecture de '],[/^Analyzing all players: /,'Analyse des joueurs · '],
+    [/^Analyzing duels for /,'Analyse des duels de '],[/^Loading movement for /,'Préparation de la courbe de '],
+    [/^(\d+) duels for /,'$1 duels pour '],[/^Analyzed (\d+) players$/,'$1 joueurs analysés'],
+    [/^Timelines ready · /,'Courbes prêtes · '],[/ · (\d+) failed$/,' · $1 en échec'],
+    [/^Preparing duels for /,'Préparation des duels de '],[/ · saved analysis$/,' · analyse enregistrée'],
+    [/(\d+) players\b/,'$1 joueurs'],[/(\d+) rounds\b/,'$1 manches'],[/Last player · /,'Dernier joueur · '],
+    [/^Installed · /,'Fichier installé · '],[/Restart CS2\.$/,'Relance CS2.'],
+    [/^· rifles and Deagle, shots in the 2 s before a kill/,'· fusils et Deagle, tirs dans les 2 s précédant une élimination'],
+    [/all duels and all weapons/,'tous les duels et toutes les armes'],[/click a row for that player’s duels/,'clique sur une ligne pour voir les duels du joueur'],
+    [/^· Round /,'· Manche '],[/ into the round$/,' après le début'],[/ shots in the match$/,' tirs dans la partie'],
+    [/ of these hit$/,' de ces tirs au but'],[/ shots hit$/,' tirs au but'],[/ head hits$/,' impacts à la tête'],
+    [/^stopped on /,'à l’arrêt sur '],[/^avg first shot /,'1er tir moyen '],[/^median · 2 s avg /,'médiane · moy. 2 s '],
+    [/ in duels$/,' en duel'],[/^1st shot → kill · stop /,'1er tir → élim. · arrêt '],[/ won$/,' gagnés'],[/ no kill$/,' sans élim.'],
+    [/^Between duels · /,'Entre deux duels · '],[/^Previous duel #/,'Duel précédent nº '],[/^Next duel #/,'Prochain duel nº '],
+    [/^(.+) \((\d+) ms below limit\)$/,(_,label,n)=>frLabel(label)+' ('+n+' ms sous le seuil)'],
+    [/^Selecting camera · /,'Sélection de la caméra · '],[/ · Camera /,' · Caméra '],
     [/^Duel (\d+): vs (.*) - (.+)$/,(_,id,name,status)=>'Duel '+id+' contre '+name+' — '+frLabel(status)],
     [/^Watch duel #(\d+) · R(\d+) · (.+) · (.+) · (.+) · (.+)$/,(_,id,r,time,name,status,detail)=>
       'Voir le duel nº '+id+' · M'+r+' · '+time+' · '+name+' · '+frLabel(status)+' · '+frLabel(detail)],
     [/ · First shot In window,/,' · Premier tir dans la zone,'],[/ · First shot Over limit,/,' · Premier tir au-dessus,'],
     [/ · First shot Airborne,/,' · Premier tir en l’air,'],[/ · First shot Unknown,/,' · Premier tir inconnu,'],
     [/^R(\d+)(?= · |$)/,'M$1'],[/^((?:Duel |#)\d+ · )R(\d+)/,'$1M$2'],[/ · opening$/,' · ouverture'],
+    [/^Remove bookmark · /,'Supprimer le signet · '],
     [/^Tagged slowdown · (\d+) shots?$/,(_,n)=>'Freinage après impact · '+n+(n==='1'?' tir':' tirs')],
     [/^(\d+) unknown · excluded from ratio$/,'$1 sans mesure · exclus du calcul'],
     [/^(.+) \((\d+) ms sous le seuil\)$/,(_,label,n)=>frLabel(label)+' ('+n+' ms sous le seuil)'],
@@ -725,6 +801,7 @@ window.Locale = (() => {
     [/^Loading /,'Chargement de '],[/ · Hit\b/,' · Touché'],[/ · Miss\b/,' · Raté'],[/ · Headshot\b/,' · Tête'],
     [/^Watch duel /,'Voir le duel '],[/ · First shot /,' · Premier tir '],[/ in window, /,' dans la zone, '],
     [/\bIn window\b/,'Dans la zone'],[/\bOver limit\b/,'Au-dessus'],[/, 1 unknown$/,', 1 inconnu'],[/ unknown$/,' inconnus'],
+    [/^\+(\d+) more$/, '+$1 de plus'],
     [/^(\d+) groups?/,'$1 groupes'],[/^(\d+) demos?$/,(_,n)=>n+(n==='1'?' démo':' démos')],[/ u\/s over/,' u/s au-dessus'],
     [/^(\d+) demo(s)? could not be read/,'$1 démo(s) illisible(s)'],
     [/^% of bullets by speed \(share of the weapon's max\)\./,'Répartition par fraction de vitesse maximale.'],
@@ -763,7 +840,7 @@ window.Locale = (() => {
     return result && result !== value ? source.replace(value,()=>result) : source;
   }
   // Keep the original value for switching languages in place. Never translate player or file names.
-  const excluded = 'script,style,pre,code,#playerChoices button,.club-name,#playerName,#upLock b,.player-avatar,.demo-info b,#teams .pick,.who-name,.s-name,.nm,.d-vs,.up-row b,#upEnemies button,.map-name,.hist-name,.hb-name,td.name,#duelTable td:nth-child(3),#tourContent .pick,#entryList,#checks,#workEta,#workStage,#workProgress,#releaseState';
+  const excluded = '#poolInfo,#librarySelection,.demo-check,#removeTitle,#removeHint,.pool-tag,.pool-buttons,#modeHelp,#indexedOnly,#indexState,#removeName,#tab-review,#sessionDrawer,#navProgress,script,style,pre,code,#playerChoices button,.club-name,#playerName,#upLock b,.player-avatar,.demo-info b,#teams .pick,.who-name,.s-name,.nm,.d-vs,.up-row b,#upEnemies button,.map-name,.hist-name,.hb-name,td.name,#duelTable td:nth-child(3),#tourContent .pick,#entryList,#checks,#workEta,#workStage,#workProgress,#releaseState';
   function field(el, key) {
     const current = key ? el.getAttribute(key) : el.data;
     if (!current || !/[a-zÀ-ž]/i.test(current)) return;
@@ -778,7 +855,8 @@ window.Locale = (() => {
   }
   const attrs = ['title','aria-label','placeholder'];
   function visit(el) {
-    if (el.nodeType === 3) { if (/[a-zÀ-ž]/i.test(el.data) && el.parentElement && !el.parentElement.closest(excluded)) field(el,''); return; }
+    if (el.nodeType === 3) { if (/[a-zÀ-ž]/i.test(el.data) && el.parentElement && (!el.parentElement.closest(excluded) ||
+      (el.parentElement.closest('#rvLabSlot,#rvStripSlot,#rvStatsSlot,#rvTableSlot,#rvWeaponSlot,.rvDuelContent,#rvFallback') && !el.parentElement.closest('td.name,.who-name,.nm')))) field(el,''); return; }
     if (el.nodeType !== 1 || el.matches(excluded)) return;
     for (const key of attrs) if (el.hasAttribute(key)) field(el,key);
     for (const child of el.childNodes) visit(child);
@@ -795,7 +873,7 @@ window.Locale = (() => {
   function use(code) {
     if (initialized && code === lang) return;
     initialized = true;
-    lang = code === 'en' ? 'en':'fr';
+    lang = code === 'fr' ? 'fr':'en';
     document.documentElement.lang = lang;
     observer.disconnect();
     visit(document.body);
@@ -803,6 +881,6 @@ window.Locale = (() => {
   }
   if (hud) {
     if (typeof O !== 'undefined' && O.settings) use(O.settings.language);
-  } else use(typeof S !== 'undefined' ? S.settings?.language : 'fr');
-  return {use,translate};
+  } else use(typeof S !== 'undefined' ? S.settings?.language : 'en');
+  return {use,translate,refresh:visit};
 })();
