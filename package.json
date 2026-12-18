@@ -37,6 +37,9 @@
     "portable": {
       "artifactName": "COPE-Portable-${version}-x64.exe"
     },
+    "win": {
+      "icon": "src/main/cope.ico"
+    },
     "asar": {
       "unpack": [
         "node_modules/@laihoe/**",
