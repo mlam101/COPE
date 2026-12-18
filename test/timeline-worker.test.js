@@ -12,7 +12,7 @@ test('the timeline worker can import both movement readers without a recording',
   assert.equal(typeof loader.speedTimelines, 'function');
 });
 
-const file = process.env.DUELLENS_TEST_DEMO;
+const file = (process.env.COPE_TEST_DEMO || process.env.DUELLENS_TEST_DEMO);
 test('shared samples and fallback curves agree for the same players', { skip: !file }, async t => {
   const { raw } = loader.loadDemo(file);
   const ids = raw.players.slice(0, 2).map(p => p.steamid);

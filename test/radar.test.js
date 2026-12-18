@@ -1,10 +1,35 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {calibration,expandBlock,texture,loadOverview}=require('../src/main/radar-assets');
+const {calibration,expandBlock,texture,loadOverview,loadPreview,previewPng}=require('../src/main/radar-assets');
 const {RadarService,readPositions}=require('../src/main/radar-service');
 const G=require('../src/core/radar');
 
+test('Library previews accept only embedded 360p PNGs and safe map names', () => {
+  const resource = Buffer.alloc(80);
+  resource.writeUInt32LE(24);
+  Buffer.from('89504e470d0a1a0a0000000d49484452','hex').copy(resource,24);
+  resource.writeUInt32BE(640,40);
+  resource.writeUInt32BE(360,44);
+  assert.equal(previewPng(resource), 'data:image/png;base64,'+resource.subarray(24).toString('base64'));
+  resource.writeUInt32BE(65535,40);
+  assert.throws(() => previewPng(resource));
+  assert.throws(() => previewPng(Buffer.alloc(10)));
+  assert.throws(() => loadPreview('', '../de_mirage'));
+});
+test('Map availability is independent of preview availability', t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cope-availability-'));
+  t.after(() => fs.rmSync(root, {force:true, recursive:true}));
+  const game = path.join(root,'common','CS2','game','csgo');
+  assert.equal(loadPreview(null,'de_any').state, 'no-game');
+  assert.equal(loadPreview(game,'de_any').state, 'unknown');
+  fs.mkdirSync(path.join(game,'maps'), {recursive:true});
+  assert.equal(loadPreview(game,'de_any').state, 'missing');
+  fs.writeFileSync(path.join(game,'maps','de_any.vpk'), 'fixture');
+  assert.deepEqual(loadPreview(game,'de_any'), {state:'available'});
+  assert.equal(loadPreview(game,'workshop/123/de_any').state, 'missing');
+});
 test('Cache projects world coordinates into the 1024 reference frame, Y up',()=>{
   const map=calibration('"pos_x" "-2000" "pos_y" "3250" "scale" "5.5"');
   assert.deepEqual(G.project(map,-2000,3250),[0,0]);

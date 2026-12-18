@@ -34,3 +34,31 @@ test('playback speed uses the local decimal separator in both windows',()=>{
   assert.equal(locale.translate('Lecture · 0,25×'),'Playback · 0.25×');
   assert.equal(locale.translate('Lecture · 1×'),'Playback · 1×');
 });
+test('dashboard, menus and canvas share the English source and French catalog', () => {
+  const { text } = require('../src/i18n/messages');
+  for (const [en, fr] of [
+    ['Demo history', 'Historique des démos'], ['Find a duel', 'Chercher un duel'], ['Goals', 'Objectifs'],
+    ['Spread', 'Dispersion'], ['Economy', 'Économie'], ['Add folders', 'Ajouter des dossiers'],
+    [' HP', ' PV'], ['Remove these {count} demos from the index?', 'Retirer ces {count} démos de l’index ?'],
+  ]) {
+    assert.equal(text(en, 'fr'), fr);
+    assert.equal(text(en, 'en'), en);
+  }
+  assert.equal(text('constructor', 'fr'), 'constructor');
+});
+test('comparison and live playback messages survive a language round trip', () => {
+  const cases = [
+    ['Add demos…', 'Ajouter des démos…'],
+    ['Add folders…', 'Ajouter des dossiers…'],
+    ['Timelines ready · 8/10 · 2 failed', 'Courbes prêtes · 8/10 · 2 en échec'],
+    ['71 duels for donk', '71 duels pour donk'],
+    ['de_cache · 21 rounds · 10 players · saved analysis', 'de_cache · 21 manches · 10 joueurs · analyse enregistrée'],
+    ['24 head hits', '24 impacts à la tête'],
+    ['Next duel #18', 'Prochain duel nº 18'],
+    ['Selecting camera · donk', 'Sélection de la caméra · donk'],
+  ];
+  for (const code of ['fr','en','fr']) {
+    locale.use(code);
+    for (const [en,fr] of cases) assert.equal(locale.translate(en), code === 'fr' ? fr : en);
+  }
+});
