@@ -1,6 +1,16 @@
 # COPE
 
-Review a Counter-Strike 2 demo one decision at a time. Pick a player, select a duel and drag across **Speed and shots** to see where everyone was when the first shot left the gun.
+Watch a Counter-Strike 2 demo through a player’s eyes. COPE shows their recorded inputs, movement speed and shots directly over the replay.
+
+![COPE over a CS2 replay on Cache, with donk facing robo, movement keys and the speed graph visible](docs/review/match/cs2-overlay.png)
+
+**Round 7 on Cache, duel 17.** The highlighted keys show what donk pressed. The graph below them shows how he slowed down before firing. The green band marks the movement threshold for his weapon.
+
+[Watch in CS2](#watch-in-cs2) · [Get started](#get-started) · [Guide en français](docs/demarrer.md)
+
+## Review the same duel on the map
+
+Drag across **Speed and shots** to rewind the duel and see where both teams were at that instant. You can use this view without launching the game.
 
 ![A duel on Cache with the map on the left and the selected fight, speed graph and shot details on the right](docs/review/match/duel.png)
 
