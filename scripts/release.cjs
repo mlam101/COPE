@@ -46,14 +46,17 @@ async function run() {
     return;
   }
   if (!['publish', 'renew'].includes(mode)) throw Error('Invalid command');
+  const key = privateKey();
+  const proof = Buffer.from('COPE release channel key check');
+  if (key.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, proof, channel.publicKey, crypto.sign(null, proof, key)))
+    throw Error('Signing key does not match the repository public key');
   const exists = gh('api', endpoint + '/git/matching-refs/heads/' + branch, '--jq', '.[].ref')
     .split('\n').includes('refs/heads/' + branch);
   if (!exists && mode === 'renew') {
-    console.log('No signed release to renew yet.');
+    console.log('Key verified. No signed release to renew yet.');
     return;
   }
   const previous = exists ? readFeed() : { feed: {} };
-  const key = privateKey();
   if (mode === 'renew') {
     writeFeed(previous, refresh(previous.feed, channel, key));
     return;
