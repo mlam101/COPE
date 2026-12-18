@@ -763,7 +763,7 @@ window.Locale = (() => {
     return result && result !== value ? source.replace(value,()=>result) : source;
   }
   // Keep the original value for switching languages in place. Never translate player or file names.
-  const excluded = 'script,style,pre,code,#playerChoices button,.club-name,#playerName,#upLock b,.player-avatar,.demo-info b,#teams .pick,.who-name,.s-name,.nm,.d-vs,.up-row b,#upEnemies button,.map-name,.hist-name,.hb-name,td.name,#duelTable td:nth-child(3),#tourContent .pick,#entryList,#checks,#workEta,#workStage,#workProgress,#releaseState';
+  const excluded = 'script,style,pre,code,#playerChoices button,.club-name,#playerName,#upLock b,.player-avatar,.demo-info b,#teams .pick,.who-name,.s-name,.nm,.d-vs,.up-row b,#upEnemies button,.map-name,.hist-name,.hb-name,td.name,#duelTable td:nth-child(3),#tourContent .pick,#entryList,#checks,#workEta,#workStage,#workProgress,#releaseState,#releaseDetail,#betaLabel,#updateAutoLabel,#viewUpdate,#scheduleRelease,#applyRelease';
   function field(el, key) {
     const current = key ? el.getAttribute(key) : el.data;
     if (!current || !/[a-zÀ-ž]/i.test(current)) return;

@@ -93,7 +93,7 @@ async function restoreSession() {
   if (session.demo && !currentFile && !importing) await loadDemo(session.demo);
 }
 const history = () => Array.isArray(session.recent) ? session.recent : [];
-let importing = false;
+let importing = false, batchCount = 0, installAtExit;
 
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
@@ -588,8 +588,10 @@ ipcMain.handle('batch:pick', async () => {
   return out;
 });
 ipcMain.handle('batch:run', async (_e, files) => {
+  batchCount++;
   try { const r = await ask({ type: 'batch', files: files || [] }); saveSession({ batchFiles: files || [] }); saveBatchResult(r.result); broadcast('status', { busy: false, text: `Batch done: ${r.result.demos.length} demos` }); return { ok: true, result: r.result }; }
   catch (e) { broadcast('status', { busy: false, error: e.message }); return { ok: false, error: e.message }; }
+  finally { batchCount--; }
 });
 ipcMain.handle('export:csv', async (_e, name, csv) => {
   const r = await dialog.showSaveDialog(dashboard, { defaultPath: name, filters: [{ name: 'CSV', extensions: ['csv'] }] });
@@ -845,8 +847,9 @@ app.whenReady().then(() => {
   dashboard.setMinimumSize(960,600);
   dashboard.setAutoHideMenuBar(true);
   setDashboardMenu();
-  require('./experience').toolsForDashboard({dashboard, settings:()=>settings, load:loadDemo,
-    busy:()=>importing || restoringBookmark || replayLaunch,
+  installAtExit = require('./experience').toolsForDashboard({dashboard, settings:()=>settings, load:loadDemo,
+    busy:()=>importing || batchCount > 0 || state.loading || restoringBookmark || replayLaunch,
+    setBeta: enabled => { settings = { ...settings, betaUpdates: enabled }; saveSettings(); },
     connection:()=>({
       phase:replay?.phase, configured:!!state.gsiCfg?.ok, receiver:!!gsi?.server?.listening,
       live:Date.now()-state.gsiSeen < 3000, connected:!!netcon?.connected,
@@ -906,11 +909,14 @@ app.whenReady().then(() => {
   });
 });
 // write any pending saved analysis before the worker goes away
-let flushed = false;
+let flushed = false, flushing = false;
 app.on('before-quit', (e) => {
   if (flushed) return;
   e.preventDefault();
-  Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))]).catch(() => {}).finally(() => { flushed = true; app.quit(); });
+  if (flushing) return;
+  flushing = true;
+  Promise.race([ask({ type: 'flush', stopPreparing: true }), new Promise((r) => setTimeout(r, 15000))])
+    .then(() => installAtExit?.()).catch(() => {}).finally(() => { flushed = true; app.quit(); });
 });
 app.on('will-quit', () => { globalShortcut.unregisterAll(); clearInterval(syncTimer); replay?.stop(); gsi && gsi.stop(); netcon && netcon.stop(); fgWatch && fgWatch.stop(); worker.terminate(); });
 app.on('window-all-closed', () => app.quit());

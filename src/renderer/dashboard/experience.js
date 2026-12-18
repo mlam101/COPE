@@ -145,22 +145,58 @@ window.Experience = (() => {
   $('fix').onclick = () => { $('health').close(); openSettings(); };
   function release(info) {
     updateInfo = info;
-    const phase = info.phase;
-    const text = {disabled:local('Vérification indisponible pour cette version locale ou portable.','Checks unavailable in this local or portable build.'),
-      checking:local('Vérification en cours…','Checking…'),idle:local('Vérification disponible.','Checks available.'),
-      current:local('À jour.','Up to date.'),error:local('Serveur inaccessible ou signature invalide.','Server unavailable or invalid signature.'),
-      ready:local('Mise à jour vérifiée.','Verified update ready.')};
+    const { phase, portable, scheduled, next, notes } = info;
+    const loading = phase === 'downloading';
+    const locked = loading || phase === 'checking' || phase === 'disabled' || !!scheduled;
+    const percent = loading ? Math.floor(info.bytes * 100 / info.total) : 0;
+    const text = {
+      disabled: local('Cette version ne possède pas de canal de mise à jour.', 'No update channel configured for this build.'),
+      checking: local('Vérification en cours…', 'Checking…'),
+      idle: local('Vérification disponible.', 'Checks available.'),
+      current: local('À jour.', 'Up to date.'),
+      error: local('Vérification impossible. Réessaie plus tard.', 'Could not verify the update. Try again later.'),
+      available: local('Version portable disponible.', 'Portable update available.'),
+      downloading: local('Téléchargement', 'Downloading') + ' · ' + percent + '%',
+      ready: scheduled ? local('Installation à la fermeture si COPE est libre.', 'Will install on exit if idle.')
+        : local('Téléchargement vérifié.', 'Download verified.'),
+    };
     $('releaseState').textContent = 'COPE ' + info.version + ' · ' + text[phase];
-    $('checkRelease').disabled = $('autoUpdate').disabled = ['disabled','checking'].includes(phase);
-    $('updateAvailable').hidden = $('applyRelease').hidden = phase !== 'ready';
+    $('updateAutoLabel').textContent = portable ? local('Rechercher automatiquement', 'Check automatically')
+      : local('Vérifier et télécharger automatiquement', 'Check and download automatically');
+    $('betaChoice').hidden = !info.tracks;
+    $('betaLabel').textContent = local('Inclure les versions bêta · aucun retour à une version antérieure',
+      'Include beta versions · never downgrade');
+    $('betaUpdates').checked = !!info.beta;
+    $('checkRelease').disabled = $('autoUpdate').disabled = $('betaUpdates').disabled = locked;
+    $('releaseDetail').hidden = !next;
+    $('releaseTitle').textContent = next ? local('Nouveautés de COPE ', 'What’s new in COPE ') + next : '';
+    $('releaseNotes').textContent = notes || '';
+    $('releaseNotes').hidden = !notes;
+    $('releaseProgress').hidden = !loading;
+    $('releaseProgress').value = percent;
+    $('releaseProgress').setAttribute('aria-label', text[phase]);
+    $('updateAvailable').hidden = !['available','ready'].includes(phase);
+    $('viewUpdate').textContent = 'COPE ' + (next || info.version) + ' · ' + text[phase];
+    $('scheduleRelease').hidden = portable || phase !== 'ready';
+    $('scheduleRelease').textContent = scheduled ? local('Annuler la planification','Cancel scheduled update')
+      : local('Installer à la fermeture','Install on exit');
+    $('applyRelease').hidden = !['available','ready'].includes(phase);
+    $('applyRelease').textContent = !portable ? local('Installer maintenant','Install now')
+      : phase === 'available' ? local('Télécharger le portable','Download portable')
+      : local('Afficher dans le dossier','Show in folder');
   }
-  $('checkRelease').onclick = async () => {
-    release({...updateInfo,phase:'checking'});
-    release(await api.checkUpdates());
-  };
-  $('viewUpdate').onclick = () => { openSettings(); $('releases').open = true; };
+  $('checkRelease').onclick = async () => release(await api.checkUpdates());
+  $('betaUpdates').onchange = async e => release(await api.betaUpdates(e.target.checked));
+  $('viewUpdate').onclick = () => { openSettings(); $('releases').open = true; $('releases').scrollIntoView({block:'nearest'}); };
+  async function applyRelease(action) {
+    if (!await api.applyUpdate(action)) $('releaseState').textContent = local(
+      'Action annulée ou indisponible. Termine le replay ou l’analyse puis réessaie.',
+      'Canceled or unavailable. Finish any replay or analysis and try again.');
+  }
+  $('scheduleRelease').onclick = () => applyRelease(updateInfo.scheduled ? 'cancel' : 'exit');
   $('applyRelease').onclick = async () => {
-    if (!await api.applyUpdate()) $('releaseState').textContent = local('Installation annulée ou replay en cours.','Installation canceled or replay active.');
+    if (updateInfo.phase === 'available') release(await api.downloadUpdate());
+    else await applyRelease(updateInfo.portable ? 'show' : 'now');
   };
   api.on('updates:status',release);
   api.updateState?.().then(release);
