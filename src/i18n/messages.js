@@ -74,6 +74,8 @@ const Messages = (() => {
     "Animated map 1024 × 1024, silent. Maximum 60 seconds per clip. Keep this page open while rendering.": "Carte animée 1024 × 1024, sans son. 60 s au maximum par clip. Garde cette page ouverte durant le rendu.",
     "Annotate": "Annoter",
     "Annotate map": "Annoter la carte",
+    "Freehand · drag to draw, click to add a dot": "Dessin libre · glisse pour tracer, clique pour poser un point",
+    "Draw over any mark. Use the pointer to move a stroke.": "Dessine même sur un autre tracé. Utilise le pointeur pour déplacer un trait.",
     "Area · drag from center": "Zone · glisse depuis le centre",
     "Arrow · drag on map": "Flèche · glisse sur la carte",
     "Back to match": "Retour au match",

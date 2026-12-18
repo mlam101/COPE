@@ -1915,7 +1915,7 @@ tr[data-preview] .rvLink {
 .rvCategories .rvCategory {
   border-radius: 6px;
 }
-@container (max-width:495px) {
+@container (max-width:535px) {
   .rvTools {
     gap: 1px;
     padding: 2px;
@@ -1937,7 +1937,7 @@ tr[data-preview] .rvLink {
     width: 23px;
   }
 }
-@container (max-width:405px) {
+@container (max-width:435px) {
   .rvTools .rvDrawTools button {
     width: 21px;
   }
@@ -1948,7 +1948,7 @@ tr[data-preview] .rvLink {
     display: none;
   }
 }
-@container (max-width:350px) {
+@container (max-width:380px) {
   .rvTools {
     flex-wrap: wrap;
   }

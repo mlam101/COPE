@@ -118,6 +118,7 @@ L’historique, les analyses et les préférences sont conservés sur ce PC, y c
 - Dans **Avantages → Trades**, une séquence commence deux secondes avant la première mort, dans la limite de la manche.
 - Pour atteindre un tick précis du match, saisis-le dans **Tick** sous la carte et valide avec Entrée.
 - Zoome avec la molette. Déplace la carte avec le pointeur ou en maintenant Maj pendant le glisser. Clique sur le pourcentage pour recentrer. La séparation verticale permet de redimensionner la carte.
+- Avec le crayon **Dessin libre**, maintiens le clic pour écrire ou entourer une zone. Un clic pose un point. Tu peux croiser les traits et utiliser le pointeur pour les déplacer un par un.
 - La flèche est active au départ. Glisse sur une zone libre de la carte pour dessiner. Déplace un tracé par son milieu ou modifie-le par ses poignées. Un clic droit sur la carte ou dans la liste supprime le tracé. Tu peux aussi sélectionner un tracé et appuyer sur Suppr. Ctrl + Z et Ctrl + Y annulent et rétablissent tes actions.
 - Avec **T**, délimite un rectangle puis écris. Entrée valide le texte, Maj + Entrée ajoute une ligne et Échap annule la saisie. Clique sur le texte pour le corriger. Tire un coin pour changer la taille du cadre et du texte.
 - Dans **Clips**, survole la bande sous le curseur de lecture puis clique pour étendre la sélection. Déplace les poignées pour la raccourcir. Prévisualise avec **Lire la sélection** avant d’exporter entre 1 et 60 secondes en WebM sans son.

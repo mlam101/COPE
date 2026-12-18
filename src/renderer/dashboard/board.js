@@ -51,7 +51,7 @@ window.ReviewBoard = (() => {
       c.fillStyle = color;
       c.fillText(text, x, y);
     }
-    function mark(n) {
+    function mark(n, highlighted = false) {
       const { a, b, tool, color, text } = n;
       if (tool === 'note') {
         if (!n.box) {
@@ -74,6 +74,24 @@ window.ReviewBoard = (() => {
             size,
           ),
         );
+        c.restore();
+        return;
+      }
+      if (tool === 'freehand') {
+        c.save();
+        c.beginPath();
+        c.lineCap = c.lineJoin = 'round';
+        c.moveTo(...n.points[0]);
+        for (let i = 1; i < n.points.length; i++) c.lineTo(...n.points[i]);
+        if (n.points.length === 1) c.lineTo(...n.points[0]);
+        if (highlighted) {
+          c.lineWidth = 9;
+          c.strokeStyle = '#ffffff66';
+          c.stroke();
+        }
+        c.lineWidth = 5;
+        c.strokeStyle = color;
+        c.stroke();
         c.restore();
         return;
       }
@@ -364,7 +382,7 @@ window.ReviewBoard = (() => {
             );
         }
       }
-      marks.forEach(mark);
+      marks.forEach(n => mark(n, n === selected));
       if (selected && marks.includes(selected)) {
         if (selected.tool === 'note') {
           const { a, b } = MarkEditor.bounds(selected);

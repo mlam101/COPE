@@ -2,7 +2,27 @@
 // Drawing coordinates are stored in the 1024-unit radar frame, independent of CSS and map zoom.
 window.MarkEditor = (() => {
   const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const maxSamples = 4096;
+  function validGeometry(n) {
+    const validPoint = p => Array.isArray(p) && p.length === 2 &&
+      p.every(v => Number.isFinite(v) && v >= 0 && v <= 1024);
+    if (n.tool === 'freehand')
+      return Array.isArray(n.points) && n.points.length > 0 &&
+        n.points.length <= maxSamples && n.points.every(validPoint);
+    return ['arrow', 'circle', 'note'].includes(n.tool) && validPoint(n.a) && validPoint(n.b) &&
+      (n.tool !== 'note' || !n.box || (n.b[0] > n.a[0] && n.b[1] > n.a[1]));
+  }
   function bounds(n) {
+    if (n.tool === 'freehand') {
+      const a = [1024, 1024], b = [0, 0];
+      for (const p of n.points) {
+        for (let i = 0; i < 2; i++) {
+          a[i] = Math.min(a[i], p[i]);
+          b[i] = Math.max(b[i], p[i]);
+        }
+      }
+      return { a, b };
+    }
     // Legacy text labels had a single anchor.
     if (n.tool === 'note' && !n.box)
       return rectangle([n.a[0] - 100, n.a[1] - 36], [n.a[0] + 100, n.a[1] + 12]);
@@ -13,10 +33,20 @@ window.MarkEditor = (() => {
     return { a: lo, b: a.map((v, i) => clamp(Math.max(v, b[i]), lo[i] + (i ? 40 : 76), 1024)) };
   }
   function corners(n) {
+    if (n.tool === 'freehand') return [];
     const { a, b } = bounds(n);
     return n.tool === 'note' ? [a, b, [b[0], a[1]], [a[0], b[1]]] : [a, b];
   }
+  function segmentDistance(a, b, p) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], x = p[0] - a[0], y = p[1] - a[1];
+    const f = clamp((x * dx + y * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return Math.hypot(x - f * dx, y - f * dy);
+  }
   function hit(n, p, tol) {
+    if (n.tool === 'freehand') {
+      return n.points.some((q, i, points) => segmentDistance(points[i - 1] ?? q, q, p) <= tol)
+        ? 'move' : null;
+    }
     const { a, b } = bounds(n);
     const handle = corners(n).findIndex((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol);
     if (handle >= 0) return n.tool === 'circle' && handle === 0 ? 'move' : handle;
@@ -25,11 +55,10 @@ window.MarkEditor = (() => {
       x = p[0] - a[0],
       y = p[1] - a[1];
     if (n.tool === 'note') return x >= 0 && y >= 0 && x <= dx && y <= dy ? 'move' : null;
-    const f = clamp((x * dx + y * dy) / (dx * dx + dy * dy || 1), 0, 1);
     const dist =
       n.tool === 'circle'
         ? Math.abs(Math.hypot(x, y) - Math.hypot(dx, dy))
-        : Math.hypot(x - f * dx, y - f * dy);
+        : segmentDistance(a, b, p);
     return dist <= tol ? 'move' : null;
   }
   function transform(n, mode, start, p) {
@@ -37,6 +66,7 @@ window.MarkEditor = (() => {
     if (mode === 'move') {
       const d = p.map((v, i) => clamp(v - start[i], -Math.min(a[i], b[i]), 1024 - Math.max(a[i], b[i])));
       const shift = (q) => q.map((v, i) => v + d[i]);
+      if (n.tool === 'freehand') return { ...n, points: n.points.map(shift) };
       return { ...n, a: shift(n.a), b: shift(n.b) };
     }
     if (n.tool === 'note') return { ...n, ...rectangle(corners(n)[mode ^ 1], p), box: true };
@@ -174,8 +204,9 @@ window.MarkEditor = (() => {
       stop();
       hover = -1;
       const start = point(e),
-        obj = target(start),
-        { tool, color, layer, tick } = read();
+        { tool, color, layer, tick } = read(),
+        // Letters often start on top of a previous stroke.
+        obj = tool === 'freehand' ? null : target(start);
       if (tool === 'erase') {
         consumed = true;
         if (obj) {
@@ -191,18 +222,29 @@ window.MarkEditor = (() => {
       const n = obj?.n ?? {
         tool,
         color,
-        a: start,
-        b: start,
+        ...(tool === 'freehand' ? { points: [start] } : { a: start, b: start }),
         layer,
         tick: Math.round(tick),
         text: '',
         box: tool === 'note',
       };
-      drag = { start, obj, n, draft: n };
+      drag = { start, obj, n, draft: n, minStep: 1.25 / scale() };
+      if (n.tool === 'freehand' && !obj) draw();
       canvas.setPointerCapture(e.pointerId);
     });
     function updateDraft(p) {
       const { n, start, obj } = drag;
+      if (!obj && n.tool === 'freehand') {
+        // Only the unsaved stroke is mutable. Keep long gestures bounded.
+        const last = n.points.at(-1);
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) < drag.minStep) return;
+        if (n.points.length === maxSamples) {
+          n.points = n.points.filter((_, i) => i % 2 === 0);
+          drag.minStep *= 1.5;
+        }
+        n.points.push(p.map(v => Math.round(v * 10) / 10));
+        return;
+      }
       drag.draft = obj
         ? transform(n, obj.mode, start, p)
         : n.tool === 'note'
@@ -211,7 +253,7 @@ window.MarkEditor = (() => {
     }
     function refreshCursor(p) {
       const { tool } = read();
-      const obj = p && tool !== 'pan' ? target(p) : null;
+      const obj = p && tool !== 'pan' && tool !== 'freehand' ? target(p) : null;
       const next = obj?.index ?? -1;
       if (tool === 'pan') canvas.style.cursor = 'grab';
       else if (tool === 'erase') canvas.style.cursor = obj ? 'pointer' : 'default';
@@ -228,6 +270,9 @@ window.MarkEditor = (() => {
       if (!e.isPrimary || canvas.classList.contains('recording')) return;
       const p = point(e);
       if (drag) {
+        if (!drag.obj && drag.n.tool === 'freehand') {
+          for (const sample of e.getCoalescedEvents?.() ?? []) updateDraft(point(sample));
+        }
         updateDraft(p);
         draw();
         return;
@@ -259,7 +304,8 @@ window.MarkEditor = (() => {
       updateDraft(p);
       const { obj, start, draft } = drag;
       drag = null;
-      const click = Math.hypot(p[0] - start[0], p[1] - start[1]) * scale() < 4;
+      // A closed loop can end at its starting point. A tap draws a dot.
+      const click = (obj || draft.tool !== 'freehand') && Math.hypot(p[0] - start[0], p[1] - start[1]) * scale() < 4;
       consumed = !!obj || !click || draft.tool === 'note';
       if (click && obj) {
         select(obj.index);
@@ -309,5 +355,5 @@ window.MarkEditor = (() => {
       },
     };
   }
-  return { mount, layout, corners, bounds };
+  return { mount, layout, corners, bounds, validGeometry };
 })();

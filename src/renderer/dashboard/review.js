@@ -2276,14 +2276,9 @@ window.Review = (() => {
       if (
         !ok(n.tick, m.meta.lastTick) ||
         !['upper', 'lower'].includes(n.layer) ||
-        !['arrow', 'circle', 'note'].includes(n.tool) ||
+        !MarkEditor.validGeometry(n) ||
         !text(n.text) ||
-        (n.box === true && n.tool === 'note' && (!n.a || !n.b || n.b[0] <= n.a[0] || n.b[1] <= n.a[1])) ||
-        !/^#[0-9a-f]{6}$/i.test(n.color) ||
-        ![n.a, n.b].every(
-          (a) =>
-            Array.isArray(a) && a.length === 2 && a.every((v) => Number.isFinite(v) && v >= 0 && v <= 1024),
-        )
+        !/^#[0-9a-f]{6}$/i.test(n.color)
       )
         throw Error();
     }
@@ -2363,7 +2358,7 @@ window.Review = (() => {
           '"><span style="color:' +
           n.color +
           '">' +
-          { circle: '◯', arrow: '➜', note: 'T' }[n.tool] +
+          { circle: '◯', arrow: '➜', freehand: '✎', note: 'T' }[n.tool] +
           '</span> #' +
           (i + 1) +
           ' · R' +
@@ -2390,7 +2385,9 @@ window.Review = (() => {
             t("Draw on map"),
             row(btn('Image', t("Export map as PNG"))) +
               hint(
-                lockedTool(tool) ? toolHint(tool) : tool === 'note'
+                lockedTool(tool) ? toolHint(tool) : tool === 'freehand'
+                  ? t("Draw over any mark. Use the pointer to move a stroke.")
+                  : tool === 'note'
                   ? t("Drag a box and type. Enter saves, Shift + Enter adds a line. Click text to edit or drag a corner to resize.")
                   : t("Drag a handle to adjust or the middle to move. Draw elsewhere to add a mark."),
               ) +
@@ -2509,6 +2506,7 @@ window.Review = (() => {
       ['pan', icon('M7 12V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7c-3 0-5-2-7-5l-3-5c-1-2 1-3 2.5-2L7 13'), toolHint('pan')],
       ['arrow', '➜', t("Arrow · drag on map")],
       ['circle', '◯', t("Area · drag from center")],
+      ['freehand', icon('M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4'), t("Freehand · drag to draw, click to add a dot")],
       ['note', 'T', t("Text · draw a box and type")],
       ['erase', icon('M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'), toolHint('erase')],
     ];

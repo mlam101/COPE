@@ -26,6 +26,51 @@ async function launch() {
 async function shot(name) {
   if (shots) await page.screenshot({ path: path.join(shots, name + '.png') });
 }
+async function checkFreehand() {
+  const count = () => page.textContent('#rvDrawingCount');
+  const strokes = () => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith('coach.'))
+    .flatMap(key => JSON.parse(localStorage[key])?.notes ?? []));
+  const pencil = '[data-tool=freehand]';
+  assert.match(await page.getAttribute(pencil, 'title'), /Dessin libre/);
+  await page.click('#rvPlus');
+  await page.click(pencil);
+  const { x, y, width } = await page.locator('#rvBoard').boundingBox();
+  const pos = (a,b) => [x + width*a, y + width*b];
+  const start = pos(.4,.4);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  for (const point of [pos(.57,.33), pos(.61,.44), pos(.55,.53), pos(.47,.5), start])
+    await page.mouse.move(...point, {steps: 6});
+  await page.mouse.up();
+  const [loop] = await strokes();
+  assert.equal(loop.tool, 'freehand');
+  assert(loop.points.length >= 6);
+  assert(await page.evaluate(n => MarkEditor.validGeometry(n) &&
+    !MarkEditor.validGeometry({...n, points: [[-1, 0]]}) &&
+    !MarkEditor.validGeometry({...n, points: []}), loop));
+  await page.mouse.click(...start);
+  assert.equal((await strokes())[1].points.length, 1);
+  await page.click('#rvUndo');
+  assert.deepEqual(await strokes(), [loop]);
+  await page.click('[data-tool=pointer]');
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(start[0]+35, start[1]+15, {steps: 4});
+  await page.mouse.up();
+  const [moved] = await strokes();
+  assert(moved.points[0][0] > loop.points[0][0]);
+  assert.equal(moved.points.length, loop.points.length);
+  await shot('freehand');
+  await page.mouse.click(start[0]+35, start[1]+15, {button:'right'});
+  assert.equal(await count(), '0');
+  await page.click('#rvUndo');
+  assert.deepEqual(await strokes(), [moved]);
+  await page.click('#rvRedo');
+  assert.equal(await count(), '0');
+  await page.click('#rvZoom');
+  await page.click('[data-tool=arrow]');
+}
 async function run() {
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ autoInstallGsi: false, gsiPort: 0, netconPort: 0 }));
   await launch();
@@ -144,6 +189,7 @@ async function run() {
   assert.equal(await page.isVisible('#mode'), false);
   await page.locator('#teams .pick').filter({ hasText: 'donk' }).click();
   await page.waitForSelector('#rvBoard', {timeout:120000});
+  await checkFreehand();
   await page.click('#navProgress');
   const header = () => page.evaluate(() => ['fileInfo', 'playerSelect', 'btnBookmarks', 'gameMenuButton', 'btnReplay']
     .map(id => document.getElementById(id).getBoundingClientRect().toJSON()));
