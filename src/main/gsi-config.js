@@ -1,11 +1,11 @@
 'use strict';
-// Writes gamestate_integration_duellens.cfg into the CS2 cfg folder.
+// Writes gamestate_integration_COPE.cfg into the CS2 cfg folder.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-function cfgText({ port = 3555, token = 'duellens' } = {}) {
-  return `"DuelLens"
+function cfgText({ port = 3555, token = 'COPE' } = {}) {
+  return `"COPE"
 {
   "uri" "http://127.0.0.1:${port}"
   "timeout" "1.0"
@@ -61,10 +61,29 @@ function findCs2CfgDir() {
   return null;
 }
 
+// Avoid a second stream of GSI messages after upgrading an existing install.
+function configPath(dir) {
+  const preferred = path.join(dir, 'gamestate_integration_COPE.cfg');
+  const legacy = path.join(dir, 'gamestate_integration_duellens.cfg');
+  return !fs.existsSync(preferred) && fs.existsSync(legacy) ? legacy : preferred;
+}
+
+// A user can have the original GSI file without a saved COPE profile.
+// Keep an already running game connected until it reads a new config.
+function defaultGsiToken(dir = findCs2CfgDir()) {
+  if (dir) {
+    try {
+      const current = fs.readFileSync(configPath(dir), 'utf8');
+      if (/"token"\s+"duellens"/.test(current)) return 'duellens';
+    } catch { /* new installation */ }
+  }
+  return 'COPE';
+}
+
 function installCfg(opts, dirOverride) {
   const dir = dirOverride || findCs2CfgDir();
-  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_duellens.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
-  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_COPE.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
+  const file = configPath(dir);
   fs.writeFileSync(file, cfgText(opts));
   return { ok: true, file };
 }
@@ -74,13 +93,13 @@ function installCfg(opts, dirOverride) {
 function ensureCfg(opts, dirOverride) {
   const dir = dirOverride || findCs2CfgDir();
   if (!dir) return { ok: false, notFound: true, error: 'CS2 not found in any Steam library, so the GSI config could not be installed automatically.' };
-  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  const file = configPath(dir);
   const want = cfgText(opts);
   let have = null;
   try { have = fs.readFileSync(file, 'utf8'); } catch { /* missing */ }
-  if (have === want) return { ok: true, file, changed: false };
+  if (have === want || have?.replace(/^"DuelLens"/, '"COPE"') === want) return { ok: true, file, changed: false };
   try { fs.writeFileSync(file, want); } catch (e) { return { ok: false, error: `Could not write ${file}: ${e.message}` }; }
   return { ok: true, file, changed: true, created: have === null };
 }
 
-module.exports = { cfgText, findCs2CfgDir, installCfg, ensureCfg };
+module.exports = { defaultGsiToken, cfgText, findCs2CfgDir, installCfg, ensureCfg };

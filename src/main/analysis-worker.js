@@ -1,4 +1,5 @@
 'use strict';
+const versions = require('../core/weapon-versions');
 // Runs demo parsing + analysis off the UI thread. Keeps the parsed demo in
 // memory so switching player is fast, and saves results to disk
 // (analysis-cache.js) so a demo opened again later is instant.
@@ -7,8 +8,8 @@ const { once } = require('node:events');
 const path = require('path');
 const fs = require('fs');
 const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
-const { movementReader } = require('../core/movement-samples');
-const { analyzePlayer, DEFAULTS } = require('../core/analyze');
+const { movementReader, movementPlan, sampledSource } = require('../core/movement-samples');
+const { analyzePlayer } = require('../core/analyze');
 const B = require('../core/batch');
 const { AnalysisCache } = require('./analysis-cache');
 const MovementPages = require('../core/movement-pages');
@@ -61,11 +62,7 @@ function playerAnalysis(demo, steamid, options) {
   if (!demo.cache.has(steamid)) {
     ensureParsed(demo);
     const sparse = sharedTs(demo);
-    const source = (ticks, ids) => {
-      if (!ids || !demo.samples || ticks.at(-1) > demo.sampleEnd || !ids.every(id => demo.samples.has(id)))
-        return sparse(ticks, ids);
-      return { get: tick => ({ get: id => demo.samples.get(id)?.at(tick) }) };
-    };
+    const source = demo.samples ? sampledSource(demo.samples, demo.sampleEnd, sparse) : sparse;
     demo.cache.set(steamid, { ...analyzePlayer(demo.raw, steamid, source, options), timeline: null });
   }
   return demo.cache.get(steamid);
@@ -154,19 +151,13 @@ function cameraFirst(ids, target) {
   return ids.includes(target) ? [target, ...ids.filter(id => id !== target)] : ids;
 }
 
-// Two independent limits bound the retained columns and a single native result.
-const MAX_SHARED_SAMPLES = 3600000;
-const MAX_GROUP_SAMPLES = 720000;
 async function prepareSharedMovement(demo, players, pending, decode, checkpoint, signal) {
-  const ticks = demo.header.meta.lastTick + 1;
   if (pending.length < 2 || pending.length <= players.length / 2 ||
-      ticks * players.length > MAX_SHARED_SAMPLES || pending.every(id => demo.cache.has(id))) return;
+      pending.every(id => demo.cache.has(id))) return;
   ensureParsed(demo);
-  const { meta, hurts } = demo.raw;
-  const lastContact = hurts.reduce((end, hurt) => Math.max(end, hurt.tick), meta.lastTick);
-  const end = lastContact + Math.ceil(DEFAULTS.postPadSec * (meta.tickrate || 64));
-  const groupSize = Math.min(4, Math.floor(MAX_GROUP_SAMPLES / (end + 1)));
-  if (!groupSize || (end + 1) * players.length > MAX_SHARED_SAMPLES) return;
+  const plan = movementPlan(demo.raw, players.length);
+  if (!plan) return;
+  const { end, groupSize } = plan;
 
   // A recovered player may still be an opponent in a missing duel.
   // Read their samples only. Their saved curve and analysis are reused.
@@ -333,14 +324,14 @@ function openDemo(file) {
 // interactive worker. Only this worker writes the cache or its recent index.
 let cacheEpoch = 0;
 let batchQueue = Promise.resolve();
-function batchDemo(file) {
+function batchDemo(file, report) {
   // Overlapping batch requests share one CPU-intensive job at a time.
-  const next = batchQueue.then(() => readBatchDemo(file));
+  const next = batchQueue.then(() => readBatchDemo(file, report));
   batchQueue = next.catch(() => {});
   return next;
 }
 
-async function readBatchDemo(file) {
+async function readBatchDemo(file, report) {
   const quick = disk?.readSummary(file);
   if (quick) return { ...quick, cached: true };
   const id = disk?.keyFor(file), epoch = cacheEpoch;
@@ -349,7 +340,11 @@ async function readBatchDemo(file) {
   });
   let result;
   try {
-    const [message] = await once(worker, 'message');
+    const message = await new Promise((resolve, reject) => {
+      worker.on('message', data => data.progress ? report(data.progress) : resolve(data));
+      worker.once('error', reject);
+      worker.once('exit', code => reject(new Error('Comparison worker exited (' + code + ')')));
+    });
     if (message.error) throw new Error(message.error);
     result = message;
   } finally { await worker.terminate(); }
@@ -421,6 +416,21 @@ parentPort.on('message', async (msg) => {
       }
       if (superseded()) return reply({ ok: true, stale: true });
       reply(msg.type === 'timeline' ? { ok: true, timeline: analysis.timeline } : { ok: true, analysis });
+    } else if (msg.type === 'poolDetails') {
+      // Reuse the curves being prepared for playback. Never wait for another
+      // recording's analysis or send full movement traces to the index worker.
+      const demo = current;
+      if (!demo || demo.loadId !== msg.loadId) return reply({ ok: true });
+      await demo.preparationTask;
+      const ids = demo.header.movementRoster;
+      if (current !== demo || !ids?.length || !ids.every(id => demo.cache.has(id)))
+        return reply({ ok: true });
+      const { compact } = require('../core/review');
+      const players = ids.map(steamid => {
+        const { player, duels } = demo.cache.get(steamid);
+        return { steamid, name: player.name, duels: duels.map(d => compact(d)) };
+      });
+      reply({ ok: true, prepared: { players, weaponData: versions.identity(demo.header.meta.weaponData), map: demo.header.meta.map, rounds: demo.header.rounds } });
     } else if (msg.type === 'analyzeAll') {
       if (!current) throw new Error('No demo loaded');
       const demo = current;
@@ -442,14 +452,18 @@ parentPort.on('message', async (msg) => {
       const items = [], demos = [];
       for (const [i, { file, group }] of msg.files.entries()) {
         await new Promise(resolve => setImmediate(resolve));
-        progress(`Batch ${i + 1}/${msg.files.length}: ${path.basename(file)}`, i, msg.files.length);
+        const report = detail => parentPort.postMessage({
+          progress: {batch: {index: i, count: msg.files.length, name: path.basename(file), ...detail}},
+        });
+        report({stage: 'cache'});
         try {
-          const r = await batchDemo(file);
+          const r = await batchDemo(file, report);
           items.push({ file, group, analyses: r.analyses });
-          demos.push({ file, group, map: r.map, ok: true, players: r.analyses.length, cached: r.cached });
+          demos.push({ file, group, map: r.map, weaponData: r.weaponData, ok: true, players: r.analyses.length, cached: r.cached });
         } catch (e) {
           demos.push({ file, group, ok: false, error: String(e.message || e) });
         }
+        report({stage: 'complete'});
       }
       reply({ ok: true, result: { ...B.aggregate(items), demos } });
     }

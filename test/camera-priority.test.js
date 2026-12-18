@@ -46,7 +46,7 @@ test('movement preparation uses only the requested demo and a player on its rost
 });
 
 test('a cold import follows the latest camera change and finishes every curve once', {
-  skip: !process.env.DUELLENS_TEST_DEMO, timeout: 180000,
+  skip: !(process.env.COPE_TEST_DEMO || process.env.DUELLENS_TEST_DEMO), timeout: 180000,
 }, async t => {
   const worker = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), {
     workerData: { prepareTimelines: true, selection: new Int32Array(new SharedArrayBuffer(4)) },
@@ -76,7 +76,7 @@ test('a cold import follows the latest camera change and finishes every curve on
       if (progress.ready + progress.failed === progress.total) resolve(progress);
     });
   });
-  worker.postMessage({ type: 'load', file: process.env.DUELLENS_TEST_DEMO, id: 1, importCamera, waitForCamera: true });
+  worker.postMessage({ type: 'load', file: (process.env.COPE_TEST_DEMO || process.env.DUELLENS_TEST_DEMO), id: 1, importCamera, waitForCamera: true });
   const result = await complete;
   assert.equal(result.failed, 0);
   assert.ok(target);

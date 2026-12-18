@@ -4,8 +4,7 @@
 const $ = (id) => document.getElementById(id);
 
 const pageReaders = new WeakMap();
-const O = { header: null, analysis: null, sync: null, settings: null, density: 0, edit: false, lastKey: null, lastLimit: null };
-const AFTERGLOW_SEC = 3;
+const O = { header: null, analysis: null, sync: null, settings: null, edit: false, lastKey: null, lastLimit: null };
 const upcoming = createUpcoming(() => O, () => {
   if (lastFrameTick != null && O.analysis) renderDuel(lastFrameTick, duelState(lastFrameTick));
 });
@@ -35,8 +34,8 @@ function updateLock() {
   const pinned = !!O.sync?.playerLocked, lock = $('upLock');
   if (lock.getAttribute('aria-pressed') !== String(pinned) || !lock.title) {
     lock.setAttribute('aria-pressed',String(pinned));
-    lock.querySelector('span').textContent = pinned ? 'Verrouillé' : 'Verrouiller';
-    lock.title = pinned ? 'Déverrouiller le joueur' : 'Garder ses duels même si la caméra change';
+    lock.querySelector('span').textContent = pinned ? "Locked" : "Lock player";
+    lock.title = pinned ? "Unlock player" : "Keep this player's duels when the camera switches";
   }
   const name = O.analysis?.player.name || '';
   if (lock.querySelector('b').textContent !== name) lock.querySelector('b').textContent = name;
@@ -55,8 +54,8 @@ api.on('overlay:cycle', () => {
 // ------------------------------------------------------------------ layout
 function applySettings() {
   window.Locale?.use(O.settings?.language);
-  document.body.classList.toggle('still', O.settings?.animate === false);
   const s = O.settings; if (!s) return;
+  document.body.classList.toggle('still', s.animate === false);
   applyDensity();
   const root = $('root');
   root.style.transform = `scale(${s.overlayScale || 1})`;
@@ -78,10 +77,9 @@ function applySettings() {
       x = pos.x ?? hud.offsetLeft + hud.offsetWidth - w;
       y = pos.y ?? hud.offsetTop - h - 2;
     }
-    x = Math.max(0, Math.min(W - w, x));
+    // Keep grips reachable after changes to the scale or screen.
+    x = Math.max(0, Math.min(W - w, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
     if (['keys','playback','speed'].includes(key)) y = Math.max(0, Math.min(H - h, y));
-    // keep at least part of every box on screen (a saved spot from a bigger monitor)
-    x = Math.max(-w + 60, Math.min(W - 60, x)); y = Math.max(0, Math.min(H - Math.min(h, 40), y));
     if (key === 'duel') {
       x = Math.max(0, Math.min(W - w, x));
       y = Math.min(y, Math.max(0, H - 300));
@@ -164,33 +162,9 @@ document.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ clock
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
-// the synced clock from main (anchor + rate, never past maxTick)
-function syncedTick() {
-  const s = O.sync;
-  if (!s || s.anchorTick == null) return null;
-  let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tr();
-  if (s.maxTick != null) t = Math.min(t, s.maxTick);
-  return t + (s.offsetTicks || 0);
-}
-// What the overlay draws: runs at the playback rate and eases toward the synced clock
-// instead of jumping to it, so GSI corrections (big at slow timescales) don't show as
-// nudges. It never runs backwards while playing; a real seek (> 0.5 s off) snaps.
-let shown = null;
+const displayClock = new window.DemoSync.DisplayClock();
 function nowTick() {
-  const target = syncedTick(), now = performance.now();
-  if (target == null) { shown = null; return null; }
-  const rate = O.sync.rate || 0;
-  // Apply the confirmed console position on the first paused frame.
-  if (!shown || (O.sync.netcon && rate === 0) || Math.abs(target - shown.tick) > 0.5 * tr()) {
-    shown = { tick: target, time: now };
-    return target;
-  }
-  const dt = Math.min(0.1, (now - shown.time) / 1000);
-  const pred = shown.tick + rate * tr() * dt;
-  let next = pred + (target - pred) * (1 - Math.exp(-dt / (rate ? 0.3 : 0.08)));
-  if (rate > 0 && next < shown.tick) next = shown.tick;
-  shown = { tick: next, time: now };
-  return next;
+  return displayClock.tick(O.sync, performance.timeOrigin + performance.now(), tr());
 }
 
 function roundAt(tick) {
@@ -244,16 +218,8 @@ function displaySpeed(tick, current) {
   return current.speed + (next.speed - current.speed) * (tick - Math.floor(tick));
 }
 
-const SPEEDS = { awp: [200, 100], scar20: [215, 120], g3sg1: [215, 120], ssg08: [230], ak47: [215], galilar: [215], m4a1: [225], m4a1_silencer: [225], famas: [220], aug: [220], sg556: [210],
-  deagle: [230], revolver: [220], mp7: [220], mp5sd: [235], ump45: [230], p90: [230], nova: [220], xm1014: [215], mag7: [225], sawedoff: [210], m249: [195], negev: [150] };
-const ALIAS = { 'ak-47': 'ak47', 'm4a4': 'm4a1', 'm4a1-s': 'm4a1_silencer', 'galil ar': 'galilar', 'sg 553': 'sg556', 'desert eagle': 'deagle', 'r8 revolver': 'revolver', 'ssg 08': 'ssg08', 'scar-20': 'scar20', 'mp5-sd': 'mp5sd', 'ump-45': 'ump45', 'sawed-off': 'sawedoff' };
 function limitFor(weapon, scoped) {
-  if (!weapon) return null;
-  const k0 = String(weapon).toLowerCase().replace(/^weapon_/, '');
-  const k = ALIAS[k0] || k0;
-  if (/knife|bayonet|karambit|dagger|c4|grenade|flashbang|smoke|molotov|decoy|incgren/.test(k)) return null;
-  const s = SPEEDS[k] || [240];
-  return (scoped && s[1] ? s[1] : s[0]) * 0.34;
+  return window.WeaponLimits.limit(weapon, scoped, O.header?.meta?.weaponData?.speeds);
 }
 
 function duelState(tick) {
@@ -269,7 +235,7 @@ function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
   if (!O.header) text = 'No demo loaded in COPE';
-  else if (s?.aiming) text = (O.settings?.language === 'en' ? 'Selecting camera · ' : 'Sélection de la caméra · ') + (O.analysis?.player.name || '');
+  else if (s?.aiming) text = 'Selecting camera · ' + (O.analysis?.player.name || '');
   else if (s?.noCameraTarget) text = 'Waiting for a player in the CS2 camera';
   else if (O.loading) text = 'Loading ' + (O.loading.name || 'player') + '…';
   else if (!O.analysis) text = 'Pick a player in COPE';
@@ -280,13 +246,14 @@ function renderChip(tick) {
     else text = 'Waiting for CS2 · start the demo';
   } else {
     const r = roundAt(tick);
+    const speed = F.playbackRate(s);
     // player · round · demo playback speed · manual sync nudge (only when not zero)
-    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${s.rate === 0 ? 'paused' : F.playbackRate(s) + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
+    text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${speed === 0 ? 'paused' : speed + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
     if (s.playerLocked) {
       const observed = s.gsiAge != null && s.gsiAge < 3000 && O.header.players?.find(p => p.steamid === s.spectating);
       if (observed && observed.steamid !== O.analysis.player.steamid) {
-        text += (O.settings?.language === 'en' ? ' · Camera ' : ' · Caméra ') + observed.name;
+        text += ' · Camera ' + observed.name;
         cls = 'warn';
       }
     }
@@ -325,7 +292,7 @@ function renderDuel(tick, st) {
   body.innerHTML = `
     <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
     <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
-    <div class="d-wp"><span>${F.weapon(d.weapon)} · ${d.healthStart ?? '–'} HP</span><span>${F.weapon(d.enemyWeapon)} · ${d.enemyHealthStart ?? '–'} HP</span></div>
+    <div class="d-wp"><span>${F.esc(F.weapon(d.weapon))} · ${d.healthStart ?? '–'} HP</span><span>${F.esc(F.weapon(d.enemyWeapon))} · ${d.enemyHealthStart ?? '–'} HP</span></div>
     <div class="shots">${shown.map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
     <div class="d-stats">
       <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
@@ -387,7 +354,7 @@ function updateShotHover() {
     const result = [outcome];
     if (duelShot?.damage > 0) result.push(`${duelShot.damage} damage`);
     if (shot.speed != null && shot.limit != null) {
-      result.push(shot.speed <= shot.limit ? 'Within limit' : 'Moving shot');
+      result.push(shot.speed <= shot.limit ? 'Within limit' : `+${Math.round(shot.speed - shot.limit)} u/s over`);
       if (duelShot?.accurateForMs != null) result.push(`${duelShot.accurateForMs} ms within limit`);
     }
     $('shotResult').textContent = result.join(' · ');
@@ -436,9 +403,9 @@ function layoutImpacts(impacts, left, right) {
     const ends = [left - 4, left - 4];
     let fits = true;
     for (const g of groups) {
-      const hits = g.count === 1 ? 'Hit' : g.count + ' hits';
-      const loss = g.drop ? ' · ' + (g.count === 1 ? 'slowed ' : 'max slowdown ') + g.drop + ' u/s' : '';
-      g.text = hits + ' −' + g.damage + ' HP' + loss;
+      const hits = g.count === 1 ? Messages.local('Hit') : g.count + Messages.local(' hits');
+      const loss = g.drop ? ' · ' + Messages.local(g.count === 1 ? 'slowed ' : 'max slowdown ') + g.drop + ' u/s' : '';
+      g.text = hits + ' −' + g.damage + Messages.local(' HP') + loss;
       g.width = Math.ceil(sctx.measureText(g.text).width) + 10;
       g.left = Math.max(left, Math.min(g.x - g.width / 2, right - g.width));
       g.row = ends.findIndex(end => end + 4 <= g.left);
@@ -579,7 +546,6 @@ function renderSpeed(tick, st, cur) {
   // Placed at the line's value at that tick (no guide line or text label: kept clean).
   const duelShot = new Map();
   for (const du of O.analysis.duels) if (du.endTick >= t0 && du.startTick <= t1) for (const x of du.shots) duelShot.set(x.tick, x);
-  let last = null;
   for (const f of O.analysis.fireMarks || []) {
     if (f.tick < t0 || f.tick > t1) continue;
     const ds = duelShot.get(f.tick);
@@ -597,11 +563,6 @@ function renderSpeed(tick, st, cur) {
     if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
     else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
     if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
-    last = { x, y, accurate, ds, speed: f.speed, limit: f.limit };
-  }
-  if (last) {
-    const t = last.accurate ? (last.ds && last.ds.accurateForMs != null ? `+${last.ds.accurateForMs} ms` : '') : `+${Math.round(last.speed - (last.limit || 0))} u/s over`;
-    if (t) { sctx.font = '800 11px ' + COL.font; sctx.fillStyle = last.accurate ? COL.edge : COL.serious; const right = last.x > W - 110; sctx.textAlign = right ? 'right' : 'left'; sctx.fillText(t, last.x + (right ? -9 : 9), Math.max(m.t + 4, last.y - 8)); }
   }
 }
 
@@ -727,7 +688,7 @@ function renderFrame() {
     upcoming.render(null, null);
     $('duelBody').textContent = O.sync?.awaitingSeek ? 'Waiting for the seek…' : 'Waiting for playback…';
   }
-  for (const id of ['w-speed', 'w-keys']) $(id).style.visibility = tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis ? 'hidden' : '';
+  for (const id of ['w-speed', 'w-keys', 'w-playback']) $(id).style.visibility = !O.edit && (tick == null || O.loading || O.sync?.noCameraTarget || !O.analysis) ? 'hidden' : '';
   positionMenu();
   updateShotHover();
 }

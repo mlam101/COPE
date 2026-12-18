@@ -1,7 +1,21 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { packMovement, movementReader } = require('../src/core/movement-samples');
+const { packMovement, movementReader, movementPlan, sampledSource } = require('../src/core/movement-samples');
+
+test('batch movement stays bounded and falls back for missing players or ticks outside the recording', () => {
+  const raw = { meta: {lastTick: 200000, tickrate: 64}, hurts: [{tick: 200010}] };
+  const plan = movementPlan(raw, 10);
+  assert.equal(plan.groupSize, 3);
+  assert.ok(plan.end > 200010);
+  assert.equal(movementPlan(raw, 20), null);
+  const samples = new Map([['1', {at: tick => tick}]]);
+  const source = sampledSource(samples, plan.end, () => 'original');
+  assert.equal(source([1, 2], ['1']).get(2).get('1'), 2);
+  assert.equal(source([1], null), 'original');
+  assert.equal(source([1], ['1', '2']), 'original');
+  assert.equal(source([plan.end + 1], ['1']), 'original');
+});
 
 test('shared movement keeps the last duplicate, gaps, unknown positions and duel padding', () => {
   const data = packMovement({

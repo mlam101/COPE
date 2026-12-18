@@ -20,4 +20,5 @@ function onPlayerSelection(apply) {
     staged = null;
     apply(analysis, sync);
   });
+  return (id) => prepared.get(id);
 }

@@ -1,10 +1,25 @@
 'use strict';
 /* global $, api, S, node, drawRecent, setOpening, reportOpen, showStatus, renderRecent, openSettings, opening */
 window.Experience = (() => {
-  const local = (fr,en) => S.settings?.language === 'en' ? en : fr;
+  const local = english => Messages.text(english, S.settings?.language || 'en');
+  function ask(title, message, action) {
+    const dialog = $('actionDialog');
+    if (dialog.open) return Promise.resolve(false);
+    $('actionTitle').textContent = local(title);
+    $('actionMessage').textContent = local(message);
+    $('actionCancel').textContent = local(action ? 'Cancel' : 'Close');
+    $('actionAccept').hidden = !action;
+    $('actionAccept').textContent = action ? local(action) : '';
+    // Escape retains the last return value unless we reset it on every open.
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+    return new Promise(resolve => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'accept'), {once:true});
+    });
+  }
   let previousLanguage, updateInfo;
   function apply(settings) {
-    const {language = 'fr', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false, autoUpdate = true} = settings;
+    const {language = 'en', theme = 'midnight', accent = 'gold', fontScale = 1, animate = true, expert = false, autoUpdate = true} = settings;
     for (const [key,value] of Object.entries({theme,accent,fontScale,lang:language})) $(key).value = String(value);
     for (const [key,value] of Object.entries({animate,expert,autoUpdate})) $(key).checked = value;
     document.body.dataset.theme = theme;
@@ -13,7 +28,7 @@ window.Experience = (() => {
     document.body.classList.toggle('still',!animate);
     document.documentElement.style.zoom = [1,1.1,1.25].includes(+fontScale) ? fontScale : 1;
     $('mode').setAttribute('aria-pressed',String(expert));
-    $('mode').textContent = expert ? local('Vue simplifiée','Simple view') : local('Mode expert','Expert mode');
+    $('mode').textContent = expert ? local("Simple view") : local("Expert mode");
     window.Locale?.use(language);
     if (previousLanguage !== language) {
       previousLanguage = language;
@@ -41,7 +56,7 @@ window.Experience = (() => {
       await renderRecent();
       $('resetSearch').click();
       const n = libraryRows.filter(x => x.discovered).length;
-      showStatus(local(n + ' fichier(s) détecté(s) en plus de ton historique.', n + ' files found outside your history.'));
+      showStatus(n + local(" files found outside your history."));
     } finally { $('rescan').disabled = false; }
   };
   document.querySelectorAll('[data-close]').forEach(button => button.onclick = () => button.closest('dialog').close());
@@ -54,7 +69,7 @@ window.Experience = (() => {
     $('linkDialog').close();
     setOpening(true);
     try { reportOpen(await api.downloadDemo(url)); }
-    catch { showStatus(local('Téléchargement interrompu.','Download interrupted.'),{error:true}); }
+    catch { showStatus(local("Download interrupted."),{error:true}); }
     finally { setOpening(false); }
   };
   let choosing = false;
@@ -62,40 +77,55 @@ window.Experience = (() => {
   api.on('import:choices', choices => {
     choosing = true;
     $('entryList').replaceChildren(...choices.map((item,index) => {
-      const button = node('button', item.name + ' · ' + (item.size/1048576).toFixed(1) + ' Mo','btn');
+      const button = node('button', item.name + ' · ' + (item.size/1048576).toFixed(1) + local(" MB"),'btn');
       button.onclick = () => { choosing = false; api.chooseEntry(index); $('entries').close(); };
       return button;
     }));
     $('entries').showModal();
   });
+  function setMeter(bar, done, total) {
+    if (total > 0) {
+      bar.max = total;
+      bar.value = done;
+    } else bar.removeAttribute('value');
+    bar.parentElement.style.setProperty('--fraction', Math.max(0, bar.position));
+  }
   // Estimate the current stage from observed throughput only. Parsing has no measurable total.
   let progress, started, first, warm;
+  const workBar = $('workBar');
+  const workAnchor = document.createComment('import progress');
+  workBar.before(workAnchor);
   function work(value) {
     if (value?.stage !== progress?.stage || value?.done < progress?.done) {
       started = Date.now(); first = value?.done || 0;
       warm = null;
     }
+    // Keep the map and the selected row stationary when background work ends.
+    if (value?.stage !== progress?.stage) {
+      if (value?.stage === 'curves') $('timelineProgress').before(workBar);
+      else if (progress?.stage === 'curves') workAnchor.after(workBar);
+    }
     progress = value;
-    $('workBar').hidden = !value;
+    workBar.hidden = !value;
     if (!value) return;
     const {stage,done,total} = value;
     $('cancelTransfer').hidden = !['extract','download'].includes(stage);
-    const text = {extract:local('Extraction','Extracting'),download:local('Téléchargement','Downloading'),
-      parse:local('Lecture du match','Reading match'),curves:local('Courbes des joueurs','Player timelines')}[stage];
+    const text = {extract:local("Extracting"),download:local("Downloading"),
+      parse:local("Reading match"),curves:local("Player timelines")}[stage];
     const elapsed = (Date.now()-started)/1000;
     const suffix = stage === 'curves' ? done + '/' + total : total ? Math.floor(100*done/total) + ' %' :
-      done ? (done/1048576).toFixed(1) + local(' Mo',' MB') : '';
+      done ? (done/1048576).toFixed(1) + local(" MB") : '';
     $('workStage').textContent = text + '  ' + suffix;
     const bar = $('workProgress');
     bar.setAttribute('aria-label',text);
-    if (total) { bar.max = total; bar.value = done; } else bar.removeAttribute('value');
+    setMeter(bar, done, total);
     // The first player pays for shared decoding. Sample subsequent players only.
     if (stage === 'curves' && done && !warm) warm = {time:Date.now(),done};
     const measured = warm ? done-warm.done : done-first;
     const seconds = warm ? (Date.now()-warm.time)/1000 : elapsed;
     const eta = total > done && measured > 0 && seconds > .7 && (!warm || measured >= 2)
       ? Math.ceil(seconds*(total-done)/measured) : 0;
-    $('workEta').textContent = eta ? local('Encore ≈ ','About ') + eta + ' s' : Math.floor(elapsed) + ' s';
+    $('workEta').textContent = eta ? local("About ") + eta + ' s' : Math.floor(elapsed) + ' s';
   }
   setInterval(()=>{ if (progress) work(progress); },1000);
   $('cancelTransfer').onclick = () => api.cancelImport();
@@ -117,39 +147,39 @@ window.Experience = (() => {
   async function diagnose() {
     $('again').disabled = true;
     const target = $('checks');
-    target.textContent = local('Vérification en cours…','Running checks…');
+    target.textContent = local("Running checks…");
     try {
       const c = await api.diagnostics();
       target.replaceChildren();
       const check = (ok,label,hint) => {
         const row = node('div',null,'check');
-        row.append(node('b',ok?'✓':'•',ok?'pass':'warn'),node('strong',label),node('span',ok?local('Prêt','Ready'):hint));
+        row.append(node('b',ok?'✓':'•',ok?'pass':'warn'),node('strong',label),node('span',ok?local("Ready"):hint));
         target.append(row);
       };
-      check(c.gameFound,'CS2',local('Vérifie ton installation Steam.','Check your Steam installation.'));
-      check(c.steam,'Steam', c.steam == null ? local('État inconnu','Unknown') : local('Ouvre Steam.','Open Steam.'));
-      check(c.configured,local('Configuration GSI','GSI configuration'),local('Réinstalle la configuration dans Réglages, puis relance CS2.','Reinstall GSI in Settings, then restart CS2.'));
-      check(c.receiver,local('Réception locale','Local receiver'),local('Ferme les autres instances de COPE.','Close any other COPE windows.'));
-      check(c.loaded,local('Analyse','Analysis'),local('Ouvre une démo sur l’accueil.','Open a demo from Home.'));
-      check(c.connected,local('Mode replay','Replay mode'),c.phase !== 'idle' && c.phase ? local('Connexion en cours…','Connecting…') :
-        c.running ? local('Ferme CS2 puis lance le replay depuis COPE.','Close CS2 and launch the replay from COPE.') :
-        local('Dans Duels, lance le mode replay.','Launch replay mode in Duels.'));
-      check(c.live,local('Données du jeu','Game data'),local('Attends que la carte soit chargée.','Wait for the map to load.'));
-      check(c.synced,local('Synchronisation','Sync'),local('Vérifie que la même démo est ouverte dans CS2.','Check that CS2 is playing the same demo.'));
-      check(c.overlay,local('Overlay activé','Overlay enabled'),local('Active l’overlay puis remets CS2 au premier plan.','Enable the overlay and focus CS2.'));
-    } catch { target.textContent = local('Diagnostic indisponible. Réessaie.','Diagnostics unavailable. Try again.'); }
+      check(c.gameFound,'CS2',local("Check your Steam installation."));
+      check(c.steam,'Steam', c.steam == null ? local("Unknown") : local("Open Steam."));
+      check(c.configured,local("GSI configuration"),local("Reinstall GSI in Settings, then restart CS2."));
+      check(c.receiver,local("Local receiver"),local("Close any other COPE windows."));
+      check(c.loaded,local("Analysis"),local("Open a demo from Home."));
+      check(c.connected,local("Replay mode"),c.phase !== 'idle' && c.phase ? local("Connecting…") :
+        c.running ? local("Close CS2 and launch the replay from COPE.") :
+        local("Launch replay mode in Duels."));
+      check(c.live,local("Game data"),local("Wait for the map to load."));
+      check(c.synced,local("Sync"),local("Check that CS2 is playing the same demo."));
+      check(c.overlay,local("Overlay enabled"),local("Enable the overlay and focus CS2."));
+    } catch { target.textContent = local("Diagnostics unavailable. Try again."); }
     finally { $('again').disabled = false; }
   }
-  $('checkGame').onclick = () => { $('health').showModal(); diagnose(); };
+  $('checkGame').onclick = () => { $('gameMenu').hidePopover(); $('health').showModal(); diagnose(); };
   $('again').onclick = diagnose;
   $('fix').onclick = () => { $('health').close(); openSettings(); };
   function release(info) {
     updateInfo = info;
     const phase = info.phase;
-    const text = {disabled:local('Vérification indisponible pour cette version locale ou portable.','Checks unavailable in this local or portable build.'),
-      checking:local('Vérification en cours…','Checking…'),idle:local('Vérification disponible.','Checks available.'),
-      current:local('À jour.','Up to date.'),error:local('Serveur inaccessible ou signature invalide.','Server unavailable or invalid signature.'),
-      ready:local('Mise à jour vérifiée.','Verified update ready.')};
+    const text = {disabled:local("Checks unavailable in this local or portable build."),
+      checking:local("Checking…"),idle:local("Checks available."),
+      current:local("Up to date."),error:local("Server unavailable or invalid signature."),
+      ready:local("Verified update ready.")};
     $('releaseState').textContent = 'COPE ' + info.version + ' · ' + text[phase];
     $('checkRelease').disabled = $('autoUpdate').disabled = ['disabled','checking'].includes(phase);
     $('updateAvailable').hidden = $('applyRelease').hidden = phase !== 'ready';
@@ -160,23 +190,23 @@ window.Experience = (() => {
   };
   $('viewUpdate').onclick = () => { openSettings(); $('releases').open = true; };
   $('applyRelease').onclick = async () => {
-    if (!await api.applyUpdate()) $('releaseState').textContent = local('Installation annulée ou replay en cours.','Installation canceled or replay active.');
+    if (!await api.applyUpdate()) $('releaseState').textContent = local("Installation canceled or replay active.");
   };
   api.on('updates:status',release);
   api.updateState?.().then(release);
   const tips = [
-    ['Part des duels décidés que le joueur a gagnés. Un échange vaut une demi-victoire.','Share of decided duels won. Trades count as half a win.'],
-    ['Tirs touchant cet adversaire divisés par les tirs du duel.','Shots that hit this opponent divided by duel shots.'],
-    ['Part des impacts à la tête parmi les impacts réussis.','Head impacts as a share of all hits.'],
-    ['Part des tirs au-dessus de 34 % de la vitesse maximale. Les vitesses inconnues sont exclues.','Shots above 34% of maximum speed. Unknown speeds are excluded.'],
-    ['Duels dont le premier tir dépasse le seuil de mouvement.','Duels whose first shot was above the movement threshold.'],
-    ['Fréquence de la touche de direction opposée avant le tir.','How often the opposite movement key was detected before firing.'],
-    ['Durée médiane sous le seuil avant le premier tir. La précision dépend aussi du recul et de la dispersion.','Median time under the threshold before the first shot. Recoil and spread also affect accuracy.'],
-    ['Part des duels comportant au moins deux inversions gauche-droite.','Duels with at least two left-right direction changes.'],
-    ['Temps médian entre le premier tir et l’élimination.','Median time from first shot to elimination.'],
-    ['Part des duels où ce joueur a tiré avant son adversaire.','Share of duels where this player fired first.'],
-    ['Duels pour la première élimination de la manche, gagnés et disputés.','Opening duels won and played for the first elimination of a round.'],
-    ['Écart angulaire médian entre le viseur et la tête adverse au premier tir.','Median angular gap from crosshair to opponent’s head at the first shot.']
+    "Share of decided duels won. Trades count as half a win.",
+    "Shots that hit this opponent divided by duel shots.",
+    "Head impacts as a share of all hits.",
+    "Shots above 34% of maximum speed. Unknown speeds are excluded.",
+    "Duels whose first shot was above the movement threshold.",
+    "How often the opposite movement key was detected before firing.",
+    "Median time under the threshold before the first shot. Recoil and spread also affect accuracy.",
+    "Duels with at least two left-right direction changes.",
+    "Median time from first shot to elimination.",
+    "Share of duels where this player fired first.",
+    "Opening duels won and played for the first elimination of a round.",
+    "Median angular gap from crosshair to opponent’s head at the first shot."
   ];
   const hint = node('div',null,'coach-tip');
   hint.hidden = true;
@@ -189,7 +219,7 @@ window.Experience = (() => {
       el.tabIndex = 0;
       el.removeAttribute('title');
       el.onmouseenter = el.onfocus = () => {
-        hint.textContent = local(...tips[i]);
+        hint.textContent = local(tips[i]);
         hint.hidden = false;
         el.setAttribute('aria-describedby',hint.id);
         const box = el.getBoundingClientRect();
@@ -201,12 +231,49 @@ window.Experience = (() => {
   }
   new MutationObserver(()=>{ hint.hidden = true; explain(); }).observe($('kpis'),{childList:true});
   document.addEventListener('keydown',e=>{ if (e.key === 'Escape') hint.hidden = true; });
-  document.addEventListener('scroll',()=>{hint.hidden = true;},true);
-  function thumbnail(el, label) {
+  document.addEventListener('scroll', () => {
+    // Keyboard focus can scroll a KPI into view after its focus event.
+    if (!hint.hidden && document.activeElement?.matches('.kpi')) {
+      const tile = document.activeElement, box = tile.getBoundingClientRect();
+      if (box.bottom > 0 && box.top < innerHeight) return tile.onfocus?.();
+    }
+    hint.hidden = true;
+  }, true);
+  // One background per map, shared by every row and retained across library redraws.
+  const previewStyle = document.createElement('style');
+  document.head.append(previewStyle);
+  const previews = new Map();
+  const styled = new Set();
+  function thumbnail(el, map, label, details) {
     const maps = ['cache','nuke','mirage','dust2','inferno','train','ancient','overpass','anubis','vertigo'];
     const key = label.toLowerCase();
     el.dataset.map = maps.includes(key) ? key : 'default';
+    // Discovery infers a short name from the filename before the first analysis.
+    const raw = String(map || '').toLowerCase();
+    const id = maps.includes(raw) ? 'de_' + raw : raw;
+    if (!/^(?:workshop\/\d{1,20}\/)?[a-z0-9_-]{1,64}$/.test(id)) return;
+    el.dataset.preview = id;
+    if (!previews.has(id) || previews.get(id).until < Date.now()) {
+      const result = api.mapThumbnail(id).then(info => {
+        if (info?.url && !styled.has(id)) {
+          previewStyle.sheet.insertRule('#tab-home .map-name[data-preview="' + id + '"] {' +
+            'background-image:linear-gradient(transparent 30%,#060b12d9 95%),url("' + info.url + '");}');
+          styled.add(id);
+        }
+        return info?.state;
+      }).catch(() => 'unknown');
+      previews.set(id, {result, until:Date.now()+60000});
+    }
+    previews.get(id).result.then(state => {
+      if (!details.isConnected || state === 'available') return;
+      const warning = document.createElement('span');
+      warning.className = 'map-status';
+      warning.textContent = local(state === 'missing' ? 'Map not found in CS2' :
+        state === 'no-game' ? 'CS2 not detected' : 'Map availability unknown');
+      warning.title = local('Local analysis remains available. CS2 needs the map to play this demo.');
+      details.prepend(warning);
+    });
   }
-  return {apply,thumbnail,local};
+  return {apply,thumbnail,local,setMeter,ask};
 })();
 if (S.settings) window.Experience.apply(S.settings);

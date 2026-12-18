@@ -1,41 +1,26 @@
 'use strict';
-/**
- * First-bullet spread model for the Spread lab.
- * Inaccuracy (milliradians) = base + move * f(x), with x the speed above the
- * 34% threshold, normalised to 95% of max speed, and f(x) = x^(1/3) (the penalty
- * is front-loaded: most of it arrives before shift-walk speed).
- * Weapon numbers are APPROXIMATIONS chosen to reproduce the behaviour shown in
- * the reference video; they are editable in the UI.
- */
+// A grounded, recovered first shot. The game stores cone slopes, not angles.
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.Spread = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
-  const WEAPONS = {
-    ak47: { name: 'AK-47', maxSpeed: 215, base: 7, move: 185 },
-    m4a1: { name: 'M4A4', maxSpeed: 225, base: 5.5, move: 150 },
-    m4a1_silencer: { name: 'M4A1-S', maxSpeed: 225, base: 5, move: 140 },
-    galilar: { name: 'Galil AR', maxSpeed: 215, base: 7, move: 160 },
-    famas: { name: 'FAMAS', maxSpeed: 220, base: 6, move: 150 },
-    aug: { name: 'AUG (scoped)', maxSpeed: 220, base: 4.5, move: 150 },
-    sg556: { name: 'SG 553 (scoped)', maxSpeed: 210, base: 4.5, move: 160 },
-    deagle: { name: 'Desert Eagle', maxSpeed: 230, base: 9, move: 260 },
-    awp: { name: 'AWP (scoped)', maxSpeed: 100, base: 1, move: 230 },
-    ssg08: { name: 'SSG 08 (scoped)', maxSpeed: 230, base: 2, move: 180 },
-    usp_silencer: { name: 'USP-S', maxSpeed: 240, base: 8, move: 120 },
-    glock: { name: 'Glock-18', maxSpeed: 240, base: 10, move: 100 },
-  };
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./spread-data'));
+  else root.Spread = factory(root.SpreadData);
+})(typeof self !== 'undefined' ? self : this, function (data) {
+  const WEAPONS = data.weapons;
   const RANGES = [{ name: 'Close', units: 254 }, { name: 'Mid', units: 654 }, { name: 'Long', units: 1142 }];
-  const THRESHOLD = 0.34, FULL = 0.95;
+  const THRESHOLD = 34, FULL = 95, WALK = 52;
 
-  function penaltyFraction(speedPct) {
-    const x = Math.max(0, Math.min(1, (speedPct / 100 - THRESHOLD) / (FULL - THRESHOLD)));
-    return Math.cbrt(x);
+  function profile(key, alt, weapons = WEAPONS) {
+    const w = weapons[key];
+    return { ...w, ...(alt && w.alt), key, secondary: !!(alt && w.alt) };
   }
-  function inaccuracy(w, speedPct, crouched) {
-    return w.base * (crouched ? 0.75 : 1) + w.move * penaltyFraction(speedPct);
+
+  function penaltyFraction(speedPct, walking = false) {
+    const x = Math.max(0, Math.min(1, (speedPct - THRESHOLD) / (FULL - THRESHOLD)));
+    return walking ? x : x ** 0.25;
   }
-  function radiusAt(mrad, dist) { return dist * Math.tan(mrad / 1000); }
+  function inaccuracy(w, speedPct, crouched, walking = false) {
+    return (crouched ? w.crouch : w.base) + w.move * penaltyFraction(speedPct, walking && !crouched);
+  }
+  function radiusAt(slope, dist) { return dist * slope / 1000; }
 
   // Target silhouette, crosshair (0,0) on the head centre, units, y up.
   const HEAD_R = 4.5;
@@ -52,22 +37,39 @@
   }
   function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
-  /** Bullets land at a uniform angle and a uniform fraction of the radius (centre-weighted, like CS). */
-  function simulate(radius, n = 4000, seed = 1) {
-    const r = rng(seed);
-    let hit = 0, head = 0;
+  // Reuse unit samples across ranges and slider updates. Inaccuracy and
+  // intrinsic spread contribute independent offsets in the target plane.
+  function samples(exponent) {
+    const random = rng(7);
+    const vectors = new Float64Array(8192 * 4);
+    for (let i = 0; i < vectors.length; i += 2) {
+      const angle = random() * Math.PI * 2;
+      const r = exponent === 1 ? random() : 1 - random() ** exponent;
+      vectors[i] = Math.cos(angle) * r;
+      vectors[i + 1] = Math.sin(angle) * r;
+    }
+    return vectors;
+  }
+  const clouds = new Map();
+  function simulate(w, error, dist) {
+    const exponent = w.key === 'negev' ? 8 : w.key === 'revolver' && w.secondary ? 2 : 1;
+    if (!clouds.has(exponent)) clouds.set(exponent, samples(exponent));
+    const vectors = clouds.get(exponent);
+    const aim = radiusAt(error, dist), spread = radiusAt(w.spread, dist);
     const pts = [];
-    for (let i = 0; i < n; i++) {
-      const a = r() * Math.PI * 2, d = r() * radius;
-      const x = Math.cos(a) * d, y = Math.sin(a) * d;
+    let hit = 0, head = 0;
+    for (let i = 0; i < vectors.length; i += 4) {
+      const x = vectors[i] * aim + vectors[i + 2] * spread;
+      const y = vectors[i + 1] * aim + vectors[i + 3] * spread;
       const h = hitTest(x, y);
       if (h) hit++;
       if (h === 'head') head++;
-      if (i < 120) pts.push([x, y, h]);
+      if (pts.length < 120) pts.push([x, y, h]);
     }
-    return { hit: hit / n, head: head / n, pts };
+    const n = vectors.length / 4;
+    return { hit: hit / n, head: head / n, pts, radius: aim + spread };
   }
-  const oneIn = (p) => (p > 0 ? `1 in ${(1 / p).toFixed(1).replace(/\.0$/, '')}` : 'never');
 
-  return { WEAPONS, RANGES, THRESHOLD, penaltyFraction, inaccuracy, radiusAt, simulate, hitTest, HEAD_R, RECTS, oneIn };
+  return { WEAPONS, version: data.version, RANGES, THRESHOLD, FULL, WALK, profile,
+    penaltyFraction, inaccuracy, radiusAt, simulate, hitTest, HEAD_R, RECTS };
 });

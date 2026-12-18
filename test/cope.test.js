@@ -93,18 +93,6 @@ test('COPE rules: only bullets in the 2 s before a kill', () => {
   assert.equal(c.shotsFired, 2);
 });
 
-test('spread model reproduces the reference numbers (AK-47 at shift-walk speed)', () => {
-  const S = require('../src/renderer/shared/spread');
-  const ak = S.WEAPONS.ak47;
-  assert.equal(S.inaccuracy(ak, 30, false), ak.base, 'no penalty below 34%');
-  const mrad = S.inaccuracy(ak, 52, false);
-  const radii = S.RANGES.map((r) => S.radiusAt(mrad, r.units));
-  assert.ok(Math.abs(radii[0] - 33) < 3 && Math.abs(radii[1] - 85) < 6 && Math.abs(radii[2] - 149) < 10, radii.join(','));
-  const close = S.simulate(radii[0]);
-  assert.ok(Math.abs(close.head - 0.16) < 0.04, `head ${close.head}`);
-  assert.ok(S.penaltyFraction(35) > 0.2, 'penalty is front-loaded');
-});
-
 test('speed distribution of first bullets and every bullet, in 5% steps', () => {
   const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }, { dt: 0.1, hit: false }], enemyShots: [] });
   const b = match({ move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] });
@@ -156,4 +144,46 @@ test('hits named by the slot base gun (M4A1-S hit says "m4a1") still count as hi
   const a = analyzePlayer(raw, 'me', tickSource);
   assert.ok(a.fireMarks.some((f) => f.hit), 'the M4A1-S shot is marked as a hit');
   assert.ok(a.duels[0].shots[0].hit);
+});
+
+test('unknown movement is distinct from a measured stop, including group statistics', () => {
+  const { velocityBetween, timelineRow } = require('../src/core/demo-loader');
+  const pos = { X: 0, Y: 2, Z: 4 };
+  assert.deepEqual(velocityBetween(pos, pos, 64), [0, 0, 0]);
+  for (const previous of [undefined, { ...pos, Y: null }, { ...pos, X: 1000 }]) {
+    const [vx, vy] = velocityBetween(previous, pos, 64);
+    assert.equal(timelineRow(1, { vx, vy })[1], null);
+  }
+
+  const { raw, tickSource } = match({ move: 'still', shots: [{ dt: 0, hit: true }, { dt: 0.15, hit: true }] });
+  const firstTick = raw.fires[0].tick;
+  const analysis = analyzePlayer(raw, 'me', (ticks, players) => {
+    const frames = tickSource(ticks, players);
+    for (const [tick, frame] of frames) {
+      const me = frame.get('me');
+      if (me) frame.set('me', { ...me, vx: tick === firstTick ? null : 0, vy: 0 });
+    }
+    return frames;
+  });
+  const duel = analysis.duels[0];
+  const [unknown, stopped] = duel.shots;
+  assert.equal(unknown.speed, null);
+  assert.equal(unknown.accurate, null);
+  assert.equal(unknown.speedRatio, null);
+  assert.equal(unknown.hit, true);
+  assert.equal(unknown.damage, 34);
+  assert.equal(duel.firstShotStopped, null);
+  assert.equal(duel.counterStrafe, null);
+  assert.equal(stopped.speed, 0);
+  assert.equal(stopped.accurate, true);
+  const c = analysis.summary.counters.all;
+  assert.equal(c.shotsFired, 2);
+  assert.equal(c.shotsHit, 2);
+  assert.equal(c.firstShots, 0);
+  assert.equal(c.speedHist[0], 1);
+  assert.equal(analysis.summary.cope.all.unknownSpeedShots, 1);
+  assert.equal(analysis.summary.accurateShotPct, 1);
+  assert.equal(analysis.summary.byWeapon[0].accurateShotPct, 1);
+  assert.equal(analysis.summary.speedBuckets[0].shots, 1);
+  assert.equal(analysis.fireMarks[0].speed, null);
 });

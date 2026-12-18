@@ -53,6 +53,10 @@
         const prev = i ? xs[i - 1] : x - 16, next = i < xs.length - 1 ? xs[i + 1] : x + 16;
         const l = Math.max(x - 10, (prev + x) / 2), r = Math.min(x + 10, (x + next) / 2);
         const hit = el('rect', { x: l, y: 0, width: Math.max(4, r - l), height: H, fill: 'transparent' }, svg);
+        if (opts.onSeek) {
+          hit.style.cursor = 'pointer';
+          hit.addEventListener('click', () => opts.onSeek(s.tick));
+        }
         hit.addEventListener('mousemove', (e) => opts.tooltip.show(e, shotTip(s)));
         hit.addEventListener('mouseleave', () => opts.tooltip.hide());
       }
@@ -161,10 +165,34 @@
         opts.tooltip.show(e, tooltipHtml(p, shot, (p.tick - zero) / tr));
       });
       hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); opts.onPreview?.(null); opts.tooltip.hide(); });
-      if (opts.onClick) hit.addEventListener('click', (e) => {
-        const r = svg.getBoundingClientRect();
-        opts.onClick(Math.round(t0 + (((e.clientX - r.left) * W / r.width - m.l) / (W - m.l - m.r)) * (t1 - t0)));
-      });
+      function timeAt(e) {
+        const rect=hit.getBoundingClientRect();
+        const fraction=Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));
+        return Math.round(t0+fraction*(t1-t0));
+      }
+      if(opts.onScrub){
+        let active=null, last=null;
+        hit.style.touchAction='none';
+        hit.style.cursor='ew-resize';
+        function seek(e){
+          if(e.pointerId!==active)return;
+          const tick=timeAt(e);
+          if(tick!==last)opts.onScrub(tick,last===null);
+          last=tick;
+        }
+        hit.addEventListener('pointerdown', e=>{
+          if(active!==null||e.button!==0)return;
+          if(e.shiftKey && opts.onClick) return opts.onClick(timeAt(e));
+          e.preventDefault();
+          active=e.pointerId;last=null;
+          hit.setPointerCapture(active);seek(e);
+        });
+        hit.addEventListener('pointermove',seek);
+        hit.addEventListener('pointerup',seek);
+        hit.addEventListener('lostpointercapture',e=>{
+          if(e.pointerId===active)active=null;
+        });
+      }else if (opts.onClick) hit.addEventListener('click',e=>opts.onClick(timeAt(e)));
     }
     return { svg, x, width: W, setPlayhead };
   }
@@ -257,7 +285,7 @@
       const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }, svg);
       hit.addEventListener('mousemove', (e) => {
         const r = svg.getBoundingClientRect();
-        const i = Math.max(0, Math.min(n - 1, Math.floor(((e.clientX - r.left - m.l) / (W - m.l - m.r)) * n)));
+        const i = Math.max(0, Math.min(n - 1, Math.floor((((e.clientX - r.left) * W / r.width - m.l) / (W - m.l - m.r)) * n)));
         const lo = Math.round((i / n) * 100), hi = Math.round(((i + 1) / n) * 100);
         cross.setAttribute('x1', x(mid(i))); cross.setAttribute('x2', x(mid(i))); cross.setAttribute('visibility', 'visible');
         opts.tooltip.show(e, `<div class="tt-title">${lo}–${hi}%${i === n - 1 ? '+' : ''} of top speed</div>` +
