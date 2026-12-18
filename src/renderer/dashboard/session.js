@@ -72,8 +72,7 @@ window.Session = (() => {
     for (const w of Object.keys(saved.sd || {})) if (V.sd && V.sd[w]) Object.assign(V.sd[w], saved.sd[w]);
     if (saved.lab) {
       Object.assign(V.lab, saved.lab);
-      if ($('labWeapon').querySelector(`option[value="${V.lab.weapon}"]`)) $('labWeapon').value = V.lab.weapon;
-      $('labCrouch').checked = !!V.lab.crouch; $('labSpeed').value = V.lab.pct;
+      renderLab();
     }
     if (saved.sort) S.sort = saved.sort;
     if (S.analysis) { renderKpis(); renderDuelTable(); }

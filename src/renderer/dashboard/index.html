@@ -285,27 +285,39 @@
 
   <section class="tab page" id="tab-lab" hidden>
     <div class="card lab">
+      <div class="lab-picker">
+        <div id="labGroups" class="lab-buttons" role="group" aria-label="Weapon class"></div>
+        <div id="labWeapon" class="lab-buttons" role="group" aria-label="Weapon"></div>
+      </div>
       <div class="lab-top">
         <div class="lab-big" id="labPct">52%</div>
         <div class="lab-ctl">
-          <div class="lab-title">Speed when the bullet leaves the gun</div>
+          <div class="lab-title" id="labTitle">Speed when the bullet leaves the gun</div>
           <div class="lab-presets"><button class="btn small" data-pct="0">Standing</button><button class="btn small" data-pct="34">Crouch-walk</button><button class="btn small" data-pct="52">Shift-walk</button><button class="btn small" data-pct="100">Full sprint</button></div>
-          <input type="range" id="labSpeed" min="0" max="100" value="52" step="1">
+          <input type="range" id="labSpeed" aria-labelledby="labTitle" min="0" max="100" value="52" step="1">
           <div class="lab-scale"><span>standing</span><span id="labSpeedText"></span><span>full sprint</span></div>
         </div>
         <div class="lab-weapon">
-          <label>Weapon <select id="labWeapon"></select></label>
+          <label class="chk"><input type="checkbox" id="labWalk"> Walking (Shift)</label>
           <label class="chk"><input type="checkbox" id="labCrouch"> crouched</label>
+          <label class="chk" hidden><input type="checkbox" id="labAlt"> <span id="labAltName"></span></label>
         </div>
       </div>
       <div class="lab-ranges" id="labRanges"></div>
       <div class="lab-bottom">
-        <div><div class="sub-head"><h3>Movement inaccuracy by speed</h3></div><div id="labCurve" class="chart-box"></div></div>
+        <div>
+          <div class="sub-head">
+            <h3>Movement inaccuracy by speed</h3>
+            <div class="lab-legend"><span>Without Shift</span><span id="labWalkKey">Walking (Shift)</span></div>
+            <b id="labValue"></b>
+          </div>
+          <div id="labCurve" class="chart-box"></div>
+        </div>
         <div class="lab-note">
-          <h3>How this is modelled</h3>
-          <p>Below 34% of the weapon's max speed there is no movement penalty. Above it, inaccuracy rises steeply: most of it is applied before shift-walk speed.</p>
-          <p>Bullets land at a random angle and a random distance inside the circle (so they cluster toward the centre). The crosshair is on the head. Hit chance is for the first bullet against a standing enemy.</p>
-          <p class="warn">The weapon numbers are <b>approximations</b>, not Valve's exact values. Edit them below to match current game files.</p>
+          <div class="sub-head"><h3 id="labName"></h3><span class="dim" id="labSource"></span></div>
+          <p>Movement adds no penalty up to 34% of maximum speed. Walking with Shift uses a gentler curve up to 52%.</p>
+          <p id="labModel"></p>
+          <p id="labLimit" class="warn" hidden>Above crouch speed. This simulates a transition.</p>
           <div id="labParams"></div>
         </div>
       </div>
@@ -406,6 +418,7 @@
   <script src="../../core/sync.js"></script>
   <script src="../shared/format.js"></script>
   <script src="../shared/charts.js"></script>
+  <script src="../shared/spread-data.js"></script>
   <script src="../shared/spread.js"></script>
   <script src="../../core/stats.js"></script>
   <script src="../shared/pro-speed-reference.js"></script>
@@ -418,6 +431,7 @@
   <script src="home.js"></script>
   <script src="bookmarks.js"></script>
   <script src="views.js"></script>
+  <script src="spread-lab.js"></script>
   <script src="session.js"></script>
   <script src="experience.js"></script>
   <script src="tour.js"></script>

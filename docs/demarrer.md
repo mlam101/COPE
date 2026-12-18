@@ -47,6 +47,14 @@ Cherche ton pseudo dans **Joueurs de toutes les démos** puis clique sur tes deu
 
 Pour retrouver un duel précis ou consulter ton évolution match par match, ouvre une démo et utilise **Progression**. Les sous-onglets **Tendances**, **Chercher un duel**, **Objectifs** et **Dispersion** restent accessibles sur le même bandeau.
 
+## Comparer deux tirs à la même vitesse
+
+Ouvre **Dispersion** depuis l’accueil ou **Progression → Dispersion** pendant l’analyse. Choisis l’**AK-47**, clique sur **Marche**, puis décoche **Marche (Maj)** sans toucher au curseur. À 52 % de la vitesse maximale, le point passe de la courbe turquoise à la courbe blanche. Observe comment le cercle s’agrandit sur les trois cibles.
+
+Les 34 armes à feu et le Zeus proposent 46 configurations au total. Selon l’arme, tu peux activer la lunette, le silencieux, la rafale ou le tir rapide. **Valeurs du jeu** rétablit les paramètres de la configuration sélectionnée.
+
+Les probabilités sont des estimations pour un premier tir, viseur sur la tête d’une cible immobile. Pour les fusils à pompe, elles concernent un seul plomb.
+
 ## Adapter l’affichage
 
 Utilise **FR / EN** pour changer de langue. Dans **Réglages**, choisis le thème, la couleur, la taille du texte et les animations. Le thème **Contraste élevé** aide à distinguer les éléments de l’interface.

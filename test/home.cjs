@@ -92,6 +92,55 @@ async function run() {
   assert.equal(await page.locator('.rc-head b').first().textContent(), 'Courte distance');
   assert.equal(await page.isVisible('.rule-toggle'), false);
   await shot('dispersion');
+  await page.uncheck('#labCrouch');
+  const profiles = await page.evaluate(() => {
+    const seen = [];
+    for (const group of document.querySelectorAll('#labGroups button')) {
+      group.click();
+      for (const weapon of document.querySelectorAll('#labWeapon button:not([hidden])')) {
+        weapon.click();
+        const alt = document.getElementById('labAlt');
+        const check = () => {
+          const svg = document.querySelector('#labCurve svg');
+          if (!svg || /NaN|Infinity/.test(svg.outerHTML) || document.querySelectorAll('.rc-svg').length !== 3 ||
+            document.getElementById('labName').textContent !== weapon.textContent) throw Error(weapon.textContent);
+          seen.push(weapon.dataset.key + ':' + alt.checked);
+        };
+        check();
+        if (!alt.parentElement.hidden) { alt.click(); check(); }
+      }
+    }
+    return seen;
+  });
+  assert.equal(new Set(profiles).size, 46);
+  assert.equal(await page.locator('.rc-head .dim').last().textContent(), '120 unités');
+  await page.click('#labGroups [data-key=sniper]');
+  await page.click('#labWeapon [data-key=awp]');
+  await page.click('[data-pct="0"]');
+  assert.equal(await page.textContent('#labValue'), '2.00 mrad');
+  await page.uncheck('#labAlt');
+  assert.equal(await page.textContent('#labValue'), '80.80 mrad');
+  await page.fill('#labParams [data-p=base]', '5');
+  await page.press('#labParams [data-p=base]', 'Enter');
+  await page.locator('#labParams [data-p=base]').blur();
+  assert.equal(await page.textContent('#labValue'), '5.00 mrad');
+  await page.click('#labParams button');
+  assert.equal(await page.textContent('#labValue'), '80.80 mrad');
+  await page.click('#labGroups [data-key=rifle]');
+  await page.click('#labWeapon [data-key=ak47]');
+  await page.click('[data-pct="52"]');
+  assert.equal(await page.textContent('#labValue'), '58.07 mrad');
+  await shot('spread-walk');
+  await page.selectOption('#lang', 'en');
+  await page.waitForSelector('#labGroups button:has-text("Rifles")');
+  await page.waitForSelector('#labWalkKey:has-text("Walking (Shift)")');
+  if (shots) await page.locator('#tab-lab .lab').screenshot({ path: path.join(shots, 'spread.png') });
+  await page.selectOption('#lang', 'fr');
+  await page.waitForSelector('#labWalkKey:has-text("Marche (Maj)")');
+  await page.uncheck('#labWalk');
+  assert.equal(await page.textContent('#labValue'), '135.43 mrad');
+  await page.click('[data-pct="100"]');
+  await page.check('#labCrouch');
   await page.click('[data-tab="home"]');
   await page.click('#fromLink');
   await page.fill('#address', 'http://example.invalid/demo.dem');

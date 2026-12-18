@@ -59,6 +59,16 @@ In this example, 21 of 44 eligible deaths were isolated. The suggested target is
 
 </details>
 
+## Compare first shots at the same speed
+
+Open **Spread** from the start screen or under **Progress** during a match. Choose **AK-47** and **Shift-walk**, then clear **Walking (Shift)** without moving the slider. At 52% speed the teal curve shows walking with Shift and the white curve shows movement without Shift. Watch how the circle grows at each distance.
+
+![AK-47 at 52% speed with Shift held, showing three target distances and both movement curves](docs/review/match/spread.png)
+
+Try 34 firearms and the Zeus x27 across 46 configurations. Depending on the weapon, you can switch the scope, silencer, burst fire or rapid fire on and off. **Restore game values** resets your edits for the selected configuration.
+
+The parameters come from CS2 1.42.0.2. Hit chances are estimates for a first shot aimed at the head of a stationary target. Shotgun percentages apply to one pellet.
+
 ## Get started
 
 **Windows x64.** If you have a build, choose the installer for shortcuts or keep the portable executable in a permanent folder. The interface starts in English and remembers your language choice.

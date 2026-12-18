@@ -93,18 +93,6 @@ test('COPE rules: only bullets in the 2 s before a kill', () => {
   assert.equal(c.shotsFired, 2);
 });
 
-test('spread model reproduces the reference numbers (AK-47 at shift-walk speed)', () => {
-  const S = require('../src/renderer/shared/spread');
-  const ak = S.WEAPONS.ak47;
-  assert.equal(S.inaccuracy(ak, 30, false), ak.base, 'no penalty below 34%');
-  const mrad = S.inaccuracy(ak, 52, false);
-  const radii = S.RANGES.map((r) => S.radiusAt(mrad, r.units));
-  assert.ok(Math.abs(radii[0] - 33) < 3 && Math.abs(radii[1] - 85) < 6 && Math.abs(radii[2] - 149) < 10, radii.join(','));
-  const close = S.simulate(radii[0]);
-  assert.ok(Math.abs(close.head - 0.16) < 0.04, `head ${close.head}`);
-  assert.ok(S.penaltyFraction(35) > 0.2, 'penalty is front-loaded');
-});
-
 test('speed distribution of first bullets and every bullet, in 5% steps', () => {
   const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }, { dt: 0.1, hit: false }], enemyShots: [] });
   const b = match({ move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] });

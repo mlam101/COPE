@@ -1,12 +1,12 @@
 'use strict';
-/* global window, document, F, Charts, Spread, Stats, api, S, $, tip */
+/* global window, document, F, Charts, renderLab, Stats, api, S, $, tip */
 // The COPE views: tabs, all-players table, many-demo groups, spread lab.
 // Loaded after app.js (shares its top-level api, S, $, tip).
 const V = {
   tab: 'home', rules: 'cope', // COPE rules on by default
   allRows: null, allSort: { k: 'duels', dir: -1 },
   batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
-  lab: { pct: 52, weapon: 'ak47', crouch: false },
+  lab: { pct: 52, weapon: 'ak47', crouch: false, walk: true },
 };
 const svgEl = Charts.el;
 
@@ -481,78 +481,4 @@ function renderBatchTable() {
 }
 renderBatchFiles();
 
-// ------------------------------------------------------------- spread lab
-const LAB_PRESETS = { 0: 'Standing', 34: 'Crouch-walk', 52: 'Shift-walk', 100: 'Full sprint' };
-$('labWeapon').innerHTML = Object.entries(Spread.WEAPONS).map(([k, w]) => `<option value="${k}">${F.esc(w.name)}</option>`).join('');
-$('labWeapon').value = V.lab.weapon;
-$('labWeapon').onchange = (e) => { V.lab.weapon = e.target.value; renderLab(); };
-$('labCrouch').onchange = (e) => { V.lab.crouch = e.target.checked; renderLab(); };
-$('labSpeed').oninput = (e) => { V.lab.pct = +e.target.value; renderLab(); };
-document.querySelectorAll('.lab-presets button').forEach((b) => (b.onclick = () => { V.lab.pct = +b.dataset.pct; $('labSpeed').value = V.lab.pct; renderLab(); }));
-
-function target(svg, scale) {
-  // silhouette in units, crosshair at (0,0) on the head, y up
-  const g = svgEl('g', { class: 'target' }, svg);
-  for (const [x0, y0, x1, y1] of Spread.RECTS) svgEl('rect', { x: x0 * scale, y: -y1 * scale, width: (x1 - x0) * scale, height: (y1 - y0) * scale, rx: 1.5 * scale }, g);
-  svgEl('circle', { cx: 0, cy: 0, r: Spread.HEAD_R * scale }, g);
-}
-function rangeCard(container, range, mrad) {
-  const radius = Spread.radiusAt(mrad, range.units);
-  const sim = Spread.simulate(radius, 4000, 7);
-  const half = Math.max(radius * 1.08, 80); // units visible either side of the crosshair
-  const W = 240, s = W / 2 / half;
-  container.innerHTML = `<div class="rc-head"><b>${range.name} range</b><span class="dim">${range.units} units</span></div>`;
-  const svg = svgEl('svg', { width: W, height: W, viewBox: `${-W / 2} ${-W / 2} ${W} ${W}`, class: 'chart rc-svg', role: 'img', 'aria-label': `${range.name} range spread` }, container);
-  target(svg, s);
-  svgEl('circle', { cx: 0, cy: 0, r: radius * s, fill: 'none', stroke: 'var(--critical)', 'stroke-width': 1.5 }, svg);
-  for (const [x, y, h] of sim.pts) svgEl('circle', { cx: x * s, cy: -y * s, r: 2.2, class: h ? (h === 'head' ? 'b-head' : 'b-body') : 'b-miss' }, svg);
-  svgEl('path', { d: 'M-6,0H6M0,-6V6', stroke: 'var(--accent)', 'stroke-width': 1.5 }, svg);
-  const lbl = svgEl('text', { x: -W / 2 + 8, y: -W / 2 + 16, class: 'axis-label' }, svg);
-  lbl.textContent = `circle radius ${radius.toFixed(radius < 10 ? 1 : 0)} u`;
-  const stats = document.createElement('div');
-  stats.className = 'rc-stats';
-  stats.innerHTML = `<div><span>First bullet hits</span><b>${F.pct(sim.hit, sim.hit < 0.1 ? 1 : 0)}</b></div><div><span>Headshot</span><b>${F.pct(sim.head, sim.head < 0.1 ? 1 : 0)}</b><span class="dim">${Spread.oneIn(sim.head)}</span></div>`;
-  container.appendChild(stats);
-}
-function labCurve(container, w) {
-  container.innerHTML = '';
-  const W = container.clientWidth || 520, H = 210, m = { l: 44, r: 12, t: 24, b: 28 };
-  const svg = svgEl('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Movement inaccuracy by speed' }, container);
-  const maxI = Spread.inaccuracy(w, 100, false) * 1.05;
-  const x = (p) => m.l + (p / 100) * (W - m.l - m.r), y = (v) => H - m.b - (v / maxI) * (H - m.t - m.b);
-  svgEl('rect', { x: x(0), y: m.t, width: x(34) - x(0), height: H - m.t - m.b, fill: 'var(--zone)' }, svg);
-  for (let i = 0; i <= 4; i++) {
-    const v = (maxI / 4) * i;
-    svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)' }, svg);
-    svgEl('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = v.toFixed(0);
-  }
-  for (const p of [0, 34, 52, 100]) svgEl('text', { x: x(p), y: H - 8, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
-  svgEl('text', { x: m.l + 4, y: m.t + 12, class: 'axis-label zone-label' }, svg).textContent = 'no penalty';
-  let d = '';
-  for (let p = 0; p <= 100; p += 0.5) d += (p ? 'L' : 'M') + x(p).toFixed(1) + ',' + y(Spread.inaccuracy(w, p, V.lab.crouch)).toFixed(1);
-  svgEl('path', { d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2 }, svg);
-  const cur = Spread.inaccuracy(w, V.lab.pct, V.lab.crouch);
-  svgEl('line', { x1: x(V.lab.pct), x2: x(V.lab.pct), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-dasharray': '3 3' }, svg);
-  svgEl('circle', { cx: x(V.lab.pct), cy: y(cur), r: 5, fill: 'var(--accent)', stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
-  svgEl('text', { x: m.l - 6, y: 10, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = 'mrad';
-}
-function renderLab() {
-  const w = Spread.WEAPONS[V.lab.weapon];
-  const pct = V.lab.pct;
-  $('labPct').textContent = pct + '%';
-  $('labPct').className = 'lab-big ' + (pct <= 34 ? 'acc' : 'mov');
-  $('labSpeedText').textContent = `${Math.round((w.maxSpeed * pct) / 100)} u/s of ${w.maxSpeed}${LAB_PRESETS[pct] ? ' · ' + LAB_PRESETS[pct] : ''}`;
-  document.querySelectorAll('.lab-presets button').forEach((b) => b.classList.toggle('on', +b.dataset.pct === pct));
-  const mrad = Spread.inaccuracy(w, pct, V.lab.crouch);
-  const wrap = $('labRanges');
-  wrap.innerHTML = '';
-  for (const r of Spread.RANGES) { const c = document.createElement('div'); c.className = 'range-card'; wrap.appendChild(c); rangeCard(c, r, mrad); }
-  if ($('labCurve').offsetWidth) requestAnimationFrame(() => labCurve($('labCurve'), w));
-  $('labParams').innerHTML = `<div class="params"><b>${F.esc(w.name)}</b>
-    <label>max speed <input type="number" data-p="maxSpeed" value="${w.maxSpeed}" step="5" min="50"></label>
-    <label>base (mrad) <input type="number" data-p="base" value="${w.base}" step="0.5" min="0"></label>
-    <label>full-run penalty (mrad) <input type="number" data-p="move" value="${w.move}" step="5" min="0"></label></div>`;
-  $('labParams').querySelectorAll('input[data-p]').forEach((inp) => (inp.onchange = () => { w[inp.dataset.p] = Math.max(0, +inp.value || 0); renderLab(); }));
-}
-window.addEventListener('resize', () => { if ($('labCurve').offsetWidth) renderLab(); if (V.tab === 'batch' && V.batch) renderBatch(); });
-renderLab();
+window.addEventListener('resize', () => { if (V.tab === 'batch' && V.batch) renderBatch(); });
