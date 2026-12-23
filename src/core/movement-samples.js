@@ -1,5 +1,22 @@
 'use strict';
 const { velocityBetween, timelineRow } = require('./demo-loader');
+const { DEFAULTS } = require('./analyze');
+
+// Bound both the retained columns and the largest individual parser result.
+function movementPlan({meta, hurts}, count) {
+  const last = hurts.reduce((end, hurt) => Math.max(end, hurt.tick), meta.lastTick);
+  const end = last + Math.ceil(DEFAULTS.postPadSec * (meta.tickrate || 64));
+  const groupSize = Math.min(4, Math.floor(720000 / (end + 1)));
+  if (!groupSize || !count || (end + 1) * count > 3600000) return null;
+  return {end, groupSize};
+}
+
+function sampledSource(samples, end, fallback) {
+  return (ticks, ids) => {
+    if (!ids || ticks.at(-1) > end || !ids.every(id => samples.has(id))) return fallback(ticks, ids);
+    return {get: tick => ({get: id => samples.get(id)?.at(tick)})};
+  };
+}
 
 // Transfer numeric columns directly. Dictionary indices keep repeated button
 // masks and weapon names from becoming a JS string per player per tick.
@@ -76,4 +93,4 @@ function movementReader(data, tickrate) {
   };
 }
 
-module.exports = { packMovement, movementReader };
+module.exports = { packMovement, movementReader, movementPlan, sampledSource };

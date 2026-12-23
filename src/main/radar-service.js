@@ -39,10 +39,11 @@ function readPositions({ file, start, end, players }) {
 if (!isMainThread) {
   parentPort.on('message', job => {
     try {
-      if (job.map) {
+      if (job.map || job.thumbnail) {
         const cfg = require('./gsi-config').findCs2CfgDir();
-        const radar = cfg && require('./radar-assets').loadOverview(path.dirname(cfg),job.map);
-        parentPort.postMessage(radar);
+        const {loadPreview, loadOverview} = require('./radar-assets');
+        const dir = cfg && path.dirname(cfg);
+        parentPort.postMessage(job.thumbnail ? loadPreview(dir, job.thumbnail) : dir && loadOverview(dir, job.map));
       } else {
         const data = readPositions(job);
         parentPort.postMessage(data,data?.tracks.map(t=>t.values.buffer) || []);
@@ -57,7 +58,7 @@ class RadarService {
   queue = new Map();
   request(job) {
     return new Promise(resolve => {
-      const key = job.map ? 'map' : 'positions';
+      const key = job.thumbnail ? 'preview/'+job.thumbnail : job.map ? 'map' : 'positions';
       this.queue.get(key)?.resolve(null);
       this.queue.set(key,{ job, resolve });
       this.pump();

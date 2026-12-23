@@ -1,12 +1,6 @@
 'use strict';
-/* global RadarGeometry, Charts, api, currentTick, followingPlayback, S */
+/* global RadarGeometry, Charts, api, node, currentTick, followingPlayback, S */
 window.DuelRadar = (() => {
-function node(tag, text, cls) {
-  const el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text != null) el.textContent = text;
-  return el;
-}
   const G=RadarGeometry;
   let mapPromise, demoKey, current;
   const cache = new Map();
@@ -40,7 +34,7 @@ function node(tag, text, cls) {
     return mapPromise;
   }
   function positions(key,player,id) {
-    const k=player+':'+id;
+    const k=key+':'+player+':'+id;
     const pending=cache.get(k) || api.radarPositions(key,player,id).catch(()=>null);
     cache.delete(k);
     cache.set(k,pending);
@@ -327,5 +321,5 @@ function node(tag, text, cls) {
     animate();
     return { refresh, destroy(){ observer.disconnect();cancelAnimationFrame(frame); } };
   }
-  return {mount,clear,reset};
+  return {mount,clear,reset,loadMap,positions};
 })();

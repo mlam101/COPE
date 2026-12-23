@@ -1,15 +1,15 @@
 {
   "name": "duellens",
-  "version": "0.1.0",
+  "version": "0.4.15",
   "description": "CS2 demo duel analyzer with an in-game overlay: movement speed, shots, hits, accuracy and kills for every duel of a selected player.",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
-    "predist": "node scripts/prepare-archive.cjs",
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
     "preview": "node scripts/preview.js",
+    "predist": "node scripts/prepare-archive.cjs",
     "dist": "electron-builder --win nsis portable --x64 --publish never",
     "smoke": "node scripts/smoke-electron.js"
   },
@@ -47,7 +47,18 @@
       ]
     },
     "fileOptions": {
-      "extraResources": [{ "from": "vendor/7zip", "to": "7zip", "filter": ["7z.exe", "7z.dll", "License.txt", "Sources.txt"] }],
+      "extraResources": [
+        {
+          "from": "vendor/7zip",
+          "to": "7zip",
+          "filter": [
+            "7z.exe",
+            "7z.dll",
+            "License.txt",
+            "Sources.txt"
+          ]
+        }
+      ],
       "files": [
         "src/**/*",
         "config/**/*",

@@ -63,7 +63,7 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 .up-round { color: #aab6c9; font-size: 11px; }
 .up-row b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-row svg { color: #8997aa; }
-.up-outcome { color: #cad3e2; font-size: 11px; font-weight: 700; text-align: right; white-space: nowrap; }
+.up-outcome { color: #cad3e2; font-size: 11px; font-weight: 700; text-align: right; white-space: nowrap; overflow:hidden; text-overflow:ellipsis; }
 .up-ratio { display: flex; align-items: center; gap: 4px; font-size: 12px; color: #e4e9f2; }
 .up-ratio sup { margin-left: -3px; color: #b7c1d0; }
 .up-mark { display: inline-block; font: bold 13px/1 'Segoe UI Symbol', sans-serif; text-align: center; width: 12px; }
@@ -151,7 +151,8 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 #hudLimit { margin-left: 0; }
 #w-speed > .w-handle { top: 6px; right: 6px; }
 #w-keys { width: max-content; padding: 0; background: transparent; border: none; box-shadow: none; backdrop-filter: none; }
-
+body.still * { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .keys { display: grid; grid-template-areas: ". w . . . ." "a s d . m1 m2" "walk duck jump . . ."; grid-template-columns: repeat(3, 44px) 8px repeat(2, 30px); grid-template-rows: repeat(3, 28px); gap: 3px; }
 .keys kbd { display: grid; place-items: center; padding: 0; color: #f3f2ed; background: #19181bec; border: 1px solid #a09f9c; border-radius: 4px; font: 800 10px var(--font); }
 .keys kbd.on { color: #182308; background: #b6ef67; border-color: #e5ffc1; }
@@ -184,17 +185,6 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 #chip #optionsPanel { left: 0; right: auto; }
 #w-speed:has(#optionsPanel:not([hidden])), #chip:has(#hudOptions) { z-index: 4; }
 #menuNotice:not(:empty) { display: block; max-width: 220px; padding: 4px 8px; }
-#w-playback { width:max-content; padding:0; border:none; background:none; box-shadow:none; backdrop-filter:none }
-#w-playback .pb { padding-right:32px }
-.w-handle, .chip .w-handle { width:21px; height:22px; background:#141820e6; border:1px solid #ffffff40; color:#f4f6fc; opacity:.76; border-radius:5px; box-sizing:border-box; touch-action:none }
-.w-handle svg { pointer-events:none }
-.w-handle:hover, .dragging .w-handle { opacity:1; background:var(--accent); color:#161616 }
-.w.dragging, .chip.dragging { z-index:8 }
-.chip { padding:2px 4px 2px 9px }
-#w-keys .w-handle { top:3px; right:5px }
-#w-playback .w-handle { top:6px; right:5px }
-#w-summary .s-name, #duelBody .d-head { padding-right:24px; overflow-wrap:anywhere }
-
 /* summary */
 #w-summary { width: 230px; }
 .s-name { font-weight: 800; font-size: 15px; }
@@ -210,9 +200,16 @@ body.edit #w-duel { overflow: visible; max-height: none !important; }
 
 .pb .pause-fallback { grid-area: 1 / 3; }
 
-body.still * { transition: none !important; animation: none !important; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-
+#w-playback { width:max-content; padding:0; border:none; background:none; box-shadow:none; backdrop-filter:none }
+#w-playback .pb { padding-right:32px }
+.w-handle, .chip .w-handle { width:21px; height:22px; background:#141820e6; border:1px solid #ffffff40; color:#f4f6fc; opacity:.76; border-radius:5px; box-sizing:border-box; touch-action:none }
+.w-handle svg { pointer-events:none }
+.w-handle:hover, .dragging .w-handle { opacity:1; background:var(--accent); color:#161616 }
+.w.dragging, .chip.dragging { z-index:8 }
+.chip { padding:2px 4px 2px 9px }
+#w-keys .w-handle { top:3px; right:5px }
+#w-playback .w-handle { top:6px; right:5px }
+#w-summary .s-name, #duelBody .d-head { padding-right:24px; overflow-wrap:anywhere }
 #upcoming #upLock { display:flex; align-items:center; gap:7px; padding:6px 9px; margin-bottom:5px; background:#ffffff0b; color:#d5ddec; border:1px solid #ffffff21; width:100% }
 #upLock b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:auto }
 #upcoming #upLock:is(:hover,[aria-pressed=true]) { color:#ffcd72; border-color:#ffcd7285; background:#f2b33d16 }

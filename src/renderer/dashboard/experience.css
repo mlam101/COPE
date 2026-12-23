@@ -9,21 +9,35 @@ body[data-theme="contrast"] :is(.demo-info small,.when,.intro p) {color:white}
 body[data-theme="slate"] :is(.intro,#recentList li){background:var(--surface)}
 body.still *,body.still *::before,body.still *::after {animation:none!important;transition:none!important}
 #lang {padding:5px;font-weight:600}
+#actionDialog { width: min(440px, 90vw); box-shadow: 0 16px 54px #0008; }
+#actionDialog h2 { font-size: 18px; line-height: 1.3; }
+#actionDialog p { line-height: 1.6; }
+#actionDialog .dialog-actions { justify-content: flex-end; gap: 10px; }
+#actionDialog button { min-width: 90px; padding: 8px 14px; }
 .topbar {gap:8px; padding:9px 14px}
 .topbar .file {flex:1 1 115px; max-width:32vw; min-width:0}
-.topbar .file ~ .spacer {flex:0}
-.no-demo .topbar .file ~ .spacer {flex:1}
+.topbar .file ~ .spacer {flex:1 0 0}
 .topbar #playerSelect {min-width:120px;max-width:164px}
 .topbar .btn {padding:6px 9px}
-.basic #duelTable {table-layout:fixed}
-.basic #duelTable :is(th,td) {overflow:hidden; text-overflow:ellipsis; padding-inline:5px}
-.basic #duelTable tr > :first-child {width:6%}
-.basic #duelTable tr > :nth-child(2) {width:10%}
-.basic #duelTable tr > :nth-child(3) {width:19%}
-.basic #duelTable tr > :nth-child(4) {width:19%}
-.basic #duelTable tr > :nth-child(5) {width:27%}
-.basic #duelTable .pips {max-width:100%;flex-wrap:wrap}
-.basic #duelTable td .badge {max-width:100%; white-space:normal; line-height:1.15;}
+.head-actions { flex-wrap:wrap; }
+#backToDuels { display: none; }
+.duel-list-card tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#duelTable [aria-sort="ascending"]::after { content: ' ↑'; }
+#duelTable [aria-sort="descending"]::after { content: ' ↓'; }
+#batchResults { display: grid; gap: 14px; min-width: 0; }
+.duel-list-card select { max-width: 100%; }
+@media (max-width:1350px) {
+  body:not(.basic) #backToDuels { display: inline-block; }
+  .duel-list-card .table-wrap { max-height: 30vh; }
+  .app .grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width:1099px) {
+  #backToDuels { display: inline-block; }
+}
+@media (min-width:1100px) and (max-width:1350px) {
+  .basic .app .grid-2 { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+  .basic .duel-list-card .table-wrap { max-height: 54vh; }
+}
 .basic #duelTable tr {scroll-margin-top:34px}
 #tab-home .demo-info b {font-weight:650}
 @media (max-width:850px) {
@@ -35,8 +49,7 @@ body.still *,body.still *::before,body.still *::after {animation:none!important;
   #tab-home .trace {opacity:.55}
 }
 @media (max-width:1190px) {
-  .topbar .file {order:10; flex-basis:100%; max-width:none}
-  .topbar .file ~ .spacer {flex:1}
+  .topbar .file {flex-basis:85px}
   .tabs button {padding-inline:6px}
 }
 #btnReplay {max-width:100%}
@@ -45,13 +58,70 @@ body.still *,body.still *::before,body.still *::after {animation:none!important;
 .at-home #mode{display:none}
 .basic .kpis {grid-template-columns: minmax(140px,1.3fr) repeat(4,minmax(0,1fr))}
 .basic .who {grid-row:auto}
-.basic .kpi:nth-child(n+6),.basic .grid-3,.basic .detail .metrics,.basic .detail .table-wrap.short,.basic .detail .sub-head:has(+.table-wrap.short),.basic #duelTable tr > :nth-child(n+7),.basic #allTable tr>:nth-child(n+10){display:none}
+@media (max-width: 1050px) {
+  .topbar #btnOpen {display:none}
+  .topbar .file {flex:1 1 80px}
+  .app .kpis {gap:6px}
+  .app .kpi,.app .who {padding:7px 9px}
+  .app .kpi-value {font-size:19px}
+}
+.basic #app .kpi:nth-child(n+6),.basic .grid-3,.basic #allTable tr>:nth-child(n+10){display:none}
 .kpi {cursor:help;position:relative}
 .kpi:focus-visible {outline:2px solid var(--accent)}
 .kpi-label::after {content:' ⓘ';font-size:10px;color:var(--accent)}
 .coach-tip {pointer-events:none;position:fixed;z-index:500;max-width:280px;background:#060b14;color:#e3edff;border:1px solid #53677d;border-radius:9px;box-shadow:0 6px 25px #0007;padding:12px;font-size:14px}
 #workBar {display:flex;align-items:center;gap:12px;min-height:32px;background:var(--surface);padding:5px 18px;font-size:12px}
-#workBar progress {flex:1;accent-color:var(--accent);height:9px}
+#workBar .work-track { flex: 1; }
+.status-line #workBar {
+  min-height: 0;
+  padding: 0 18px 0 0;
+  width: min(38vw, 460px);
+  white-space: nowrap;
+}
+.status-line #workBar .work-track { height: 5px; }
+#workEta, #batchElapsed { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#batchProgress { margin: 14px 0 16px; }
+.batch-stage { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+#batchCount { color: var(--accent); white-space: nowrap; }
+#batchName { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#batchStep { color: var(--ink-2); }
+.work-track {
+  position: relative;
+  height: 7px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink-2) 20%, transparent);
+}
+/* Keep native progress semantics. Only the two composited layers move. */
+.work-track progress { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.work-track::before, .work-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.work-track::before {
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(var(--fraction, 0));
+  transition: transform 300ms ease-out;
+}
+.work-track::after {
+  width: 38%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: .48;
+  animation: work-sweep 1.55s linear infinite;
+}
+.work-track:has(progress:indeterminate)::after { opacity: 1; }
+@keyframes work-sweep {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(265%, 0, 0); }
+}
+body.still .work-track::after { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .work-track::after { display: none; }
+  .work-track::before { transition: none; }
+}
 #workEta {min-width:50px;color:var(--ink-2)}
 .helpRow {display:flex;align-items:center;gap:15px;justify-content:space-between;margin-top:16px}
 .helpRow .link {color:var(--accent);font-weight:600;font-size:14px}

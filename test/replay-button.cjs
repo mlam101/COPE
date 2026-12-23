@@ -8,7 +8,7 @@ require('./isolated-electron.cjs')(async () => {
   const { ReplaySession } = require('../src/main/replay-session');
   const { Netcon } = require('../src/main/netcon');
   const { GsiServer } = require('../src/main/gsi-server');
-  fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify({ autoInstallGsi: false }));
+  fs.writeFileSync(path.join(app.getPath('userData'), 'settings.json'), JSON.stringify({ language: 'fr', autoInstallGsi: false }));
   Netcon.prototype.connect = function () {};
   GsiServer.prototype.start = function () { return this; };
   let calls = 0, replay;
@@ -38,14 +38,14 @@ require('./isolated-electron.cjs')(async () => {
     assert.equal(await overlay.webContents.executeJavaScript('api.startReplay().then(r => r.ok)'), false);
     assert.equal(calls, 0);
     if (process.platform === 'win32') {
-      await waitFor("!$('btnReplay').hidden && $('btnReplay').innerText.includes('Launch CS2 in replay mode')");
+      await waitFor("!$('btnReplay').hidden && $('btnReplay').innerText.includes('Lancer CS2 en mode replay')");
       await read("$('btnReplay').click(); $('btnReplay').click()");
-      await waitFor("$('btnReplay').disabled && $('btnReplay').innerText.includes('Connecting')");
+      await waitFor("$('btnReplay').disabled && $('btnReplay').innerText.includes('Connexion')");
       assert.equal(calls, 1);
       replay.status('connected');
       await waitFor("!$('btnReplay').disabled && $('btnReplay').classList.contains('connected')");
       replay.status('idle');
-      await waitFor("$('status').textContent.includes('ended') && !$('btnReplay').classList.contains('connected')");
+      await waitFor("$('status').textContent.includes('terminée') && !$('btnReplay').classList.contains('connected')");
     } else assert.ok(await read("$('btnReplay').hidden"));
     console.log('Replay button states and dashboard-only IPC passed');
     app.exit(0);

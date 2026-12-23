@@ -1,18 +1,22 @@
 'use strict';
-/* global window, document, F, Charts, Spread, Stats, api, S, $, tip */
+/* global window, document, F, Charts, renderLab, Stats, api, S, $, tip */
 // The COPE views: tabs, all-players table, many-demo groups, spread lab.
 // Loaded after app.js (shares its top-level api, S, $, tip).
 const V = {
   tab: 'home', rules: 'cope', // COPE rules on by default
   allRows: null, allSort: { k: 'duels', dir: -1 },
   batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
-  lab: { pct: 52, weapon: 'ak47', crouch: false },
+  lab: { pct: 52, weapon: 'ak47', crouch: false, walk: true },
 };
 const svgEl = Charts.el;
 
 // ------------------------------------------------------------- tabs + rules toggle
 function showTab(name) {
+  if (name === 'player' && S.analysis) name = 'review';
+  if (name === 'review' && !S.analysis) name = 'player';
   if (!S.header && ['player', 'all'].includes(name)) name = 'home';
+  if (name!==V.tab) window.CopeNav?.remember();
+  document.body.dataset.view = name;
   document.body.classList.toggle('at-home', name === 'home');
   if (name === 'home') renderRecent();
   V.tab = name;
@@ -21,12 +25,16 @@ function showTab(name) {
     b.setAttribute('aria-pressed', String(b.dataset.tab === name));
   });
   document.querySelectorAll('section.tab').forEach((s) => (s.hidden = s.id !== 'tab-' + name));
+  window.Review?.tab(name);
+  window.CopeNav?.paint();
   if (name === 'all' && !V.allRows && S.header && !V.allRunning) runAll();
   if (name === 'lab') renderLab();
   if (name === 'batch' && V.batch) renderBatch();
-  if (name === 'player' && S.selectedDuel != null) selectDuel(S.selectedDuel);
+  if (name === 'batch') $('toTrends').hidden = !S.analysis;
+
 }
-document.querySelectorAll('#tabs button[data-tab]').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+$('toTrends').onclick = () => window.Review.open('trends');
+document.querySelectorAll('#tabs button[data-tab]').forEach((b) => (b.onclick = () => b.dataset.tab==='review' ? window.Review.open('match') : showTab(b.dataset.tab)));
 $('copeRules').onchange = (e) => {
   V.rules = e.target.checked ? 'cope' : 'all';
   renderAll();
@@ -58,7 +66,7 @@ function copeTable(table, rows, sort, opts = {}) {
     });
   table.innerHTML = `<thead><tr>${cols.map(([k, label, kind, title]) => `<th data-k="${k}" class="${kind === 's' ? '' : 'num'}${sort.k === k ? ' sorted' : ''}" title="${F.esc(title)}">${F.esc(label)}${sort.k === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
     <tbody>${list.map((r, i) => `<tr data-i="${rows.indexOf(r)}">${cols.map(([k, , kind]) => kind === 's'
-    ? `<td class="${k === 'name' ? 'name' : ''}">${F.esc(r[k] ?? '')}</td>`
+    ? `<td class="${k === 'name' || k === 'group' ? 'name' : ''}">${F.esc(r[k] ?? '')}</td>`
     : `<td class="num">${fmtCell(kind, val(r, k))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim center">No players</td></tr>`}</tbody>`;
   table.querySelectorAll('th').forEach((th) => (th.onclick = () => {
     const k = th.dataset.k;
@@ -76,22 +84,23 @@ async function runAll() {
   const token = V.allToken;
   V.allRunning = true;
   $('btnAllRun').disabled = true;
-  $('allHint').textContent = 'Analyse des joueurs…';
+  $('allHint').textContent = "Analyzing players…";
   const r = await api.analyzeAll();
   V.allRunning = false;
   $('btnAllRun').disabled = false;
   if (token !== V.allToken) { runAll(); return; } // a newer demo was loaded meanwhile
-  if (!r.ok) { $('allHint').textContent = r.error === 'No demo loaded' ? 'Ouvre une démo pour commencer.' : r.error; return; }
+  if (!r.ok) { $('allHint').textContent = r.error === 'No demo loaded' ? "Open a demo to start." : r.error; return; }
   V.allRows = r.rows;
   renderAll();
 }
 function renderAll() {
+  $('btnAllCsv').disabled = !V.allRows?.length;
   renderSpeedDist('all');
-  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? 'Analyse des joueurs…' : S.header ? 'Analyse des joueurs…' : 'Ouvre une démo pour commencer.'; return; }
-  $('allHint').innerHTML = `${V.allRows.length} joueurs · ${V.rules === 'cope' ? '<b>Règles COPE</b> · fusils et Deagle, tirs dans les 2 s précédant une élimination' : 'tous les duels et toutes les armes'} · clique sur une ligne pour voir les duels du joueur`;
+  if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? "Analyzing players…" : S.header ? "Analyzing players…" : "Open a demo to start."; return; }
+  $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b> · rifles and Deagle, shots in the 2 s before a kill' : 'all duels and all weapons'} · click a row for that player’s duels`;
   copeTable($('allTable'), V.allRows, V.allSort, {
     search: $('allSearch').value,
-    onRow: (row) => { api.selectPlayer(row.steamid); showTab('player'); },
+    onRow: (row) => { api.selectPlayer(row.steamid); window.Review.open('replay'); },
   });
 }
 $('btnAllRun').onclick = () => { if (!V.allRunning) { V.allRows = null; runAll(); } };
@@ -101,29 +110,243 @@ $('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`COPE-players${ruleSuf
 // ------------------------------------------------------------- many demos / groups
 const base = (p) => String(p).split(/[\\/]/).pop();
 function renderBatchFiles() {
+  // A restored result may predate the last edit to the file selection.
+  const previous = V.batch;
+  if (V.batch && (V.batch.demos.length !== V.batchFiles.length ||
+    V.batchFiles.some(({file, group}, i) => file !== V.batch.demos[i].file || group !== V.batch.demos[i].group))) {
+    V.batch = null;
+    V.sd.batch.players = [];
+    $('batchResults').hidden = true;
+    $('batchSearch').value = '';
+  }
+  $('btnBatchCsv').disabled = !V.batch?.players.length;
   const groups = new Map();
   for (const f of V.batchFiles) { if (!groups.has(f.group)) groups.set(f.group, []); groups.get(f.group).push(f); }
-  let h = [...groups].map(([g, fs]) => `<div class="bf-group"><div class="bf-head"><b>${F.esc(g)}</b><span class="dim">${fs.length} demo${fs.length > 1 ? 's' : ''}</span><button class="link" data-rm="${F.esc(g)}" title="Remove this group">✕</button></div>
-    <div class="bf-list">${fs.slice(0, 6).map((f) => `<span>${F.esc(base(f.file))}</span>`).join('')}${fs.length > 6 ? `<span class="dim">+${fs.length - 6} more</span>` : ''}</div></div>`).join('');
+  $('batchNotice').textContent = groups.size === 1 ?
+    'One group selected. Choose another group name or add a different folder to compare groups.' : '';
+  if (previous && !V.batch && groups.size > 1) $('batchNotice').textContent = 'Run the analysis again to update the results.';
+  let h = [...groups].map(([g, fs]) => `<div class="bf-group"><div class="bf-head"><b class="nm">${F.esc(g)}</b><span class="dim">${fs.length} demo${fs.length > 1 ? 's' : ''}</span><button class="btn small" data-edit-group="${F.esc(g)}">Edit</button><button class="link" data-rm="${F.esc(g)}" title="Remove this group">✕</button></div>
+    <div class="bf-list">${fs.slice(0, 6).map((f) => `<span class="nm">${F.esc(base(f.file))}</span>`).join('')}${fs.length > 6 ? `<span class="dim">+${fs.length - 6} more</span>` : ''}</div></div>`).join('');
   $('batchFiles').innerHTML = h || '<div class="dim">No demos added yet.</div>';
   $('batchFiles').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { V.batchFiles = V.batchFiles.filter((f) => f.group !== b.dataset.rm); renderBatchFiles(); }));
   $('btnBatchRun').disabled = !V.batchFiles.length;
   if (window.Session && window.Session.ready) api.saveBatchFiles(V.batchFiles); // remembered for next start
 }
-$('btnBatchAdd').onclick = async () => {
-  const add = await api.pickBatch();
-  const seen = new Set(V.batchFiles.map((f) => f.file));
-  for (const f of add || []) if (!seen.has(f.file)) V.batchFiles.push(f);
+function batchBusy(busy) {
+  $('btnBatchIndexed').disabled = $('btnBatchAdd').disabled = $('btnBatchFolder').disabled = busy;
+  $('btnBatchRun').disabled = busy || !V.batchFiles.length;
+  $('batchFiles').inert = busy;
+}
+const batchKey = file => file.replaceAll('\\', '/').toLowerCase();
+function appendBatch(files) {
+  if (!files?.length) return;
+  const seen = new Set(V.batchFiles.map(f => batchKey(f.file)));
+  for (const entry of files) {
+    const key = batchKey(entry.file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    V.batchFiles.push(entry);
+  }
   renderBatchFiles();
-};
+}
+
+function setupIndexedChooser() {
+  const drawer = $('indexedChooser'), list = $('indexedRows'), search = $('indexedFind');
+  const group = $('indexedGroup'), all = $('indexedAll'), form = $('indexedConfirm');
+  const selected = new Set(), imported = new Map();
+  let editing = null, available = [], visible = [];
+
+  function updateCount() {
+    const count = visible.filter(row => selected.has(row.file)).length;
+    all.disabled = !visible.length;
+    all.checked = count > 0 && count === visible.length;
+    all.indeterminate = count > 0 && count < visible.length;
+    $('indexedCount').textContent = selected.size;
+    const conflict = editing !== null && V.batchFiles.some(f => f.group !== editing && f.group === group.value.trim());
+    $('indexedConflict').hidden = !conflict;
+    $('indexedMinimum').hidden = editing === null || selected.size > 0;
+    form.querySelector('button').disabled = !selected.size || conflict || (editing !== null && !group.value.trim());
+  }
+
+  function refresh() {
+    const members = new Map(V.batchFiles.map(entry => [batchKey(entry.file), entry]));
+    const index = new Map(window.Pool.sources().filter(row => row.state === 'ready')
+      .map(row => [batchKey(row.file), row]));
+    // Include manually added recordings even when they are outside the index.
+    const options = new Map([...imported, ...index]);
+    if (editing !== null) {
+      for (const [key, entry] of members) options.set(key, {...index.get(key), file: entry.file});
+    }
+    const ready = [...options.values()];
+    const owner = row => members.get(batchKey(row.file))?.group;
+    const rank = row => owner(row) === editing ? 0 : owner(row) == null ? 1 : 2;
+    if (editing !== null) ready.sort((a, b) => rank(a) - rank(b));
+    available = ready.filter(row => editing !== null || owner(row) == null);
+    const paths = new Set(available.map(row => row.file));
+    for (const file of selected) if (!paths.has(file)) selected.delete(file);
+    const query = search.value.trim().toLowerCase();
+    const matches = ready.filter(row =>
+      [base(row.file), row.map, ...(row.players || []).map(p => p.name)].some(s => s?.toLowerCase().includes(query)));
+    // A bulk selection must never move recordings out of another group.
+    visible = matches.filter(row => paths.has(row.file) && rank(row) !== 2);
+    const pending = window.Pool.counts().todo > 0;
+    $('indexedPending').hidden = !pending;
+    $('indexedEmpty').hidden = ready.length > 0 || pending;
+    $('indexedNone').hidden = ready.length === 0 || matches.length > 0;
+    list.innerHTML = matches.map(({file, map}) => {
+      const included = !paths.has(file);
+      const source = members.get(batchKey(file))?.group;
+      const move = editing !== null && source != null && source !== editing;
+      return `<label class="pickerDemo">
+        <input type="checkbox" value="${F.esc(file)}" ${included ? 'disabled' : selected.has(file) ? 'checked' : ''}>
+        <span class="nm" title="${F.esc(file)}">${F.esc(base(file))}<small>${F.esc(map || '')} · ${F.esc(baseFolder(file))}</small></span>
+        ${included ? '<small>Already added</small>' : ''}
+        ${move ? `<small class="transfer">Move from <b class="nm">${F.esc(source)}</b></small>` : ''}
+      </label>`;
+    }).join('');
+    updateCount();
+  }
+
+  const baseFolder = file => file.split(/[\\/]/).at(-2) || base(file);
+  function openChooser(name = null) {
+    editing = name;
+    const edit = name !== null;
+    search.value = '';
+    group.value = name ?? '';
+    group.required = edit;
+    for (const el of drawer.querySelectorAll('[data-edit-only]')) el.hidden = !edit;
+    for (const el of drawer.querySelectorAll('[data-add-only]')) el.hidden = edit;
+    $('indexedBrowseError').hidden = true;
+    imported.clear();
+    selected.clear();
+    if (edit) for (const entry of V.batchFiles) if (entry.group === name) selected.add(entry.file);
+    refresh();
+    drawer.showModal();
+    list.scrollTop = 0;
+  }
+  $('btnBatchIndexed').onclick = () => openChooser();
+  $('batchFiles').addEventListener('click', event => {
+    const button = event.target.closest('[data-edit-group]');
+    if (button) openChooser(button.dataset.editGroup);
+  });
+  $('indexedBrowse').onclick = async () => {
+    const browse = $('indexedBrowse');
+    browse.disabled = true;
+    $('indexedBrowseError').hidden = true;
+    try {
+      const files = await api.pickBatch(false);
+      if (!files?.length || !drawer.open) return;
+      const paths = new Map(available.map(row => [batchKey(row.file), row.file]));
+      for (const {file} of files) {
+        const key = batchKey(file);
+        if (!paths.has(key)) imported.set(key, {file});
+        selected.add(paths.get(key) || file);
+      }
+      search.value = '';
+      refresh();
+      list.scrollTop = 0;
+    } catch {
+      $('indexedBrowseError').hidden = false;
+    } finally {
+      browse.disabled = false;
+    }
+  };
+  group.oninput = updateCount;
+  window.addEventListener('poolchange', () => { if (drawer.open) refresh(); });
+  search.oninput = refresh;
+  all.onchange = () => {
+    for (const row of visible) {
+      if (all.checked) selected.add(row.file);
+      else selected.delete(row.file);
+    }
+    refresh();
+  };
+  list.onchange = ({target}) => {
+    if (target.checked) selected.add(target.value);
+    else selected.delete(target.value);
+    updateCount();
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    updateCount();
+    if (form.querySelector('button').disabled) return;
+    const name = group.value.trim();
+    const files = available.filter(row => selected.has(row.file));
+    if (editing === null) {
+      appendBatch(files.map(({file}) => ({file, group: name || baseFolder(file)})));
+    } else {
+      const current = new Set(V.batchFiles.map(entry => entry.file));
+      V.batchFiles = V.batchFiles.filter(entry => entry.group !== editing || selected.has(entry.file))
+        .map(entry => selected.has(entry.file) ? {...entry, group: name} : entry);
+      for (const {file} of files) if (!current.has(file)) V.batchFiles.push({file, group: name});
+      renderBatchFiles();
+    }
+    drawer.close();
+  };
+}
+setupIndexedChooser();
+
+async function addBatch(folders) {
+  batchBusy(true);
+  try {
+    appendBatch(await api.pickBatch(folders));
+  } catch {
+    $('batchNotice').textContent = 'Could not open the selection. Check file access and try again.';
+  } finally {
+    batchBusy(false);
+  }
+}
+$('btnBatchAdd').onclick = () => addBatch(false);
+$('btnBatchFolder').onclick = () => addBatch(true);
+let batchTimer, batchProgress;
+function showBatchProgress(value) {
+  if (!batchTimer) return;
+  batchProgress = value;
+  const { index, count, name, stage, done, total } = value;
+  const labels = {
+    cache: 'Checking saved analyses',
+    read: 'Reading match',
+    movement: 'Reading player movement',
+    players: 'Analyzing duels',
+    complete: 'Preparing comparison',
+  };
+  $('batchCount').textContent = Messages.local('Demo') + ' ' + (index + 1) + ' / ' + count;
+  $('batchName').textContent = name;
+  $('batchStep').textContent = Messages.local(labels[stage]) +
+    (total ? ' · ' + done + '/' + total + Messages.local(' players') : '…');
+  // Two passes per uncached recording. The tick reader reports completed
+  // player groups. Never advance on a timer while the parser is busy.
+  const part = total ? (done / total + Number(stage === 'players')) / 2 : Number(stage === 'complete');
+  Experience.setMeter($('batchMeter'), index + part, count);
+}
+api.on('batch:progress', showBatchProgress);
+api.on('settings', () => { if (batchProgress) showBatchProgress(batchProgress); });
 $('btnBatchRun').onclick = async () => {
-  $('btnBatchRun').disabled = true;
-  const r = await api.runBatch(V.batchFiles);
-  $('btnBatchRun').disabled = false;
-  if (!r.ok) return;
-  V.batch = r.result;
-  $('btnBatchCsv').disabled = false;
-  renderBatch();
+  if (batchTimer || !V.batchFiles.length) return;
+  batchBusy(true);
+  $('batchNotice').textContent = '';
+  $('batchProgress').hidden = false;
+  const started = performance.now();
+  $('batchElapsed').textContent = '0 s';
+  batchTimer = setInterval(() => {
+    $('batchElapsed').textContent = Math.floor((performance.now() - started) / 1000) + ' s';
+  }, 1000);
+  showBatchProgress({index: 0, count: V.batchFiles.length, name: base(V.batchFiles[0].file), stage: 'cache'});
+  try {
+    const r = await api.runBatch(V.batchFiles);
+    if (!r.ok) throw Error(r.error);
+    V.batch = r.result;
+    $('batchNotice').textContent = '';
+    $('btnBatchCsv').disabled = !V.batch.players.length;
+    renderBatch();
+  } catch (e) {
+    $('batchNotice').textContent = 'Could not compare demos. Check the selected files.';
+  } finally {
+    clearInterval(batchTimer);
+    batchTimer = batchProgress = null;
+    $('batchProgress').hidden = true;
+    batchBusy(false);
+  }
 };
 $('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`COPE-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
 $('batchSearch').oninput = () => V.batch && renderBatchTable();
@@ -202,7 +425,7 @@ function renderSpeedDist(where) {
   const options = [...rows].filter((p) => !picked.has(playerKey(p)))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
     .map((p) => `<option value="${F.esc(playerKey(p))}">${F.esc(p.name)}${multiGroup ? ' · ' + F.esc(p.group) : ''} · ${(p[rk] && p[rk].shotsFired) || 0} shots</option>`).join('');
-  const chip = (l) => `<span class="sd-chip${l.kind === 'group' ? ' sd-group' : ''}"><i class="${l.dash ? 'sd-dash' : ''}" style="background:${l.color}"></i>${F.esc(l.name)}${l.kind === 'player' ? ` <button class="link sd-rm" data-rm="${F.esc(l.key)}" title="Remove">✕</button>` : l.kind === 'ref' ? ` <button class="link sd-rm" data-rmref="${l.id}" title="Remove">✕</button>` : ''}</span>`;
+  const chip = (l) => `<span class="sd-chip${l.kind === 'group' ? ' sd-group' : ''}"><i class="${l.dash ? 'sd-dash' : ''}" style="background:${l.color}"></i><span class="${l.kind === 'ref' ? '' : 'nm'}">${F.esc(l.name)}</span>${l.kind === 'player' ? ` <button class="link sd-rm" data-rm="${F.esc(l.key)}" title="Remove">✕</button>` : l.kind === 'ref' ? ` <button class="link sd-rm" data-rmref="${l.id}" title="Remove">✕</button>` : ''}</span>`;
   const refBoxes = REF.map((r) => `<label class="chk"><input type="checkbox" data-ref="${r.id}"${st.refs.includes(r.id) ? ' checked' : ''}> ${F.esc(r.name)}</label>`).join('');
   card.innerHTML = `<div class="card-head"><h2>Speed when the bullet left the gun</h2>
       <div class="filters"><select class="sd-add"><option value="">Add player…</option>${options}</select>
@@ -258,78 +481,4 @@ function renderBatchTable() {
 }
 renderBatchFiles();
 
-// ------------------------------------------------------------- spread lab
-const LAB_PRESETS = { 0: 'Standing', 34: 'Crouch-walk', 52: 'Shift-walk', 100: 'Full sprint' };
-$('labWeapon').innerHTML = Object.entries(Spread.WEAPONS).map(([k, w]) => `<option value="${k}">${F.esc(w.name)}</option>`).join('');
-$('labWeapon').value = V.lab.weapon;
-$('labWeapon').onchange = (e) => { V.lab.weapon = e.target.value; renderLab(); };
-$('labCrouch').onchange = (e) => { V.lab.crouch = e.target.checked; renderLab(); };
-$('labSpeed').oninput = (e) => { V.lab.pct = +e.target.value; renderLab(); };
-document.querySelectorAll('.lab-presets button').forEach((b) => (b.onclick = () => { V.lab.pct = +b.dataset.pct; $('labSpeed').value = V.lab.pct; renderLab(); }));
-
-function target(svg, scale) {
-  // silhouette in units, crosshair at (0,0) on the head, y up
-  const g = svgEl('g', { class: 'target' }, svg);
-  for (const [x0, y0, x1, y1] of Spread.RECTS) svgEl('rect', { x: x0 * scale, y: -y1 * scale, width: (x1 - x0) * scale, height: (y1 - y0) * scale, rx: 1.5 * scale }, g);
-  svgEl('circle', { cx: 0, cy: 0, r: Spread.HEAD_R * scale }, g);
-}
-function rangeCard(container, range, mrad) {
-  const radius = Spread.radiusAt(mrad, range.units);
-  const sim = Spread.simulate(radius, 4000, 7);
-  const half = Math.max(radius * 1.08, 80); // units visible either side of the crosshair
-  const W = 240, s = W / 2 / half;
-  container.innerHTML = `<div class="rc-head"><b>${range.name}</b><span class="dim">${range.units} units</span></div>`;
-  const svg = svgEl('svg', { width: W, height: W, viewBox: `${-W / 2} ${-W / 2} ${W} ${W}`, class: 'chart rc-svg', role: 'img', 'aria-label': `${range.name} range spread` }, container);
-  target(svg, s);
-  svgEl('circle', { cx: 0, cy: 0, r: radius * s, fill: 'none', stroke: 'var(--critical)', 'stroke-width': 1.5 }, svg);
-  for (const [x, y, h] of sim.pts) svgEl('circle', { cx: x * s, cy: -y * s, r: 2.2, class: h ? (h === 'head' ? 'b-head' : 'b-body') : 'b-miss' }, svg);
-  svgEl('path', { d: 'M-6,0H6M0,-6V6', stroke: 'var(--accent)', 'stroke-width': 1.5 }, svg);
-  const lbl = svgEl('text', { x: -W / 2 + 8, y: -W / 2 + 16, class: 'axis-label' }, svg);
-  lbl.textContent = `circle radius ${radius.toFixed(radius < 10 ? 1 : 0)} u`;
-  const stats = document.createElement('div');
-  stats.className = 'rc-stats';
-  stats.innerHTML = `<div><span>First bullet hits</span><b>${F.pct(sim.hit, sim.hit < 0.1 ? 1 : 0)}</b></div><div><span>Headshot</span><b>${F.pct(sim.head, sim.head < 0.1 ? 1 : 0)}</b><span class="dim">${Spread.oneIn(sim.head)}</span></div>`;
-  container.appendChild(stats);
-}
-function labCurve(container, w) {
-  container.innerHTML = '';
-  const W = container.clientWidth || 520, H = 210, m = { l: 44, r: 12, t: 24, b: 28 };
-  const svg = svgEl('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Movement inaccuracy by speed' }, container);
-  const maxI = Spread.inaccuracy(w, 100, false) * 1.05;
-  const x = (p) => m.l + (p / 100) * (W - m.l - m.r), y = (v) => H - m.b - (v / maxI) * (H - m.t - m.b);
-  svgEl('rect', { x: x(0), y: m.t, width: x(34) - x(0), height: H - m.t - m.b, fill: 'var(--zone)' }, svg);
-  for (let i = 0; i <= 4; i++) {
-    const v = (maxI / 4) * i;
-    svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)' }, svg);
-    svgEl('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = v.toFixed(0);
-  }
-  for (const p of [0, 34, 52, 100]) svgEl('text', { x: x(p), y: H - 8, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
-  svgEl('text', { x: m.l + 4, y: m.t + 12, class: 'axis-label zone-label' }, svg).textContent = 'no penalty';
-  let d = '';
-  for (let p = 0; p <= 100; p += 0.5) d += (p ? 'L' : 'M') + x(p).toFixed(1) + ',' + y(Spread.inaccuracy(w, p, V.lab.crouch)).toFixed(1);
-  svgEl('path', { d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2 }, svg);
-  const cur = Spread.inaccuracy(w, V.lab.pct, V.lab.crouch);
-  svgEl('line', { x1: x(V.lab.pct), x2: x(V.lab.pct), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-dasharray': '3 3' }, svg);
-  svgEl('circle', { cx: x(V.lab.pct), cy: y(cur), r: 5, fill: 'var(--accent)', stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
-  svgEl('text', { x: m.l - 6, y: 10, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = 'mrad';
-}
-function renderLab() {
-  const w = Spread.WEAPONS[V.lab.weapon];
-  const pct = V.lab.pct;
-  $('labPct').textContent = pct + '%';
-  $('labPct').className = 'lab-big ' + (pct <= 34 ? 'acc' : 'mov');
-  $('labSpeedText').textContent = `${Math.round((w.maxSpeed * pct) / 100)} u/s of ${w.maxSpeed}${LAB_PRESETS[pct] ? ' · ' + LAB_PRESETS[pct] : ''}`;
-  document.querySelectorAll('.lab-presets button').forEach((b) => b.classList.toggle('on', +b.dataset.pct === pct));
-  const mrad = Spread.inaccuracy(w, pct, V.lab.crouch);
-  const wrap = $('labRanges');
-  wrap.innerHTML = '';
-  for (const r of Spread.RANGES) { const c = document.createElement('div'); c.className = 'range-card'; wrap.appendChild(c); rangeCard(c, r, mrad); }
-  if (V.tab === 'lab') requestAnimationFrame(() => labCurve($('labCurve'), w));
-  $('labParams').innerHTML = `<div class="params"><b>${F.esc(w.name)}</b>
-    <label>max speed <input type="number" data-p="maxSpeed" value="${w.maxSpeed}" step="5" min="50"></label>
-    <label>base (mrad) <input type="number" data-p="base" value="${w.base}" step="0.5" min="0"></label>
-    <label>full-run penalty (mrad) <input type="number" data-p="move" value="${w.move}" step="5" min="0"></label></div>`;
-  $('labParams').querySelectorAll('input[data-p]').forEach((inp) => (inp.onchange = () => { w[inp.dataset.p] = Math.max(0, +inp.value || 0); renderLab(); }));
-}
-window.addEventListener('resize', () => { if (V.tab === 'lab') renderLab(); if (V.tab === 'batch' && V.batch) renderBatch(); });
-renderLab();
+window.addEventListener('resize', () => { if (V.tab === 'batch' && V.batch) renderBatch(); });

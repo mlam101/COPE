@@ -5,8 +5,36 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { AnalysisCache } = require('../src/main/analysis-cache');
-const { ensureCfg, cfgText } = require('../src/main/gsi-config');
-const { parseLine, overlayShouldShow } = require('../src/main/foreground');
+const { ensureCfg, cfgText, defaultGsiToken } = require('../src/main/gsi-config');
+const { ForegroundWatcher, parseLine, overlayShouldShow, shortcutContext } = require('../src/main/foreground');
+
+test('only the foreground process can claim shortcuts, even with stale Electron focus', () => {
+  const game = parseLine('cs2|10|False');
+  const local = parseLine('COPE|' + process.pid + '|False');
+  assert.equal(shortcutContext(game, false), 'game');
+  assert.equal(shortcutContext(game, true), 'game');
+  assert.equal(shortcutContext(local, false), '');
+  assert.equal(shortcutContext(local, true), 'editor');
+  assert.equal(shortcutContext(parseLine('cs2|10|True'), false), '');
+  assert.equal(shortcutContext(parseLine('cs2|0|False'), false), '');
+  assert.equal(shortcutContext(parseLine('other|11|False'), true), '');
+  assert.equal(shortcutContext(null, true), '');
+});
+
+test('foreground changes release shortcuts on loss of tracking and ignore late data after stop', () => {
+  const watcher = new ForegroundWatcher();
+  const scopes = [];
+  watcher.on('change', fg => scopes.push(shortcutContext(fg, false)));
+  const game = parseLine('cs2|10|False');
+  watcher.set(game);
+  watcher.set({ ...game });
+  watcher.set(null);
+  watcher.set(game);
+  watcher.set(parseLine('editor|11|False'));
+  watcher.stop();
+  watcher.set(game);
+  assert.deepEqual(scopes, ['game', '', 'game', '']);
+});
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `duellens-${name}-`));
 
@@ -89,4 +117,22 @@ test('overlay shows only while CS2 is the active window', () => {
   assert.equal(overlayShouldShow({ ...on, fg: null }), true); // unknown foreground: don't hide
   assert.equal(overlayShouldShow({ ...on, fg: other, autoHide: false }), true);
   assert.equal(overlayShouldShow({ ...on, fg: cs2, wanted: false }), false);
+});
+
+test('upgrading COPE reuses the installed GSI file without creating another stream', t => {
+  const dir = tmp('legacy-gsi');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
+  assert.equal(defaultGsiToken(dir), 'COPE');
+  fs.writeFileSync(file, cfgText({ token: 'duellens' }).replace('"COPE"', '"DuelLens"'));
+  assert.equal(defaultGsiToken(dir), 'duellens');
+  assert.equal(ensureCfg({ token: defaultGsiToken(dir) }, dir).changed, false);
+  const opts = { token: 'existing' };
+  const migrated = ensureCfg(opts, dir);
+  assert.equal(migrated.file, file);
+  assert.equal(fs.readFileSync(file, 'utf8'), cfgText(opts));
+  assert.equal(ensureCfg(opts, dir).changed, false);
+  assert.deepEqual(fs.readdirSync(dir), [path.basename(file)]);
+  fs.unlinkSync(file);
+  assert.equal(path.basename(ensureCfg({}, dir).file), 'gamestate_integration_COPE.cfg');
 });

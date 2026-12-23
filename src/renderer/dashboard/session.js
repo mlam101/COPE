@@ -14,7 +14,7 @@ window.Session = (() => {
   function rememberDuel(id) {
     const key = S.header?.resumeKey;
     if (!key || !S.analysis || id == null) return;
-    const entry = { key, steamid: S.analysis.player.steamid, id, weapon: S.filters.weapon };
+    const entry = { key, steamid: S.analysis.player.steamid, id, filters: { ...S.filters } };
     positions = [entry, ...positions.filter(x => x.key !== key)].slice(0, 60);
     saveSoon();
   }
@@ -72,12 +72,7 @@ window.Session = (() => {
     for (const w of Object.keys(saved.sd || {})) if (V.sd && V.sd[w]) Object.assign(V.sd[w], saved.sd[w]);
     if (saved.lab) {
       Object.assign(V.lab, saved.lab);
-      if ($('labWeapon').querySelector(`option[value="${V.lab.weapon}"]`)) $('labWeapon').value = V.lab.weapon;
-      $('labCrouch').checked = !!V.lab.crouch; $('labSpeed').value = V.lab.pct;
-    }
-    if (saved.filters) {
-      Object.assign(S.filters, saved.filters, { weapon: '' }); // the weapon list comes with the analysis
-      $('fOutcome').value = S.filters.outcome || ''; $('fMove').value = S.filters.move || ''; $('fOpening').checked = !!S.filters.opening;
+      renderLab();
     }
     if (saved.sort) S.sort = saved.sort;
     if (S.analysis) { renderKpis(); renderDuelTable(); }
@@ -86,8 +81,9 @@ window.Session = (() => {
     api.getSession().then((s) => {
       if (s && Array.isArray(s.batchFiles) && s.batchFiles.length && !V.batchFiles.length) V.batchFiles = s.batchFiles;
       window.Session.ready = true;
+      if (s?.batch && !V.batch) V.batch = s.batch;
       renderBatchFiles();
-      if (s && s.batch && !V.batch) { V.batch = s.batch; $('btnBatchCsv').disabled = false; renderBatch(); }
+      if (V.batch) renderBatch();
       startScrollRestore();
     }, () => { window.Session.ready = true; startScrollRestore(); });
   }
@@ -95,13 +91,18 @@ window.Session = (() => {
   // which duel (and weapon filter) to reopen for this player, once
   function forPlayer(steamid) {
     const back = positions.find(item => item.key === S.header?.resumeKey && item.steamid === steamid);
-    return back ? { duel: back.id, weapon: back.weapon || '' } : null;
+    return back ? { duel: back.id, filters: back.filters || { ...saved.filters, weapon: back.weapon } } : null;
   }
 
   for (const ev of ['click', 'change', 'input']) document.addEventListener(ev, saveSoon, true);
   document.addEventListener('scroll', saveSoon, true);
   window.addEventListener('beforeunload', save);
   live = true;
-  return { ready: false, restore, save, forPlayer, rememberDuel };
+  function relink(matches) {
+    const keys = new Map(matches.filter(m => m.oldResume).map(m => [m.oldResume, m.newResume]));
+    for (const pos of positions) if (keys.has(pos.key)) pos.key = keys.get(pos.key);
+    saveSoon();
+  }
+  return { ready: false, restore, save, forPlayer, rememberDuel, relink };
 })();
 window.Session.restore();
