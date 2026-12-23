@@ -264,8 +264,19 @@
         <label><input id="expert" type="checkbox"> Mode expert</label>
       </section>
       <details id="releases"><summary>Mises à jour</summary>
-        <p id="releaseState"></p><label><input type="checkbox" id="autoUpdate"> Vérifier et télécharger automatiquement</label>
-        <div class="dialog-actions"><button type="button" id="checkRelease" class="btn">Vérifier</button><button type="button" class="btn primary" id="applyRelease" hidden>Installer</button></div>
+        <p id="releaseState" role="status"></p>
+        <label><input type="checkbox" id="autoUpdate"> <span id="updateAutoLabel"></span></label>
+        <label id="betaChoice" hidden><input type="checkbox" id="betaUpdates"> <span id="betaLabel"></span></label>
+        <div id="releaseDetail" hidden>
+          <strong id="releaseTitle"></strong>
+          <p id="releaseNotes"></p>
+          <progress id="releaseProgress" max="100" hidden></progress>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="checkRelease" class="btn">Vérifier</button>
+          <button type="button" id="scheduleRelease" class="btn" hidden></button>
+          <button type="button" id="applyRelease" class="btn primary" hidden></button>
+        </div>
       </details>
       <div class="setup-step">
         <h3>1 · Synchronisation avec CS2</h3>

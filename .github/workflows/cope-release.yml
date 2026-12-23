@@ -1,0 +1,61 @@
+name: COPE Windows release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cope-release-channel
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'push' && vars.COPE_PUBLIC_KEY != ''
+    runs-on: windows-latest
+    environment: cope-publish
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Configure this repository and the tagged version
+        env:
+          COPE_PUBLIC_KEY: ${{ vars.COPE_PUBLIC_KEY }}
+        run: node scripts/release.cjs prepare
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist
+      - name: Sign metadata and publish both Windows packages
+        env:
+          COPE_PUBLIC_KEY: ${{ vars.COPE_PUBLIC_KEY }}
+          COPE_SIGNING_KEY: ${{ secrets.COPE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.cjs publish
+
+  renew:
+    if: github.event_name != 'push' && github.ref_name == github.event.repository.default_branch && vars.COPE_PUBLIC_KEY != ''
+    environment: cope-renew
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Refresh only previously verified release metadata
+        env:
+          COPE_PUBLIC_KEY: ${{ vars.COPE_PUBLIC_KEY }}
+          COPE_SIGNING_KEY: ${{ secrets.COPE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.cjs renew

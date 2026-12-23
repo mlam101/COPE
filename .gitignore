@@ -3,3 +3,6 @@ dist/
 vendor/7zip/
 *.dem
 .DS_Store
+config/update-channel.json
+*.pem
+*.key
