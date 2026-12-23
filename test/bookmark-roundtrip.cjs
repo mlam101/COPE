@@ -21,6 +21,7 @@ require('./isolated-electron.cjs')(async () => {
   const header = { meta: { ...raw.meta, file: path.basename(file) }, rounds: raw.rounds, players, movementRoster: ['11'] };
   const analysis = { ...analyzePlayer(raw, '11', tickSource), timeline: [[900, 0, 1]] };
   new AnalysisCache(path.join(profile, 'analysis-cache')).write(file, { header, players: { 11: analysis }, all: [] });
+  require('./fixtures/match-cache.cjs')(profile, file, raw, players);
   let recording = 'fixture.dem', tick = 900, gsi;
   const report = () => gsi.emit('state', { map: { name: raw.meta.map }, player: { steamid: '11' } }, Date.now());
   GsiServer.prototype.start = function () { gsi = this; return this; };

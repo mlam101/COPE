@@ -15,7 +15,7 @@ const B = require('../src/core/batch');
 
 // DEMO=path/to/match.dem renders a real demo into a separate folder instead of docs/
 const demoFile = process.env.DEMO;
-const out = demoFile ? path.join(require('os').tmpdir(), 'duellens-preview') : path.join(__dirname, '..', 'docs');
+const out = demoFile ? path.join(require('os').tmpdir(), 'COPE-preview') : path.join(__dirname, '..', 'docs');
 fs.mkdirSync(out, { recursive: true });
 
 const { timelineRow, TIMELINE_EVERY, loadDemo, speedTimeline } = require('../src/core/demo-loader');

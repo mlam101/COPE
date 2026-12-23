@@ -1,9 +1,9 @@
 'use strict';
-// Runs only with a real CS2 demo: DUELLENS_TEST_DEMO=/path/to/match.dem npm test
+// Runs only with a real CS2 demo: COPE_TEST_DEMO=/path/to/match.dem npm test
 // (demoparser2's own test demo works: github.com/LaihoE/demoparser, src/parser/test_demo.dem)
 const test = require('node:test');
 const assert = require('node:assert');
-const file = process.env.DUELLENS_TEST_DEMO;
+const file = process.env.COPE_TEST_DEMO || process.env.DUELLENS_TEST_DEMO;
 
 // The loader rejects displacements above 600 u/s. A fast airborne segment
 // below that limit can be legitimate, so check the recording independently.
@@ -57,7 +57,7 @@ test('fast timeline samples require airborne state and matching consecutive posi
   assert.throws(() => check([row], () => positions(true, 1)), /disagrees with positions/);
 });
 
-test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, t => {
+test('real demo: key data, plausible speeds, duels', { skip: !file && 'set COPE_TEST_DEMO to run' }, t => {
   const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../src/core/demo-loader');
   const { analyzePlayer } = require('../src/core/analyze');
   const d = loadDemo(file);
@@ -80,7 +80,7 @@ test('real demo: key data, plausible speeds, duels', { skip: !file && 'set DUELL
   if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
 });
 
-test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set DUELLENS_TEST_DEMO to run' }, async () => {
+test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set COPE_TEST_DEMO to run' }, async () => {
   const { Worker } = require('worker_threads');
   const fs = require('fs'), os = require('os'), path = require('path');
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));

@@ -159,6 +159,51 @@ class DemoClock {
   }
 }
 
+// The renderer follows the confirmed console position when available. With
+// only GSI, the same easing absorbs the larger countdown corrections.
+class DisplayClock {
+  tick(s, now, tr) {
+    if (s?.anchorTick == null || s.awaitingSeek) {
+      this.last = null;
+      return null;
+    }
+    const prev = this.last;
+    const elapsed = (now - s.anchorTime) / 1000;
+    const offset = s.offsetTicks || 0;
+    const continuous = prev && prev.generation === s.generation && prev.offset === offset &&
+      prev.netcon === s.netcon && prev.tr === tr && now >= prev.time && now - prev.time <= 250;
+    let rate = s.rate || 0;
+    // Integer console samples can differ by one tick even at a constant
+    // timescale. Keep a known rate while the new position still agrees.
+    if (continuous && s.netcon && rate > 0 && !RATE_SNAPS.includes(rate) &&
+        RATE_SNAPS.includes(prev.rate) && Math.abs(rate - prev.rate) <= prev.rate * 0.25) {
+      const expected = prev.tick + (s.anchorTime - prev.time) * prev.rate * tr / 1000;
+      if (Math.abs(s.anchorTick + offset - expected) <= 1.5) rate = prev.rate;
+    }
+    let target = s.anchorTick + elapsed * rate * tr;
+    if (s.maxTick != null) target = Math.min(target, s.maxTick);
+    target += offset;
+    let tick = target;
+    // A lower speed discovered just after resume may put the new estimate
+    // a fraction of a tick behind the last frame. Ease that correction too.
+    const slowing = continuous && rate < prev.rate && target < prev.tick && prev.tick - target < 1;
+    if (continuous && rate && prev.rate && (!s.netcon || slowing || Math.abs(rate - prev.rate) <= prev.rate * 0.25)) {
+      const dt = (now - prev.time) / 1000;
+      const predicted = prev.tick + rate * tr * dt;
+      const error = target - predicted;
+      // Small console seeks must snap too, even when triggered outside COPE.
+      if (Math.abs(error) <= (s.netcon ? 2 : 0.5 * tr)) {
+        const correction = s.netcon ? Math.sign(error) * Math.max(0, Math.abs(error) - 0.6) : error;
+        tick = Math.max(prev.tick, predicted + correction * (1 - Math.exp(-dt / 0.3)));
+        if (s.maxTick != null) tick = Math.min(tick, s.maxTick + offset);
+      }
+    }
+    this.last = { tick, time: now, rate, tr, offset, generation: s.generation, netcon: s.netcon };
+    return tick;
+  }
+}
+
+
 /** Find the duel active at a tick (or the next one). */
 function duelAt(duels, tick) {
   let active = null, next = null;
@@ -181,5 +226,5 @@ function duelCardAt(duels, tick, tickrate) {
   return { active, recent, previous, next };
 }
 
-if (typeof module !== 'undefined') module.exports = { estimateTickFromGsi, DemoClock, duelAt, duelCardAt };
-if (typeof window !== 'undefined') window.DemoSync = { duelCardAt };
+if (typeof module !== 'undefined') module.exports = { estimateTickFromGsi, DemoClock, DisplayClock, duelAt, duelCardAt };
+if (typeof window !== 'undefined') window.DemoSync = { DisplayClock, duelCardAt };
