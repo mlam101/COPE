@@ -34,6 +34,8 @@ class AnalysisCache {
     // existing curves after the switch to columnar reads. Future edits get a new key.
     // The optional event batch for goals leaves regular analyses unchanged.
     this.version = ({
+      // 0.4.25 schedules the input probe earlier, using the same final tick extent.
+      '93baf19df314': '7c2045d682ba', '389c4b318daf': '7c2045d682ba', 'a2832431febd': '7c2045d682ba',
       // 0.4.24 overlaps parsing and changes gzip levels, not the saved analysis.
       c2be3eff962d: '7c2045d682ba', '3116131f4023': '7c2045d682ba', '43e350a4d544': '7c2045d682ba',
       // 0.4.21 only exports the existing tick reader for partial checkpoints.

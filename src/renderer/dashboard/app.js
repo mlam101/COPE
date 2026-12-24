@@ -143,7 +143,11 @@ document.addEventListener('drop', (e) => { const f = e.dataTransfer.files[0]; if
 
 // ------------------------------------------------------------- events from main
 api.on('status', (s) => {
-  if (s.opening != null) setOpening(s.opening);
+  if (s.opening != null) {
+    setOpening(s.opening);
+    if (s.opening) MatchLoading.start();
+    else MatchLoading.clear();
+  }
   const text = s.text || '';
   showStatus(s.error || text, { busy: s.busy, error: !!s.error, detail: s.detail });
   if (!s.error && !s.busy && /^(?:\d+ duels for |Analyzed \d+ players|.+ · \d+ rounds · )/.test(s.text))
@@ -161,6 +165,10 @@ api.on('timeline:progress', showPreparation);
 api.on('demo:loaded', (h) => onHeader(h));
 function setLoadingPlayer(p) {
   S.loading = p;
+  if (!opening) {
+    if (p) MatchLoading.start(S.header?.savedPlayers?.includes(p.steamid) ? 1200 : 180);
+    else MatchLoading.clear();
+  }
   $('tab-review').inert = !!p;
   $('tab-review').setAttribute('aria-busy', String(!!p));
   updatePlayerPicker();
@@ -197,6 +205,7 @@ function onHeader(h) {
   window.DuelRadar.reset();
   $('mode').hidden = false;
   setOpening(false);
+  MatchLoading.clear();
   showPreparation(null);
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
   $('fileInfo').innerHTML = `<b>${F.esc(demoTitle(h.meta.file))}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
@@ -238,7 +247,8 @@ function onAnalysis(a) {
     else $(id).value = S.filters[key] = Array.from($(id).options).some(o => o.value === value) ? value : '';
   }
   S.selectedDuel = null;
-  renderKpis(); renderDuelTable(); renderBuckets(); renderRounds(); renderWeapons();
+  renderKpis(); renderDuelTable(); renderRounds();
+  if ($('accuracyWindow').offsetWidth) renderBuckets();
   const rows = visibleDuels();
   const keep = rows.find(d => d.id === back?.duel);
   if (!syncDuel(true)) selectDuel(keep?.id ?? rows[0]?.id ?? null);
@@ -494,10 +504,14 @@ function selectDuel(id) {
   if (d.deathTick) events.push({ tick: d.deathTick, label: 'death' });
   const draw = () => {
     if (!$('duelRadar') || !$('detail').offsetParent) return;
-    const radar = window.DuelRadar.mount($('duelRadar'), d, S.analysis.player, S.header.resumeKey);
+    // The full board already reads the same positions. Defer the individual
+    // radar until it is visible or the board is unavailable.
+    const pendingBoard = !!$('rvStage');
+    $('duelRadar').hidden = pendingBoard;
+    const radar = !pendingBoard && window.DuelRadar.mount($('duelRadar'), d, S.analysis.player, S.header.resumeKey);
     detailChart = Charts.speedChart($('dChart'), { trace: d.speedTrace, shots: d.shots, tickrate: tr, zeroTick: d.firstContactTick, height: 230, events, tooltip: tip,
       playhead: currentTick() != null && currentTick() >= d.startTick && currentTick() <= d.endTick ? currentTick() : null,
-      onPreview: (tick) => radar.preview(tick),
+      onPreview: (tick) => radar && radar.preview(tick),
       onClick: (tick) => api.gotoTick(tick, false) });
     Charts.firingSequence($('dSeq'), d.shots, { tooltip: tip, x: detailChart && detailChart.x, width: detailChart && detailChart.width });
   };
@@ -543,6 +557,8 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------- bottom row
 function renderBuckets() {
+  if (!S.analysis || !$('accuracyWindow').offsetWidth) return;
+  renderWeapons();
   AccuracyWindow.render(S.analysis);
 }
 

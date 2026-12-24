@@ -312,14 +312,43 @@ window.Review = (() => {
     }
   }
   function showEarly() {
-    if ($('rvFallback')) return;
+    if ($('rvFallback') || !S.analysis) return;
     const host = document.createElement('div');
     host.id = 'rvFallback';
-    root.append(host);
-    host.append($('app'));
-    $('rvEarly').hidden = true;
-    renderDuelTable();
-    selectDuel(S.selectedDuel);
+    const tabs = document.createElement('div');
+    tabs.className = 'rvModes rvDuelTabs';
+    const changePane = id => {
+      duelPane = host.dataset.panel = id;
+      for (const b of tabs.children) b.setAttribute('aria-pressed',String(b.dataset.panel === id));
+      if (id === 'weapons') renderBuckets();
+      if (id === 'sequence') {
+        renderDuelTable();
+        selectDuel(S.selectedDuel);
+      }
+    };
+    for (const [id,label] of [['sequence',t('Sequences')],['report',t('Player report')],['weapons',t('Weapons and accuracy')]]) {
+      const button = document.createElement('button');
+      button.dataset.panel = id;
+      button.textContent = label;
+      button.onclick = () => changePane(id);
+      tabs.append(button);
+    }
+    root.querySelector('.dlWorkspace').append(host);
+    host.append(tabs,$('app'));
+    changePane(duelPane);
+  }
+  function showPendingMap(failed=false) {
+    const status = failed ? t('2D map unavailable. Your duels are still accessible.') + btn('Retry', t('Retry')) :
+      '<p id="rvStage">'+t('Reading demo…')+'</p><div class="work-track"><progress id="rvLoadBar" aria-labelledby="rvStage"></progress></div>';
+    root.innerHTML = '<div class="dlWorkspace">'+MatchLoading.map(status)+'</div>';
+    const pane = root.querySelector('.dlMap');
+    pane.querySelector('strong').textContent = S.header.meta.map;
+    if (failed) {
+      pane.classList.remove('dlSkeleton');
+      pane.setAttribute('aria-busy','false');
+      on('Retry',load);
+    }
+    showEarly();
   }
   function reset() {
     parkWidgets();
@@ -378,15 +407,10 @@ window.Review = (() => {
     const token = gen;
     loading = true;
     error = false;
-    root.innerHTML =
-      '<div class="rvLoad" role="status"><h2>' +
-      t("Preparing match") +
-      '</h2><div class="work-track"><progress id="rvLoadBar" aria-labelledby="rvStage"></progress></div><p id="rvStage">' +
-      t("Reading demo…") +
-      '</p>' +
-      btn('Early', t("View available charts")) +
-      '</div>';
-    on('Early', showEarly);
+    root.replaceChildren();
+    const timer = setTimeout(() => {
+      if (token === gen && loading) showPendingMap();
+    }, S.header.savedPlayers?.length ? 420 : 180);
     try {
       const result = await Promise.all([
         api.reviewRead(S.header.resumeKey),
@@ -411,18 +435,12 @@ window.Review = (() => {
       m = null;
       loading = false;
       error = true;
-      root.innerHTML =
-        hint(
-          t("Analysis unavailable. Check your file and retry."),
-        ) + btn('Retry', t("Retry")) +
-        btn('Early', t("View available charts"));
-      on('Early', showEarly);
+      showPendingMap(true);
       if (drawerPending) {
         drawerEl.close();
         showTab('review');
       }
-      on('Retry', load);
-    }
+    } finally { clearTimeout(timer); }
   }
   const windowStart = d => Math.max(round().start, d.startTick ?? d.firstContactTick);
   function locate(d) {
@@ -627,6 +645,9 @@ window.Review = (() => {
         locate(ds().find((d) => d.id === dashboardDuel));
       }
       render();
+    } else if ($('rvFallback')) {
+      if (duelPane === 'weapons') renderBuckets();
+      else if (duelPane === 'sequence') selectDuel(S.selectedDuel);
     } else load();
   }
   function followDuel(id, pos) {

@@ -180,6 +180,8 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
       const size = firstGroup ? firstGroupSize : groupSize;
       const group = ordered.slice(0, size);
       unread = ordered.slice(size);
+      // Only one bounded group in flight. Yield between background reads
+      // so interactive selections can move to the front of the queue.
       await decode(group, end, firstGroup);
       if (signal.aborted) return;
       // Keep finished reads. Recheck the live slot before doing more work for
@@ -199,7 +201,11 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
     }
     // Preserve all duel details for crash recovery. Once the samples are in
     // memory, pick each remaining checkpoint group using the current camera.
-    for (const id of cameraFirst(pending, cameraTarget(demo))) playerAnalysis(demo, id);
+    for (const id of cameraFirst(pending, cameraTarget(demo))) {
+      if (signal.aborted) return;
+      playerAnalysis(demo, id);
+      await new Promise(resolve => setImmediate(resolve));
+    }
     let remaining = pending.filter(id => !demo.cache.get(id)?.timeline);
     while (remaining.length) {
       await new Promise(resolve => setImmediate(resolve));
@@ -247,7 +253,13 @@ async function prepareTimelines(demo, loadId, priority) {
   }
   function checkpoint() {
     finishAllIfReady();
-    saveNow(demo);
+    // Do not serialize the entire growing set of timelines after every
+    // group. Preserve the first result and a bounded recovery interval.
+    if (!demo.lastCheckpoint || Date.now() - demo.lastCheckpoint >= 10000 ||
+        players.every(id => demo.cache.get(id)?.timeline)) {
+      saveNow(demo);
+      demo.lastCheckpoint = Date.now();
+    } else scheduleSave(demo);
     report();
   }
   async function decode(ids, sampleEnd, earlyDetails = false) {
@@ -315,8 +327,10 @@ async function prepareTimelines(demo, loadId, priority) {
     if (current === demo && !signal.aborted) report();
   }
 }
-async function openDemo(file) {
+async function openDemo(file, loadId) {
   if (current && current.saveTimer) saveNow(current);
+  if (workerData?.preview && disk && fs.existsSync(disk.fileOf(disk.keyFor(file).key)))
+    parentPort.postMessage({loadId, preview:{saved:true}});
   const saved = disk && disk.read(file);
   if (saved && saved.header) {
     const demo = { file, header: saved.header, raw: null, cache: new Map(Object.entries(saved.players || {})), all: saved.all || null, fromDisk: true };
@@ -330,8 +344,19 @@ async function openDemo(file) {
     return demo;
   }
   const pending = require('../core/shot-engine').readShotsAsync(file);
-  const d = await loadDemo(file, undefined, null, pending);
+  let positions;
+  const prime = (fires, read) => {
+    // At most one bounded native read, alongside the existing shot helper.
+    // withSharedPositions fills any missing ticks restored by shotreport.
+    if (!fires.length || fires.length > 10000) return;
+    positions = B.withSharedPositions({fires}, read);
+    positions([], null);
+  };
+  const d = await loadDemo(file, undefined, null, pending, workerData?.preview
+    ? preview => parentPort.postMessage({loadId, preview}) : null,
+    workerData?.prepareTimelines ? prime : null);
   const demo = { file, header: header(d.raw), raw: d.raw, tickSource: d.tickSource, buffer: d.buffer, cache: new Map(), all: null, fromDisk: false };
+  if (positions) demo.sharedTs = (ticks, ids) => ids ? d.tickSource(ticks, ids) : positions(ticks, null);
   saveNow(demo); // remember the header right away, players follow as they are analyzed
   disk?.saveReview(file, d.raw);
   return demo;
@@ -397,14 +422,19 @@ parentPort.on('message', async (msg) => {
   try {
     if (msg.type === 'load') {
       const t0 = Date.now();
-      const request = openDemo(msg.file);
+      const request = openDemo(msg.file, msg.id);
       opening = request.then(() => {}, () => {});
       let next;
       try { next = await request; } finally { opening = null; }
       next.header.squads ??= require('./teams').readTeams(next);
       stopPreparation(current);
       current = next;
-      reply({ ok: true, loadId: msg.id, header: current.header, details: savedDetails(current), fromDisk: current.fromDisk, ms: Date.now() - t0 });
+      // The desktop receives complete timelines with their details below.
+      // Avoid cloning those same duels through two IPC hops twice on restore.
+      const streaming = workerData?.preview && current.fromDisk && workerData.prepareTimelines;
+      const details = streaming ? Array.from(current.cache.values()).filter(a => !a.timeline).map(detailsOf) : savedDetails(current);
+      const savedPlayers = streaming ? [...current.cache.keys()] : [];
+      reply({ ok: true, loadId: msg.id, header: current.header, details, savedPlayers, fromDisk: current.fromDisk, ms: Date.now() - t0 });
       if (workerData?.prepareTimelines) {
         next.loadId = msg.id;
         next.importCamera = msg.importCamera;

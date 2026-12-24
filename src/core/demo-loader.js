@@ -35,7 +35,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 }
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
-function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = null) {
+function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = null, preview = null, prime = null) {
   // The goal worker already has a batch of events from this exact buffer.
   const event = events ? (_, name) => events.filter(e => e.event_name === name) : safeEvent;
   const header = dp().parseHeader(buf) || {};
@@ -73,11 +73,26 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = nu
   // fall back to anyone seen in events (bots etc.)
   for (const f of fires) if (!names.has(f.steamid)) names.set(f.steamid, { steamid: f.steamid, name: f.name || f.steamid, team: f.team });
 
+  // Probe input support while shotreport is running. If it restores a later
+  // shot, repeat the probe with the exact same ticks as a synchronous import.
+  const extent = () => Math.max(0, ...fires.map(f => f.tick), ...deaths.map(d => d.tick), ...rounds.map(r => r.endTick || 0));
+  const buttons = end => {
+    const start = rounds[0]?.freezeEndTick || 0;
+    return findButtonsProp(buf, Array.from({length:16}, (_,i) =>
+      Math.round(start + (((end || start) - start) * (i + 0.5)) / 16)));
+  };
+  if (preview) preview({ map:header.map_name, players:[...names.values()], rounds:rounds.length });
+  const initialEnd = pending ? extent() : null;
+  const initialButtons = pending ? buttons(initialEnd) : null;
+  // Position queries for all players don't depend on the input property.
+  // Leave readiness, timings and duel construction to the annotated events.
+  if (prime) prime(fires, makeTickSource(buf, null));
+
   // Do not publish provisional shots. The helper can restore shots missing
   // from weapon_fire, changing both the roster and the last tick.
   function finish(report) {
     engine.annotate(fires, report, [...names.values()]);
-    const lastTick = Math.max(0, ...fires.map((f) => f.tick), ...deaths.map((d) => d.tick), ...rounds.map((r) => r.endTick || 0));
+    const lastTick = extent();
 
     const raw = {
       meta: {
@@ -89,10 +104,7 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = nu
       rounds, fires, hurts, deaths, prediction:report.prediction,
     };
 
-    // sample a few live ticks to see whether this demo carries key presses
-    const firstLive = (rounds[0] && rounds[0].freezeEndTick) || 0, probeEnd = lastTick || firstLive;
-    const probe = Array.from({ length: 16 }, (_, i) => Math.round(firstLive + ((probeEnd - firstLive) * (i + 0.5)) / 16));
-    raw.meta.buttonsProp = findButtonsProp(buf, probe);
+    raw.meta.buttonsProp = initialEnd === lastTick ? initialButtons : buttons(lastTick);
     raw.meta.hasButtons = !!raw.meta.buttonsProp;
     const tickSource = makeTickSource(buf, raw.meta.buttonsProp, raw.meta.tickrate || 64);
     return { raw, tickSource, buffer: buf };

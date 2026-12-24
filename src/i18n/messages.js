@@ -2,6 +2,12 @@
 // English source strings double as message keys. Preserve spacing in fragments.
 const Messages = (() => {
   const french = Object.freeze({
+    "Demo reader stopped. Reopen the demo to resume.": "Lecture interrompue. Rouvre la démo pour reprendre.",
+    "2D map unavailable. Your duels are still accessible.": "Carte 2D indisponible. Tes duels restent accessibles.",
+    "Preparing duels": "Préparation des duels",
+    "Analyzing shots…": "Analyse des tirs en cours…",
+    "Choose a player to analyze first": "Quel joueur analyser en premier ?",
+    "Movement speed and shots": "Vitesse et tirs",
     "No update channel configured for this build.": "Cette version ne possède pas de canal de mise à jour.",
     "Could not verify the update. Try again later.": "Vérification impossible. Réessaie plus tard.",
     "Portable update available.": "Version portable disponible.",

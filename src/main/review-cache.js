@@ -66,4 +66,10 @@ function save(dir, key, m, paths = false) {
 function clear(dir) {
   for (const name of [...entries(dir), ...entries(dir, true)]) fs.rmSync(name, { force: true });
 }
-module.exports = { read, save, clear };
+// A saved board only needs JSON and typed arrays. Keep that fast path in
+// a plain thread that never imports the native reader.
+if (require.main === module) {
+  const {parentPort, workerData} = require('node:worker_threads');
+  if (parentPort) parentPort.postMessage(read(workerData.dir,workerData.key,workerData.paths));
+}
+module.exports = { read, save, clear, filename };

@@ -3,7 +3,7 @@ const Messages = require('../i18n/messages');
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { Worker } = require('worker_threads');
+const Worker = require('./reader-process');
 const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackRateLabel } = require('./playback-rate-label');
@@ -17,11 +17,6 @@ const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 const isWindows = process.platform === 'win32';
 app.setName('DuelLens');
 const windowIcon = isWindows ? taskbar.icon : path.join(__dirname, '../brand/DuelLens.png');
-// Keep the parser DLL loaded for the lifetime of the process. A cached demo
-// may only need a short-lived review worker. When it exits, Windows could
-// otherwise unload the DLL while its native thread pool is still alive.
-// Actual parsing stays on the workers.
-if (isWindows && process.arch === 'x64') require('../native/demoparser2.win32-x64-msvc.node');
 if (isWindows) app.setAppUserModelId(taskbar.appId);
 // Renaming the executable must not strand existing settings and demo caches.
 if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
@@ -181,6 +176,7 @@ function updateImportCamera(id) {
   if (!state.importCamera) return;
   const index = id ? state.header.players.findIndex(p => p.steamid === id) : -1;
   Atomics.store(state.importCamera, 0, index + 1);
+  worker?.sync(state.loadId, index + 1);
   if (index < 0 || preparedCurves.has(id) ||
       (state.header.movementRoster && !state.header.movementRoster.includes(id))) return;
   const wait = { id };
@@ -210,8 +206,7 @@ const weaponReady = require('./weapon-sync').start(path.join(app.getPath('userDa
   .catch(() => null).then(result => {
     const catalog = result ?? { current: builtIn, versions: { [builtIn.version]: builtIn }, source:'bundled', changes:[] };
     weaponVersions.install(weaponVersions.profiles(catalog.current, catalog.versions));
-    worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
-    worker.on('message', onWorkerMessage);
+    app.whenReady().then(ensureReader);
     return catalog;
   });
 ipcMain.handle('weapons:catalog', async () => {
@@ -222,7 +217,45 @@ ipcMain.handle('weapons:catalog', async () => {
 });
 let reqId = 0;
 const pending = new Map();
+let preview = null;
+ipcMain.on('demo:priority', (event, loadId, id) => {
+  if (event.sender === dashboard?.webContents && importing && preview?.loadId === loadId &&
+      preview.players?.some(p => p.steamid === id)) preview.choice = id;
+});
+
+function ensureReader() {
+  if (worker) return worker;
+  const reader = worker = new Worker(path.join(__dirname, 'analysis-worker.js'), {
+    workerData: { selection, preview:true, prepareTimelines:true, cacheDir:path.join(app.getPath('userData'), 'analysis-cache') },
+  });
+  const interrupted = () => {
+    if (worker !== reader) return;
+    worker = null;
+    reader.terminate();
+    const problem = Messages.text('Demo reader stopped. Reopen the demo to resume.', settings.language);
+    for (const request of pending.values()) request.reject(Error(problem));
+    pending.clear();
+    state.importCamera = null;
+    releaseCameraWait();
+    if (!flushing) {
+      state.preparation = { error:problem };
+      dashboard?.webContents.send('timeline:progress', state.preparation);
+      broadcast('status', {busy:false, opening:false, error:problem});
+    }
+  };
+  reader.on('message', m => { if (worker === reader) onWorkerMessage(m); });
+  reader.once('error', interrupted);
+  reader.once('exit', interrupted);
+  return reader;
+}
 function onWorkerMessage(m) {
+  if (m.preview) {
+    if (pending.has(m.loadId) && importing) {
+      preview = {...m.preview, loadId:m.loadId};
+      dashboard?.webContents.send('demo:preview', preview);
+    }
+    return;
+  }
   if (m.preparedCurve) {
     if (m.loadId === state.loadId) {
       const id = m.details.player.steamid;
@@ -257,7 +290,15 @@ function onWorkerMessage(m) {
 }
 const ask = async (msg) => {
   await weaponReady;
-  return new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
+  if (!worker && msg.type === 'flush') return;
+  const reader = ensureReader();
+  const id = ++reqId;
+  try {
+    return await new Promise((resolve,reject) => {
+      pending.set(id, {resolve,reject});
+      reader.postMessage({...msg,id});
+    });
+  } finally { pending.delete(id); }
 };
 
 function broadcast(channel, payload) {
@@ -291,8 +332,11 @@ async function loadDemo(file, { restoring = false } = {}) {
     const item = { file: absolute, key, map: r.header.meta.map, rounds: r.header.rounds.length, openedAt: Date.now(),
       player: player || null, name: player ? r.header.players.find(p => p.steamid === player)?.name : null };
     saveSession({ demo: absolute, player: item.player, recent: [item, ...history().filter(x => x.file !== absolute)].slice(0, 60) });
+    r.header.savedPlayers = r.savedPlayers;
     onLoaded(r.header, r.fromDisk, r.details);
-    await startCameraPreparation(r.loadId, file);
+    const choice = preview?.loadId === r.loadId && r.header.players.some(p => p.steamid === preview.choice)
+      ? preview.choice : null;
+    await startCameraPreparation(r.loadId, file, choice || player, choice);
     if (!restoringBookmark && !state.selected && player && r.header.players.some(p => p.steamid === player))
       await selectPlayer(player);
     return { ok: true, header: r.header };
@@ -302,7 +346,7 @@ async function loadDemo(file, { restoring = false } = {}) {
       "Could not read the file. Check that the demo is complete and compatible with CS2.";
     broadcast('status', { busy: false, opening: false, error, detail: e.message });
     return { ok: false, error, detail: e.message };
-  } finally { importing = false; }
+  } finally { preview = null; importing = false; }
 }
 
 function onLoaded(header, fromDisk, details) {
@@ -331,7 +375,7 @@ function cameraPlayer() {
     state.cameraMap === state.header.meta.map && state.header.players.some(p => p.steamid === sid) ? sid : null;
 }
 
-async function startCameraPreparation(loadId, file) {
+async function startCameraPreparation(loadId, file, preferred, choice) {
   // Read the latest GSI update after parsing. Two recordings can share both
   // a map and players, so confirm the filename when the console is available.
   let id = cameraPlayer();
@@ -341,8 +385,10 @@ async function startCameraPreparation(loadId, file) {
   }
   if (state.loadId !== loadId) return;
   choosingFirstPlayer = false;
-  if (id && !restoringBookmark) selectPlayer(id, true);
-  worker.postMessage({ type: 'firstPlayer', loadId, steamid: id });
+  if (!restoringBookmark && (id || choice)) selectPlayer(id || choice, !!id);
+  if (!state.selected && preferred && state.header.players.some(p => p.steamid === preferred))
+    updateImportCamera(preferred);
+  worker?.postMessage({ type: 'firstPlayer', loadId, steamid: state.selected || id || preferred });
   if (!id) followCamera();
 }
 
@@ -388,7 +434,7 @@ async function selectPlayer(steamid, fromCamera = false) {
   const generation = Atomics.add(selection, 0, 1) + 1;
   cancelPlayerSwitch();
   const stale = () => Atomics.load(selection, 0) !== generation;
-  updateImportCamera(fromCamera ? steamid : null);
+  updateImportCamera(steamid);
   state.selected = steamid;
   const player = state.header.players.find(p => p.steamid === steamid) || { steamid };
   if (!preparedCurves.has(steamid) || state.loading) {

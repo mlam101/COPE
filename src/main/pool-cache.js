@@ -5,7 +5,7 @@ const { createReadStream } = require('node:fs');
 const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
-const { Worker } = require('node:worker_threads');
+const Worker = require('./reader-process');
 
 async function stamp(file) {
   if (typeof file !== 'string' || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.dem')

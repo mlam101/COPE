@@ -173,7 +173,8 @@ const AccuracyCurves = (() => {
     // time axis. In comparison mode neither 34% nor 0 ms is a boundary.
     const upper = speed && !compare ? limit : high;
     const fraction = x => norm(x) / norm(upper);
-    const density = Array.from({length:801}, (_,i)=>{
+    let density, peak;
+    const sampleDensity = () => Array.from({length:801}, (_,i)=>{
       const x = inverse(scale(low) + (scale(upper) - scale(low)) * i / 800);
       let y = 0;
       for (const {x:v} of obs) {
@@ -183,8 +184,11 @@ const AccuracyCurves = (() => {
       }
       return y;
     });
-    const peak = Math.max(...density);
     return function paint(box, current, cumulative, showOther, inspect) {
+      if (!cumulative && !density) {
+        density = sampleDensity();
+        peak = Math.max(...density);
+      }
       const info = box.nextElementSibling;
       const shown = key => !cumulative || key !== 'other' || showOther;
       const points = obs.filter(o=>shown(o.row.group));
