@@ -322,6 +322,7 @@ async function loadDemo(file, { restoring = false } = {}) {
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
     state.importCamera = importCamera;
     state.loadId = r.loadId;
+    state.board = r.board;
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
@@ -1161,7 +1162,7 @@ app.on('window-all-closed', () => app.quit());
 require('./review-service').install(app,()=>({
   weaponReady, relinkHistory,
   win:dashboard,key:state.header?.resumeKey,file:currentFile,player:state.selected,
-  recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
+  board:state.board, recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
   poolDetails:loadId => ask({ type:'poolDetails', loadId }).then(r => r.prepared),
   async camera(key,target,tick) {
     const header=state.header,player=header?.players.find(p=>p.steamid===target);

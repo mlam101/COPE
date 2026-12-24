@@ -1,7 +1,8 @@
 'use strict';
 const { parentPort, workerData } = require('node:worker_threads');
 const { packMovement } = require('../core/movement-samples');
-const { movementColumns, speedTimelines, TIMELINE_EVERY } = require('../core/demo-loader');
+const { movement } = require('../core/native-columns');
+const { speedTimelines, TIMELINE_EVERY } = require('../core/demo-loader');
 
 const { file, meta } = workerData;
 // Passing the path lets the native parser memory-map the recording for each
@@ -11,7 +12,7 @@ parentPort.on('message', ({ ids, sampleEnd }) => {
     if (sampleEnd != null) {
       // Cap the native result even for a recording with a long eventless tail.
       const ticks = Array.from({ length: sampleEnd + 1 }, (_, t) => t);
-      const groups = movementColumns(file, ids, ticks, meta.buttonsProp, true);
+      const groups = movement(file, ids, ticks, meta.buttonsProp);
       const samples = ids.map(id => [id, packMovement(groups[id], meta.buttonsProp)]);
       const buffers = samples.flatMap(([, data]) => Object.values(data)
         .filter(ArrayBuffer.isView).map(view => view.buffer));

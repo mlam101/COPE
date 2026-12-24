@@ -40,7 +40,8 @@ if (process.argv[2] === '--probe') {
         continue;
       }
       const replay = result.stderr.split(/\r?\n/).find(line => line.includes('sequential replay:'));
-      console.log(JSON.stringify({ ...label, ...JSON.parse(result.stdout), replay }));
+      const retry = result.stderr.split(/\r?\n/).find(line => line.includes('retry range '));
+      console.log(JSON.stringify({ ...label, ...JSON.parse(result.stdout), retry, replay }));
     }
   }
 }

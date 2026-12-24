@@ -112,6 +112,7 @@ function install(app, context) {
       workerData: {
         file: file || ctx.file,
         player: file ? ctx.player : null,
+        board: file || paths ? undefined : ctx.board,
         paths,
         cacheDir: file ? null : cacheDir,
         analysisDir: file || paths ? null : path.join(app.getPath('userData'), 'analysis-cache'),

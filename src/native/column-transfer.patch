@@ -1,0 +1,184 @@
+diff --git a/src/node/src/lib.rs b/src/node/src/lib.rs
+index fc806ae..015e40e 100644
+--- a/src/node/src/lib.rs
++++ b/src/node/src/lib.rs
+@@ -551,17 +551,15 @@ pub fn parse_events(
+   Ok(s)
+ }
+
+-#[napi]
+-pub fn parse_ticks(
++fn tick_table(
+   path_or_buf: Either<String, Buffer>,
+   wanted_props: Vec<String>,
+   wanted_ticks: Option<Vec<i32>>,
+   wanted_players: Option<Vec<String>>,
+-  struct_of_arrays: Option<bool>,
+   order_by_steamid: Option<bool>,
+   prop_states: Option<Vec<WantedPropState>>,
+-) -> napi::Result<Value> {
+-  let mut real_names = match rm_user_friendly_names(&wanted_props) {
++) -> napi::Result<DemoOutput> {
++  let real_names = match rm_user_friendly_names(&wanted_props) {
+     Ok(names) => names,
+     Err(e) => return Err(Error::new(Status::InvalidArg, format!("{}", e).to_owned())),
+   };
+@@ -607,7 +605,7 @@ pub fn parse_ticks(
+   let settings = ParserInputs {
+     real_name_to_og_name: real_name_to_og_name,
+     wanted_players: wanted_players_u64,
+-    wanted_player_props: real_names.clone(),
++    wanted_player_props: real_names,
+     wanted_other_props: vec![],
+     wanted_events: vec![],
+     wanted_prop_states: real_wanted_prop_states,
+@@ -626,14 +624,93 @@ pub fn parse_ticks(
+   };
+
+   let mut parser = Parser::new(settings, parser::parse_demo::ParsingMode::Normal);
+-  let output = parse_demo(bytes, &mut parser)?;
+-  real_names.push("tick".to_owned());
+-  real_names.push("steamid".to_owned());
+-  real_names.push("name".to_owned());
++  parse_demo(bytes, &mut parser)
++}
++
++// One typed array per player and property. Missing cells use NaN. Encode
++// text and unsigned 64-bit masks as indices so JS never rounds an ID.
++#[napi(object)]
++pub struct TickColumn {
++  pub player: String,
++  pub prop: String,
++  pub values: Float64Array,
++  pub dictionary: Option<Vec<String>>,
++  pub boolean: bool,
++}
+
++#[napi]
++pub fn parse_columns(
++  path_or_buf: Either<String, Buffer>,
++  props: Vec<String>,
++  ticks: Vec<i32>,
++  players: Option<Vec<String>>,
++) -> napi::Result<Vec<TickColumn>> {
++  use parser::second_pass::variants::VarVec;
++  let output = tick_table(path_or_buf, props, Some(ticks), players, Some(true), None)?;
++  let mut result = Vec::new();
++  for (id, mut table) in output.df_per_player {
++    for info in &output.prop_controller.prop_infos {
++      let Some(column) = table.remove(&info.id) else { continue };
++      let mut dictionary = None;
++      let mut boolean = false;
++      let values: Vec<f64> = match column.data {
++        None => continue,
++        Some(VarVec::Bool(items)) => {
++          boolean = true;
++          items.into_iter().map(|x| x.map_or(f64::NAN, |b| b as u8 as f64)).collect()
++        }
++        Some(VarVec::F32(items)) => items.into_iter().map(|x| x.map_or(f64::NAN, f64::from)).collect(),
++        Some(VarVec::I32(items)) => items.into_iter().map(|x| x.map_or(f64::NAN, f64::from)).collect(),
++        Some(VarVec::U32(items)) => items.into_iter().map(|x| x.map_or(f64::NAN, f64::from)).collect(),
++        Some(VarVec::U64(items)) => {
++          let mut codes = AHashMap::default();
++          let mut strings = Vec::new();
++          let data = items.into_iter().map(|x| x.map_or(f64::NAN, |u| {
++            *codes.entry(u).or_insert_with(|| {
++              strings.push(u.to_string());
++              (strings.len() - 1) as f64
++            })
++          })).collect();
++          dictionary = Some(strings);
++          data
++        }
++        Some(VarVec::String(items)) => {
++          let mut codes = AHashMap::default();
++          let mut strings = Vec::new();
++          let data = items.into_iter().map(|x| x.map_or(f64::NAN, |s| {
++            *codes.entry(s.clone()).or_insert_with(|| {
++              strings.push(s);
++              (strings.len() - 1) as f64
++            })
++          })).collect();
++          dictionary = Some(strings);
++          data
++        }
++        _ => return Err(Error::new(Status::InvalidArg, format!("Unsupported column {}", info.prop_name))),
++      };
++      if !values.is_empty() {
++        result.push(TickColumn { player: id.to_string(), prop: info.prop_friendly_name.clone(),
++          values: Float64Array::new(values), dictionary, boolean });
++      }
++    }
++  }
++  Ok(result)
++}
++
++#[napi]
++pub fn parse_ticks(
++  path_or_buf: Either<String, Buffer>,
++  wanted_props: Vec<String>,
++  wanted_ticks: Option<Vec<i32>>,
++  wanted_players: Option<Vec<String>>,
++  struct_of_arrays: Option<bool>,
++  order_by_steamid: Option<bool>,
++  prop_states: Option<Vec<WantedPropState>>,
++) -> napi::Result<Value> {
++  let order_by_steamid = order_by_steamid.unwrap_or(false);
++  let output = tick_table(path_or_buf, wanted_props, wanted_ticks, wanted_players, Some(order_by_steamid), prop_states)?;
+   let mut prop_infos = output.prop_controller.prop_infos.clone();
+   prop_infos.sort_by_key(|x| x.prop_name.clone());
+-  real_names.sort();
+
+   let helper = OutputSerdeHelperStruct {
+     prop_infos: prop_infos.clone(),
+diff --git a/src/parser/src/parse_demo.rs b/src/parser/src/parse_demo.rs
+index 1a4c1ed..5599425 100644
+--- a/src/parser/src/parse_demo.rs
++++ b/src/parser/src/parse_demo.rs
+@@ -160,25 +160,29 @@ impl<'a> Parser<'a> {
+     }
+
+     fn second_pass_multi_threaded(&self, outer_bytes: &[u8], first_pass_output: FirstPassOutput) -> Result<DemoOutput, DemoParserError> {
+-        let second_pass_outputs: Vec<Result<SecondPassOutput, DemoParserError>> = first_pass_output
+-            .fullpacket_offsets
+-            .par_iter()
+-            .map(|offset| {
+-                let mut parser = SecondPassParser::new(first_pass_output.clone(), *offset, false, None)?;
+-                parser.start(outer_bytes)?;
+-                Ok(parser.create_output())
+-            })
+-            .collect();
+-        // check for errors
+-        let mut ok = vec![];
+-        for result in second_pass_outputs {
++        let read = |offset: &usize| {
++            let mut parser = SecondPassParser::new(first_pass_output.clone(), *offset, false, None)?;
++            parser.start(outer_bytes)?;
++            let output = parser.create_output();
++            check_rows(&output.df, &output.df_per_player)?;
++            Ok(output)
++        };
++        let ranges: Vec<Result<SecondPassOutput, DemoParserError>> =
++            first_pass_output.fullpacket_offsets.par_iter().map(read).collect();
++        // Keep successful ranges in their original order. A fresh decoder may
++        // repair a transient failure. For persistent errors or multiple bad
++        // snapshots the outer sequential replay still rebuilds all state.
++        let mut ok = Vec::with_capacity(ranges.len());
++        let mut retried = false;
++        for (offset, result) in first_pass_output.fullpacket_offsets.iter().zip(ranges) {
+             match result {
+-                Err(e) => return Err(e),
+-                Ok(r) => {
+-                    check_rows(&r.df, &r.df_per_player)?;
+-                    ok.push(r);
++                Err(e) if !retried && self.parsing_mode == ParsingMode::Normal => {
++                    retried = true;
++                    if std::env::var("CS2_PROF").is_ok() { eprintln!("[prof] retry range {}: {:?}", offset, e); }
++                    ok.push(read(offset)?);
+                 }
+-            };
++                other => ok.push(other?),
++            }
+         }
+         let mut outputs = self.combine_outputs(&mut ok, first_pass_output);
+         check_rows(&outputs.df, &outputs.df_per_player)?;

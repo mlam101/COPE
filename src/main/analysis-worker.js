@@ -124,7 +124,7 @@ function movementPlayers(demo) {
     const { rounds, fires, hurts, deaths } = demo.raw;
     const ids = new Set();
     if (rounds.length) {
-      const starts = demo.tickSource(rounds.map(r => r.freezeEndTick), null);
+      const starts = (demo.startPositions || demo.tickSource)(rounds.map(r => r.freezeEndTick), null);
       for (const players of starts.values()) {
         for (const [id, p] of players) if (p.alive && (p.team === 2 || p.team === 3)) ids.add(id);
       }
@@ -169,7 +169,9 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
   // A recovered player may still be an opponent in a missing duel.
   // Read their samples only. Their saved curve and analysis are reused.
   const scanOrder = [...pending, ...players.filter(id => demo.cache.get(id)?.timeline)];
-  const firstGroupSize = 1 + (scanOrder.length - 1) % groupSize;
+  const background = process.platform === 'win32' && process.arch === 'x64'
+    ? require('./reader-budget').backgroundGroup(end, groupSize) : groupSize;
+  const firstGroupSize = background > groupSize ? 1 : 1 + (scanOrder.length - 1) % groupSize;
   demo.samples = new Map();
   demo.sampleEnd = end;
   try {
@@ -177,7 +179,7 @@ async function prepareSharedMovement(demo, players, pending, decode, checkpoint,
     while (unread.length) {
       const firstGroup = unread.length === scanOrder.length;
       const ordered = cameraFirst(unread, cameraTarget(demo));
-      const size = firstGroup ? firstGroupSize : groupSize;
+      const size = firstGroup ? firstGroupSize : background;
       const group = ordered.slice(0, size);
       unread = ordered.slice(size);
       // Only one bounded group in flight. Yield between background reads
@@ -259,7 +261,11 @@ async function prepareTimelines(demo, loadId, priority) {
         players.every(id => demo.cache.get(id)?.timeline)) {
       saveNow(demo);
       demo.lastCheckpoint = Date.now();
-    } else scheduleSave(demo);
+    } else if (!demo.saveTimer) {
+      // The first player is already durable. Coalesce intermediate writes
+      // until the checkpoint deadline, a demo switch or the final group.
+      scheduleSave(demo, Math.max(1, demo.lastCheckpoint + 10000 - Date.now()));
+    }
     report();
   }
   async function decode(ids, sampleEnd, earlyDetails = false) {
@@ -344,19 +350,27 @@ async function openDemo(file, loadId) {
     return demo;
   }
   const pending = require('../core/shot-engine').readShotsAsync(file);
-  let positions;
-  const prime = (fires, read) => {
-    // At most one bounded native read, alongside the existing shot helper.
-    // withSharedPositions fills any missing ticks restored by shotreport.
+  let shared;
+  const prime = (fires, read, context) => {
     if (!fires.length || fires.length > 10000) return;
-    positions = B.withSharedPositions({fires}, read);
-    positions([], null);
+    shared = require('../core/native-columns').primePositions(fires, read, context);
   };
   const d = await loadDemo(file, undefined, null, pending, workerData?.preview
     ? preview => parentPort.postMessage({loadId, preview}) : null,
     workerData?.prepareTimelines ? prime : null);
   const demo = { file, header: header(d.raw), raw: d.raw, tickSource: d.tickSource, buffer: d.buffer, cache: new Map(), all: null, fromDisk: false };
-  if (positions) demo.sharedTs = (ticks, ids) => ids ? d.tickSource(ticks, ids) : positions(ticks, null);
+  if (shared) {
+    const { positions, lineup, board } = shared;
+    const { duelSamples } = require('../core/native-columns');
+    demo.sharedTs = (ticks, ids) => ids
+      ? duelSamples(d.buffer, demo.header.meta, ticks, ids, d.tickSource)
+      : positions(ticks, null);
+    if (lineup?.length) {
+      demo.startPositions = positions;
+      demo.header.squads = require('./teams').groupTeams(demo.header, lineup);
+    }
+    if (workerData.preview && board?.lastTick === d.raw.meta.lastTick) demo.board = board;
+  }
   saveNow(demo); // remember the header right away, players follow as they are analyzed
   disk?.saveReview(file, d.raw);
   return demo;
@@ -434,7 +448,8 @@ parentPort.on('message', async (msg) => {
       const streaming = workerData?.preview && current.fromDisk && workerData.prepareTimelines;
       const details = streaming ? Array.from(current.cache.values()).filter(a => !a.timeline).map(detailsOf) : savedDetails(current);
       const savedPlayers = streaming ? [...current.cache.keys()] : [];
-      reply({ ok: true, loadId: msg.id, header: current.header, details, savedPlayers, fromDisk: current.fromDisk, ms: Date.now() - t0 });
+      reply({ ok: true, loadId: msg.id, header: current.header, board: current.board, details, savedPlayers, fromDisk: current.fromDisk, ms: Date.now() - t0 });
+      current.board = null;
       if (workerData?.prepareTimelines) {
         next.loadId = msg.id;
         next.importCamera = msg.importCamera;

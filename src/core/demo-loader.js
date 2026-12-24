@@ -36,7 +36,17 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
 function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = null, preview = null, prime = null) {
-  // The goal worker already has a batch of events from this exact buffer.
+  // The goal worker already supplies its own batch. The live dashboard
+  // otherwise used seven separate event scans before showing the roster.
+  if (!events && pending) {
+    try {
+      const batch = dp().parseEvents(buf, ['round_start', 'round_freeze_end', 'round_end',
+        'bomb_planted', 'weapon_fire', 'player_death', 'player_hurt'],
+        ['team_num'], ['total_rounds_played', 'is_warmup_period']);
+      if (batch.some(e => e.event_name === 'round_freeze_end' && e.total_rounds_played != null) &&
+          batch.some(e => e.event_name === 'weapon_fire' && e.user_steamid)) events = batch;
+    } catch { /* Older demos still use the individual event calls. */ }
+  }
   const event = events ? (_, name) => events.filter(e => e.event_name === name) : safeEvent;
   const header = dp().parseHeader(buf) || {};
   const playerInfo = dp().parsePlayerInfo(buf) || [];
@@ -86,7 +96,7 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = nu
   const initialButtons = pending ? buttons(initialEnd) : null;
   // Position queries for all players don't depend on the input property.
   // Leave readiness, timings and duel construction to the annotated events.
-  if (prime) prime(fires, makeTickSource(buf, null));
+  if (prime) prime(fires, makeTickSource(buf, null), { buffer: buf, lastTick: initialEnd, rounds, count: names.size });
 
   // Do not publish provisional shots. The helper can restore shots missing
   // from weapon_fire, changing both the roster and the last tick.
@@ -181,14 +191,14 @@ function velocityBetween(previous, current, tickrate) {
   return Math.hypot(vx, vy, vz) > MAX_PLAUSIBLE_SPEED ? [null, null, null] : [vx, vy, vz];
 }
 
-function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
+function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64, readTicks) {
   const want = new Set(ticks);
   const all = [...new Set(ticks.flatMap((t) => (t > 0 ? [t - 1, t] : [t])))].sort((a, b) => a - b);
   const p = [...new Set([...props.filter((x) => !x.startsWith('velocity_')), 'X', 'Y', 'Z'])];
   const byKey = new Map(), out = [];
   const CHUNK = 20000; // keep each native call's result size bounded
   for (let i = 0; i < all.length; i += CHUNK) {
-    for (const r of dp().parseTicks(buf, p, all.slice(i, i + CHUNK), steamids || null) || []) byKey.set(sid(r.steamid) + '|' + r.tick, r);
+    for (const r of (readTicks || dp().parseTicks)(buf, p, all.slice(i, i + CHUNK), steamids || null) || []) byKey.set(sid(r.steamid) + '|' + r.tick, r);
   }
   for (const r of byKey.values()) {
     if (!want.has(r.tick)) continue;
@@ -200,12 +210,12 @@ function parseWithVelocity(buf, props, ticks, steamids, tickrate = 64) {
   return out.sort((a, b) => a.tick - b.tick);
 }
 
-function makeTickSource(buf, buttonsProp, tickrate = 64) {
+function makeTickSource(buf, buttonsProp, tickrate = 64, readTicks) {
   const dense = buttonsProp ? [...TICK_PROPS, buttonsProp] : TICK_PROPS;
   return function tickSource(ticks, steamids) {
     const out = new Map();
     if (!ticks.length) return out;
-    for (const r of parseWithVelocity(buf, steamids ? dense : POS_PROPS, ticks, steamids, tickrate)) {
+    for (const r of parseWithVelocity(buf, steamids ? dense : POS_PROPS, ticks, steamids, tickrate, readTicks)) {
       const id = sid(r.steamid);
       if (!id) continue;
       let m = out.get(r.tick);
@@ -282,6 +292,6 @@ function speedTimeline(buf, steamid, ...args) {
 }
 
 module.exports = {
-  velocityBetween, loadDemo, makeTickSource, buildRounds, movementColumns, speedTimeline, speedTimelines,
+  normState, velocityBetween, loadDemo, makeTickSource, buildRounds, movementColumns, speedTimeline, speedTimelines,
   timelineRow, TIMELINE_EVERY, TICK_PROPS,
 };

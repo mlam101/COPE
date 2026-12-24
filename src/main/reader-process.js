@@ -43,6 +43,7 @@ class Reader extends EventEmitter {
     const analysis = !!opts.workerData?.selection;
     this.selection = opts.workerData?.selection;
     const child = this.child = require('electron').utilityProcess.fork(__filename, [], {
+      env: require('./reader-budget').readerEnv(path.basename(entry, '.js')),
       serviceName: 'DuelLens ' + path.basename(entry, '.js'),
     });
     this.closed = new Promise(resolve => child.once('exit', code => {

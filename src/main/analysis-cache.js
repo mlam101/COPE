@@ -34,6 +34,8 @@ class AnalysisCache {
     // existing curves after the switch to columnar reads. Future edits get a new key.
     // The optional event batch for goals leaves regular analyses unchanged.
     this.version = ({
+      // 0.4.27 shares snapshots and changes transfer and storage only.
+      '5322ee18c487': '7c2045d682ba', '25346dd2ff91': '7c2045d682ba', '947d51e1688f': '7c2045d682ba',
       // 0.4.25 schedules the input probe earlier, using the same final tick extent.
       '93baf19df314': '7c2045d682ba', '389c4b318daf': '7c2045d682ba', 'a2832431febd': '7c2045d682ba',
       // 0.4.24 overlaps parsing and changes gzip levels, not the saved analysis.
@@ -123,7 +125,7 @@ class AnalysisCache {
     const data = { version: this.version, file: id.abs, size: id.size, mtimeMs: id.mtimeMs, savedAt: Date.now(), ...entry };
     try {
       const tmp = this.fileOf(id.key) + '.tmp';
-      fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: entry.all ? 6 : 1 }));
+      fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: 1 }));
       fs.renameSync(tmp, this.fileOf(id.key));
       this.writeSummary(id.key, batchSummary(data));
       this.updateIndex(id.key, data);
