@@ -50,7 +50,7 @@ function updateReplay(status) {
     replayPhase === 'idle' ? "Launch CS2 in replay mode" : "Connecting to CS2…";
   if (status.error) showStatus(status.error, { error: true });
   else if (replayPhase === 'idle' && ['connected', 'connecting', 'retry'].includes(previous))
-    showStatus("Replay session ended.");
+    { showStatus("Replay session ended."); if (previous==='connected' || previous==='retry') window.FocusPanel?.open(true); }
   else if (previous === 'retry' && connected) showStatus("Reconnected to CS2.");
 }
 api.on('replay:status', updateReplay);
@@ -221,6 +221,7 @@ function onAnalysis(a) {
   $('roster').hidden = $('waiting').hidden = true;
   const firstPlayer=!S.analysis;
   S.analysis = a;
+  window.FocusPanel?.changed();
   setLoadingPlayer(null);
   document.body.classList.add('has-player');
   $('playerPickWrap').hidden = false;
@@ -339,9 +340,9 @@ function renderDuelTable() {
   });
   $('duelTable').querySelector('tbody').innerHTML = rows.map((d) => {
     const o = duelOutcome(d.outcome);
-    const pips = d.shots.slice(0, 12).map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
+    const pips = d.shots.slice(0, 12).map((s) => F.shotOK(s) == null ? '<span title="Unknown speed">?</span>' : F.shotOK(s) ? `<i class="pip ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}"></i>` : `<i class="pip x ${s.hit ? 'hit' : 'miss'}">✕</i>`).join('') + (d.shots.length > 12 ? '<span class="more">+' + (d.shots.length - 12) + '</span>' : '');
     return `<tr data-id="${d.id}" class="${S.selectedDuel === d.id ? 'sel' : ''}">
-      <td class="dim">${integrated ? '<button class="rvNumber ' + o.cls + '" data-duel="' + d.id + '" aria-pressed="' + (selected === d.id) + '">#' + d.id + '</button>' : d.id}</td><td>${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
+      <td class="dim">${integrated ? '<button class="rvNumber ' + o.cls + '" data-duel="' + d.id + '" aria-pressed="' + (selected === d.id) + '">#' + d.id + '</button>' : d.id}</td><td>${integrated ? '<span class="rvWhen"></span>' : ''}${d.round}${d.opening ? ' <span class="op" title="Opening duel of the round">OP</span>' : ''}</td>
       <td class="name">${F.esc(d.enemyName)}</td><td title="${F.esc(F.weapon(d.weapon))}">${F.esc(F.weapon(d.weapon))}</td>
       <td><span class="badge ${o.cls}">${o.icon} ${o.label}</span></td>
       <td class="num"><span class="pips">${pips || '<span class="dim">–</span>'}</span></td>
@@ -357,6 +358,7 @@ function renderDuelTable() {
     else tr.onclick = () => inspectDuel(+tr.dataset.id);
   });
   markSelectedRow(selected);
+  if (integrated) Review.trackDuels(rows);
   if ($('duelGap')) syncDuel();
 }
 
@@ -416,16 +418,16 @@ function duelContent(d, integrated = false) {
       <thead><tr><th>#</th><th>Tick</th><th class="num">Vel</th><th>State</th><th>Hitgroup</th><th class="num">Dmg</th><th class="num" title="How long the player had been at accurate speed when the bullet left the gun">Within speed limit</th><th>Notes</th><th></th></tr></thead>
       <tbody>${d.shots.map((s, i) => `<tr data-shot="${s.tick}">
         <td class="dim">${i + 1}</td><td>${integrated ? `<button class="rvLink" data-shot-seek="${s.tick}">${s.tick}</button>` : s.tick} <span class="dim">+${s.t.toFixed(2)}s</span></td>
-        <td class="num">${F.num(s.speed)} <span class="dim">${s.overLimit == null ? '' : s.overLimit > 0 ? '+' + s.overLimit : s.overLimit}</span></td>
-        <td><span class="state ${s.accurate == null ? '' : s.accurate ? 'acc' : 'mov'}">${s.accurate == null ? "UNKNOWN SPEED" : s.accurate ? '● WITHIN LIMIT' : '✕ ABOVE LIMIT'}</span></td>
+        <td class="num" title="${F.num(s.speed, 2)} / ${F.num(s.limit, 2)} u/s">${F.num(s.speed, 1)} <span class="dim">/ ${F.num(s.limit, 1)}</span></td>
+        <td><span class="state ${F.shotOK(s) == null ? '' : F.shotOK(s) ? 'acc' : 'mov'}">${F.esc(F.verdict(s))}</span></td>
         <td><span class="res ${s.hit ? 'hit' : 'miss'}">${s.hit ? F.esc((s.hitgroups || []).join(', ') || 'hit') : 'miss'}</span>${s.otherHit ? ' <span class="dim" title="also hit another player">+other</span>' : ''}</td>
         <td class="num">${s.damage || ''}</td>
-        <td class="num">${s.accurate && s.accurateForMs != null ? '+' + s.accurateForMs + ' ms' : '<span class="dim">–</span>'}</td>
-        <td class="notes">${[s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
+        <td class="num">${F.stopped(s) != null ? '+' + F.ms(F.stopped(s)) : '<span class="dim">–</span>'}</td>
+        <td class="notes">${[F.esc(F.shotNotes(s)), s.taggedSlowdown && '<span class="note-tag" title="Below the movement limit after an enemy hit">tagged</span>', s.targetEvidence === 'aim' && '<span title="Target inferred from aim direction; visibility is unknown">inferred target</span>', s.lucky && (!s.verdict || s.verdict === 'moving') && '<span class="note-lucky" title="Running shot that still did damage">lucky</span>', s.crouched && 'crouch', s.scoped && 'scoped', s.airborne && 'jumping', s.flashed && 'flashed', s.sprayIndex > 1 && 'spray #' + s.sprayIndex].filter(Boolean).join(' · ')}</td>
         <td><button class="link" data-cs-tick="${s.tick}" title="Jump to this shot">▶</button></td></tr>`).join('') || '<tr><td colspan="9" class="dim">No shots by this player in this duel</td></tr>'}</tbody>
     </table></div>`;
 
-  const legend = `<div class="seq-legend"><div class="legend"><b class="seq-title">Shot sequence</b><span><i class="ring"></i>accurate</span><span><i class="x"></i>moving</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within the movement limit after a hit</span></div></div>`;
+  const legend = `<div class="seq-legend"><div class="legend"><b class="seq-title">Shot sequence</b><span><i class="ring"></i>${d.shots.some(s => s.verdict) ? 'Ready to fire' : 'accurate'}</span><span><i class="x"></i>${d.shots.some(s => s.verdict) ? 'Movement, air or recovery' : 'moving'}</span><span><i class="hit"></i>hit</span><span><i class="miss"></i>miss</span><span><i class="hs"></i>headshot</span><span><i class="tag"></i>within the movement limit after a hit</span></div></div>`;
   return { versus, metrics, shots, legend };
 }
 function selectDuel(id) {
@@ -541,12 +543,7 @@ document.addEventListener('keydown', (e) => {
 
 // ------------------------------------------------------------- bottom row
 function renderBuckets() {
-  const b = S.analysis.summary.speedBuckets;
-  Charts.bars($('speedBuckets'), b.map((q) => ({
-    label: `${Math.round(q.lo * 100)}–${Math.min(100, Math.round(q.hi * 100))}%`, sub: `${q.shots} shots`, value: q.shots ? q.accuracy : null,
-    color: q.hi <= 0.34 ? 'var(--zone-edge)' : 'var(--series-2)',
-    title: `<div class="tt-title">${Math.round(q.lo * 100)}–${Math.min(100, Math.round(q.hi * 100))}% of max speed</div><div class="tt-row"><span>Shots</span><b>${q.shots}</b></div><div class="tt-row"><span>Hits</span><b>${q.hits}</b></div><div class="tt-row"><span>Accuracy</span><b>${F.pct(q.accuracy)}</b></div>`,
-  })), { height: 190, tooltip: tip, label: 'Accuracy by movement speed bucket' });
+  AccuracyWindow.render(S.analysis);
 }
 
 function renderRounds() {
@@ -574,8 +571,9 @@ function renderRounds() {
 
 function renderWeapons() {
   const rows = S.analysis.summary.byWeapon;
-  $('weaponTable').innerHTML = `<thead><tr><th>Weapon</th><th class="num">Shots</th><th class="num">Acc</th><th class="num">HS</th><th class="num">Accurate spd</th><th class="num">Avg spd</th></tr></thead><tbody>` +
-    rows.map((w) => `<tr><td>${F.esc(F.weapon(w.weapon))}</td><td class="num">${w.shots}</td><td class="num">${F.pct(w.accuracy)}</td><td class="num">${w.headshots}</td><td class="num">${F.pct(w.accurateShotPct)}</td><td class="num">${F.num(w.avgSpeed)}</td></tr>`).join('') + '</tbody>';
+  const speed = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
+  $('weaponTable').innerHTML = `<thead><tr><th>Weapon</th><th class="num">Shots</th><th class="num">Acc</th><th class="num">HS</th><th class="num">Accurate spd</th><th class="num">Avg speed at shot (u/s)</th></tr></thead><tbody>` +
+    rows.map((w) => `<tr><td>${F.esc(F.weapon(w.weapon))}</td><td class="num">${w.shots}</td><td class="num">${F.pct(w.accuracy)}</td><td class="num">${w.headshots}</td><td class="num">${F.pct(w.accurateShotPct)}</td><td class="num">${w.avgSpeed == null ? '–' : speed.format(w.avgSpeed)}</td></tr>`).join('') + '</tbody>';
 }
 
 // ------------------------------------------------------------- sync / status pills
@@ -585,7 +583,7 @@ function currentTick() {
   const tickrate = S.analysis?.tickrate || S.header?.meta.tickrate || 64;
   let t = s.anchorTick + ((Date.now() - s.anchorTime) / 1000) * s.rate * tickrate;
   if (s.maxTick != null) t = Math.min(t, s.maxTick);
-  return Math.round(t + (s.offsetTicks || 0));
+  return Math.round(window.Coach?.viewTick(S.analysis,t+(s.offsetTicks||0),s) ?? (t+(s.offsetTicks||0)));
 }
 function followingPlayback() {
   const s = S.sync;

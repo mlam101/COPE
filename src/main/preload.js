@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   reviewPath:(key)=>ipcRenderer.invoke('review:path',key),
   reviewRead:(key,file)=>ipcRenderer.invoke('review:read',key,file),
   reviewCamera:(key,target,tick)=>ipcRenderer.invoke('review:camera',key,target,tick),
+  focusReplay:(key,player,kind,tick)=>ipcRenderer.invoke('demo:focus',key,player,kind,tick),
   reviewSave:(type,data)=>ipcRenderer.invoke('review:save',type,data),
   downloadDemo: url => ipcRenderer.invoke('import:link',url),
   chooseEntry: index => ipcRenderer.invoke('import:choose',index),

@@ -17,6 +17,7 @@
  */
 const W = require('./weapons');
 const Stats = require('./stats');
+const Coach = require('./coach');
 
 const DEFAULTS = {
   aimConeDeg: 12,          // a shot counts as "at" an enemy when crosshair is within this cone
@@ -27,7 +28,7 @@ const DEFAULTS = {
   postPadSec: 0.5,
   counterStrafeLookbackSec: 0.35,
   tradeWindowSec: 3.0,
-  preShotWindowSec: 2.0,   // COPE "avg speed 2s": window before the first shot
+  preShotWindowSec: 2.0,   // DuelLens "avg speed 2s": window before the first shot
   stoppedRatio: 0.1,       // "stopped" = speed <= 10% of the weapon's max speed
   tagWindowSec: 0.25,      // got hit this recently and slowed below the limit => tagging slowdown
   adadMinSpeed: 40,        // lateral speed (u/s) that counts as moving left / right
@@ -124,9 +125,10 @@ function matchShotsToHits(fires, hurts, steamid, opts) {
   const shots = fires
     .filter((f) => f.steamid === steamid && W.isGun(f.weapon))
     .sort((a, b) => a.tick - b.tick)
-    .map((f) => ({ tick: f.tick, weapon: W.weaponKey(f.weapon), fam: W.weaponFamily(f.weapon), hits: [] }));
+    .map((f) => ({ tick: f.tick, weapon: W.weaponKey(f.weapon), measurement: f.measurement, fam: W.weaponFamily(f.weapon), hits: [] }));
   const myHurts = hurts
-    .filter((h) => h.attacker === steamid && W.isGun(h.weapon))
+    .filter((h) => h.attacker === steamid && W.isGun(h.weapon) && h.dmg !== 0 &&
+      (h.attackerTeam == null || h.attackerTeam !== h.victimTeam))
     .sort((a, b) => a.tick - b.tick);
   let lo = 0;
   for (const h of myHurts) {
@@ -135,17 +137,8 @@ function matchShotsToHits(fires, hurts, steamid, opts) {
     let best = null;
     for (let i = lo; i < shots.length && shots[i].tick <= h.tick; i++) {
       const s = shots[i];
-      if (s.fam !== wk) continue;
-      // prefer the earliest shot that hasn't hit anything yet; shotgun pellets
-      // and wallbangs through several players can share a shot.
-      if (!s.hits.length) { best = s; break; }
-      if (W.isShotgun(s.weapon) || s.hits.every((x) => x.victim !== h.victim)) best = best || s;
-    }
-    if (!best) {
-      // walk back to the latest candidate regardless (packet / subtick slop)
-      for (let i = Math.min(shots.length - 1, lo + 8); i >= 0 && shots[i].tick >= h.tick - opts.hitWindowTicks; i--) {
-        if (shots[i].tick <= h.tick && shots[i].fam === wk) { best = shots[i]; break; }
-      }
+      // Use the most recent matching shot, including multiple victims or pellets.
+      if (s.fam === wk) best = s;
     }
     if (best) best.hits.push(h);
   }
@@ -163,6 +156,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   const nameOf = new Map(raw.players.map((p) => [p.steamid, p.name]));
   const me = String(steamid);
   const incoming = raw.hurts.filter(h => h.victim === me && h.attackerTeam !== h.victimTeam);
+  const latency = {prediction:raw.prediction?.[me]};
 
   // --- 1. shots of the player, with hits ------------------------------------
   const myShots = matchShotsToHits(raw.fires, raw.hurts, me, opts);
@@ -179,6 +173,18 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     const frame = atShot.get(s.tick);
     const self = frame && frame.get(me);
     s.state = self || null;
+    const reading = s.measurement;
+    const rawSpeed = reading?.speed ?? speed2d(self);
+    const maxSpeed = reading?.maxSpeed || W.maxSpeedFor(s.weapon, self?.scoped, speeds);
+    const rawLimit = reading?.limit ?? W.accurateSpeed(s.weapon, self?.scoped, speeds);
+    const accurate = reading?.withinLimit ?? (rawSpeed == null ? null : rawSpeed <= rawLimit);
+    // Keep speed-only training metrics independent of the mechanical verdict.
+    s.metrics = {
+      ...reading, withinLimit: accurate, speed: reading?.speed ?? round1(rawSpeed), limit: reading?.limit ?? round1(rawLimit),
+      maxSpeed, accurate, speedRatio: rawSpeed == null ? null : round1(rawSpeed / maxSpeed * 100) / 100,
+      scoped: reading?.scoped ?? !!self?.scoped, airborne: reading?.airborne ?? !!self?.airborne,
+      ...(!reading && { verdictSource: 'local', verdict: null, shotAccurate: accurate }),
+    };
     const enemyHit = s.hits.find((h) => h.victimTeam !== h.attackerTeam);
     let target = enemyHit ? enemyHit.victim : null;
     if (self && frame) {
@@ -324,8 +330,26 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     }
 
     const traceAt = new Map(speedTrace.map(p => [p.tick, p]));
+    for (const shot of shots) {
+      const sample = traceAt.get(shot.tick);
+      if (sample && shot.verdict && shot.speed != null)
+        Object.assign(sample, { speed: shot.speed, limit: shot.limit, air: shot.airborne });
+    }
     const counterStrafe = firstShotMovement(s0, speedTrace, traceAt, t => dense.get(t)?.get(me),
       incoming, Math.round(opts.counterStrafeLookbackSec * tr), tr);
+    let deathView = null;
+    if (deathC && W.isGun(deathC.ev.weapon)) {
+      const fire = enemyShots.findLast(f=>f.steamid===enemy && f.tick<=deathC.tick &&
+        f.tick>=deathC.tick-1 && W.weaponFamily(f.weapon)===W.weaponFamily(deathC.ev.weapon));
+      const lead = fire && Coach.lead(latency,fire.tick);
+      if (lead && fire.measurement?.speed!=null) {
+        const seen = fire.tick-lead;
+        const a = speed2d(dense.get(Math.floor(seen))?.get(enemy));
+        const b = speed2d(dense.get(Math.ceil(seen))?.get(enemy));
+        if (a!=null && b!=null) deathView={tick:fire.tick,leadMs:round1(lead*1000/tr),
+          fired:fire.measurement.speed,seen:round1(a+(b-a)*(seen-Math.floor(seen)))};
+      }
+    }
     const enemyHitTicks = enemyHits.map((c) => c.tick);
     for (const s of shots) {
       // how long the player had been continuously at accurate speed when the bullet left the gun ("+42 ms")
@@ -347,7 +371,7 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     if (s0) {
       const w2 = speedTrace.filter((p) => p.speed != null && p.tick >= s0.tick - opts.preShotWindowSec * tr && p.tick < s0.tick);
       avgSpeed2s = w2.length ? round1(mean(w2.map((p) => p.speed))) : null;
-      firstShotStopped = s0.speed == null ? null : s0.speed <= W.maxSpeedFor(s0.weapon, s0.scoped, speeds) * opts.stoppedRatio;
+      firstShotStopped = s0.speed == null ? null : s0.speed <= s0.maxSpeed * opts.stoppedRatio;
       stillBeforeShotMs = s0.speed == null ? null : s0.accurate ? s0.accurateForMs : 0;
     }
     // AD-AD: lateral direction reversals while engaging (from 1 s before first contact to the end)
@@ -408,22 +432,18 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
       inaccurateShots: shots.filter((x) => x.accurate === false).length,
       copeWeapon: s0 ? W.isCopeWeapon(s0.weapon) : false,
       killWindowShots: killC ? shots.filter((x) => x.tick >= killC.tick - 2 * tr).length : null,
-      speedTrace, meTrail, enTrail,
+      speedTrace, meTrail, enTrail, deathView,
     };
   }
 
   function shotRecord(s, d) {
     const st = s.state || {};
-    const speed = round1(speed2d(st));
-    const limit = round1(W.accurateSpeed(s.weapon, st.scoped, speeds));
     const enemyHits = s.hits.filter((h) => h.victim === d.enemy);
     return {
       tick: s.tick,
       t: round1((s.tick - d.firstTick) / tr * 1000) / 1000,
       weapon: s.weapon,
-      speed, limit, accurate: speed == null ? null : speed <= limit,
-      speedRatio: speed == null ? null : round1(speed / W.maxSpeedFor(s.weapon, st.scoped, speeds) * 100) / 100,
-      crouched: (st.duck || 0) > 0.5, scoped: !!st.scoped, airborne: !!st.airborne,
+      ...s.metrics, crouched: (st.duck || 0) > 0.5,
       flashed: (st.flash || 0) > 0,
       sprayIndex: st.shotsFired ?? null,
       hit: enemyHits.length > 0,
@@ -438,19 +458,19 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   }
 
   const summary = summarize(out, myShots);
-  // COPE table columns: all guns, and the video's rule (rifles + Deagle only)
+  // DuelLens table columns: all guns, and the video's rule (rifles + Deagle only)
   summary.counters = { all: Stats.countersFromDuels(out, 'all', tr), cope: Stats.countersFromDuels(out, 'cope', tr) };
   summary.cope = { all: Stats.rates(summary.counters.all), cope: Stats.rates(summary.counters.cope) };
   return {
     player: { steamid: me, name: nameOf.get(me) || me },
+    prediction: raw.prediction?.[me] || null,
     tickrate: tr,
     hasButtons: !!raw.meta.hasButtons,
     summary,
     duels: out,
     // every gun shot of the match, in or out of a duel (the overlay graph marks them all)
     fireMarks: myShots.map((s) => ({
-      tick: s.tick, weapon: s.weapon, speed: round1(speed2d(s.state)),
-      limit: round1(W.accurateSpeed(s.weapon, s.state?.scoped, speeds)),
+      tick: s.tick, weapon: s.weapon, ...s.metrics,
       hit: s.hits.length > 0, headshot: s.hits.some((h) => isHead(h.hitgroup)),
     })),
     // every enemy bullet that hit the player (the overlay graph shows the tagging slowdown after each)

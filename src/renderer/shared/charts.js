@@ -14,14 +14,14 @@
   function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v || 1))); for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p; return 10 * p; }
 
   /**
-   * Shot mark, COPE encoding: shape = movement state (● accurate, ✕ moving),
+   * Shot mark, DuelLens encoding: shape = movement state (● accurate, ✕ moving),
    * colour = outcome (blue = hit, light grey = miss), outer ring = headshot.
    */
   function shotMark(g, x, y, s, r = 5) {
     const col = s.hit ? C.hit : C.miss;
     el('circle', { cx: x, cy: y, r: r + 2.5, fill: 'var(--surface)' }, g); // surface halo
-    if (s.accurate == null) el('text', { x, y: y + r, 'text-anchor': 'middle', fill: col }, g).textContent = '?';
-    else if (s.accurate) el('circle', { cx: x, cy: y, r, fill: col }, g);
+    if (window.F.shotOK(s) == null) el('text', { x, y: y + r, 'text-anchor': 'middle', fill: col }, g).textContent = '?';
+    else if (window.F.shotOK(s)) el('circle', { cx: x, cy: y, r, fill: col }, g);
     else {
       const k = r * 0.95;
       el('path', { d: `M${x - k},${y - k}L${x + k},${y + k}M${x + k},${y - k}L${x - k},${y + k}`, stroke: col, 'stroke-width': 2.6, 'stroke-linecap': 'round' }, g);
@@ -31,7 +31,7 @@
   }
 
   /**
-   * COPE "firing sequence": one mark per shot with its tick. With opts.x (the speed chart's
+   * DuelLens "firing sequence": one mark per shot with its tick. With opts.x (the speed chart's
    * x scale) each mark sits under its own moment on the chart; otherwise shots are spaced evenly.
    */
   function firingSequence(container, shots, opts = {}) {
@@ -67,9 +67,10 @@
   function shotTip(s) {
     const F = window.F;
     return `<div class="tt-title">Tick ${s.tick} · ${s.hit ? (s.headshot ? 'Headshot' : 'Hit') : 'Miss'}</div>
-      <div class="tt-row"><span>State</span><b>${s.accurate == null ? 'Unknown speed' : s.accurate ? 'Within speed limit' : 'Above speed limit'}</b></div>
+      <div class="tt-row"><span>State</span><b>${F.esc(F.verdict(s))}</b></div>
+      ${F.shotNotes(s) ? `<div class="tt-row">${F.esc(F.shotNotes(s))}</div>` : ''}
       <div class="tt-row"><span>Speed</span><b>${s.speed == null ? 'Unknown' : Math.round(s.speed) + ' u/s'}</b></div>
-      ${s.accurateForMs != null ? `<div class="tt-row"><span>Accurate for</span><b>+${s.accurateForMs} ms</b></div>` : ''}
+      ${F.stopped(s) != null ? `<div class="tt-row"><span>Within speed limit</span><b>+${F.ms(F.stopped(s))}</b></div>` : ''}
       ${s.hit ? `<div class="tt-row"><span>Damage</span><b>${s.damage} · ${F.esc(s.hitgroups.join(', '))}</b></div>` : ''}
       ${s.taggedSlowdown ? '<div class="tt-row"><span>Note</span><b>within the movement limit after a hit</b></div>' : ''}
       ${s.lucky ? '<div class="tt-row"><span>Note</span><b>running shot that hit (lucky)</b></div>' : ''}`;
@@ -133,8 +134,8 @@
     for (const s of opts.shots || []) {
       if (s.speed == null) continue;
       shotMark(sg, x(s.tick), y(s.speed), s, 5);
-      if (x(s.tick) - lastLabelX > 22) { // COPE-style value labels, thinned when shots are dense
-        el('text', { x: x(s.tick), y: y(s.speed) - 10, 'text-anchor': 'middle', class: 'value-label ' + (s.accurate ? 'v-acc' : 'v-mov') }, sg).textContent = Math.round(s.speed);
+      if (x(s.tick) - lastLabelX > 22) { // DuelLens-style value labels, thinned when shots are dense
+        el('text', { x: x(s.tick), y: y(s.speed) - 10, 'text-anchor': 'middle', class: 'value-label ' + (window.F.shotOK(s) ? 'v-acc' : 'v-mov') }, sg).textContent = Math.round(s.speed);
         lastLabelX = x(s.tick);
       }
     }

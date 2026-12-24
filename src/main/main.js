@@ -15,6 +15,13 @@ const { ForegroundWatcher, overlayShouldShow, shortcutContext, isCs2 } = require
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
 const isWindows = process.platform === 'win32';
+app.setName('DuelLens');
+const windowIcon = isWindows ? taskbar.icon : path.join(__dirname, '../brand/DuelLens.png');
+// Keep the parser DLL loaded for the lifetime of the process. A cached demo
+// may only need a short-lived review worker. When it exits, Windows could
+// otherwise unload the DLL while its native thread pool is still alive.
+// Actual parsing stays on the workers.
+if (isWindows && process.arch === 'x64') require('../native/demoparser2.win32-x64-msvc.node');
 if (isWindows) app.setAppUserModelId(taskbar.appId);
 // Renaming the executable must not strand existing settings and demo caches.
 if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
@@ -132,7 +139,7 @@ let importing = false, batchCount = 0, installAtExit;
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
 let overlayEdit = false, restoringBookmark = false, watchingDuel = false;
-const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
+const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, gsiSequence: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
 const rateLabel = new PlaybackRateLabel();
@@ -140,6 +147,9 @@ const radar = new (require('./radar-service').RadarService)();
 let gsi = null, netcon = null, fgWatch = null;
 let replay = null, replayLaunch = false, currentFile = null;
 const { ReplayCamera } = require('./replay-camera');
+const Coach = require('../core/coach');
+const { FocusReplay } = require('./focus-replay');
+let focus, focusOwner;
 function aimAtPlayer(name) {
   if (!netcon.spectate(name)) return false;
   netcon.send('spec_mode 1');
@@ -296,6 +306,7 @@ async function loadDemo(file, { restoring = false } = {}) {
 }
 
 function onLoaded(header, fromDisk, details) {
+  focus?.cancel();
   replayCamera.cancel();
   state.playerLocked = false;
   Atomics.add(selection, 0, 1);
@@ -337,7 +348,7 @@ async function startCameraPreparation(loadId, file) {
 
 function followCamera() {
   const sid = cameraPlayer();
-  if (replayLaunch || replayCamera.pending || restoringBookmark || watchingDuel || choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (focus?.active || replayLaunch || replayCamera.pending || restoringBookmark || watchingDuel || choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
   selectPlayer(sid, true);
 }
@@ -441,6 +452,8 @@ async function selectPlayer(steamid, fromCamera = false) {
 function syncPayload() {
   const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
+    trueView:!!replay?.session?.trueView,
+    focus:focus?.active ? {phase:focus.active.phase,...focus.active.clip} : null,
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     playerLocked: !!state.playerLocked, aiming: !!replayCamera.pending,
@@ -462,6 +475,7 @@ function pushSync() {
 }
 
 function onGsi(data, at) {
+  state.gsiSequence++;
   state.gsiSeen = at;
   state.gameMenu = !data.map && data.player?.activity === 'menu';
   state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
@@ -478,6 +492,7 @@ function onGsi(data, at) {
 }
 
 function jumpTo(tick, { preRoll = true, pauseAtTarget = false } = {}) {
+  focus?.cancel();
   const t = Math.max(0, tick - (preRoll ? settings.preRollSec * clock.tr : 0));
   return playback ? playback.seek(Math.round(t), { pauseAtTarget }) : { ok: false, tick: null };
 }
@@ -521,8 +536,8 @@ function setDashboardMenu() {
 }
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 960, minHeight: 600, backgroundColor: '#0b0e14', title: 'COPE', autoHideMenuBar: true,
-    icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
+    width: 1500, height: 940, minWidth: 960, minHeight: 600, backgroundColor: '#0b0e14', title: 'DuelLens', autoHideMenuBar: true,
+    icon: windowIcon, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   if (isWindows) {
@@ -551,6 +566,7 @@ function createDashboard() {
 function createOverlay() {
   const { bounds } = screen.getPrimaryDisplay();
   overlay = new BrowserWindow({
+    icon: windowIcon, title: 'DuelLens overlay',
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
     skipTaskbar: true, focusable: false, alwaysOnTop: true, show: false, backgroundColor: '#00000000',
@@ -648,6 +664,7 @@ ipcMain.handle('player:lock', (_e, id, locked) => {
   return true;
 });
 ipcMain.handle('player:select', (_e, steamid) => {
+  focus?.cancel();
   const player = state.header?.players.find(p => p.steamid === String(steamid));
   if (!player) return { ok:false, error:'Unknown player' };
   if (replayCamera.pending || (netcon?.connected && playback?.previous && !playback.pending))
@@ -759,14 +776,14 @@ ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
 ipcMain.handle('replay:start', async event => {
   if (!replay || event.sender !== dashboard?.webContents || event.senderFrame !== dashboard.webContents.mainFrame)
-    return { ok: false, error: "Launch is available in COPE on Windows." };
+    return { ok: false, error: "Launch is available in DuelLens on Windows." };
   if (importing || replayLaunch || restoringBookmark || watchingDuel || playback.pending)
     return { ok: false, error: "Wait for the current operation to finish." };
   replayLaunch = true;
   try {
     const file = currentFile;
     const header = state.header;
-    const result = await replay.start(file);
+    const result = await replay.start(file, settings.trueView===true);
     if (!result.ok) return result;
     if (file !== currentFile || state.header !== header) return { ok: false, error: "The demo changed." };
     let alreadyPlaying = false;
@@ -786,7 +803,7 @@ ipcMain.handle('replay:start', async event => {
   } finally { replayLaunch = false; }
 });
 // Bookmarks keep CS2's recording name as well as the local analysis path:
-// the game and COPE can open copies in different directories.
+// the game and DuelLens can open copies in different directories.
 const bookmarks = () => session.bookmarks || [];
 ipcMain.handle('bookmarks:list', () => bookmarks());
 function writeBookmarks(list) {
@@ -897,7 +914,50 @@ async function watchDuel(player, id, tick, options) {
     pushSync();
   }
 }
+ipcMain.handle('demo:focus', async (_e,key,id,kind,tick) => {
+  const a=state.analysis, header=state.header;
+  if (!header || !a || header.resumeKey!==key || state.selected!==id || a.player.steamid!==id) return false;
+  const active=focus?.active;
+  if (kind==='cancel') {focus?.cancel();pushSync();return true;}
+  const back=kind==='back';
+  const clip=back ? active?.clip : Coach.clip(a,kind,tick,header.rounds,header.meta.lastTick);
+  if (!clip || (back && !clip.pov) || !netcon?.connected || !playback?.previous ||
+      watchingDuel || restoringBookmark || playback.pending || replayLaunch || state.loading) return false;
+  const owner=focusOwner={};
+  const live=()=>focusOwner===owner && state.header===header && state.analysis===a &&
+    state.selected===id && netcon.connected && !restoringBookmark && !state.loading;
+  focus?.cancel();
+  const runner=focus=new FocusReplay({
+    valid:live, wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+    async seek(t) {
+      // The first console query after a map switch can be empty, just like
+      // a poll during the seek. Never retry a mismatched recording.
+      let position=await netcon.readDemoPosition();
+      if (!position && live() && runner.active) position=await netcon.readDemoPosition();
+      if (!readPosition(position,currentFile) || !live() || !runner.active) return false;
+      // When entering a clip from normal playback CS2 can advance past an
+      // exact first readback. Stop before seeking, just as on the way back.
+      if (runner.active.phase==='seek' && !netcon.pause()) return false;
+      const result=await playback.seek(t,{pauseAtTarget:true});
+      return result.ok && result.tick===t;
+    },
+    aim(target) {
+      const player=header.players.find(p=>p.steamid===target);
+      return !!player && aimAtPlayer(player.name);
+    },
+    atPause:t=>!playback.pending && playback.previous?.tick===t && clock.rate===0,
+    camera:()=>({sequence:state.gsiSequence,
+      player:state.cameraMap===header.meta.map && Date.now()-state.gsiSeen<3000 ? state.spectating : null}),
+    resume:()=>netcon.resume(), pause:()=>netcon.pause(),
+    tick:()=>playback.previous && clock.tick(Date.now())-clock.offsetTicks,
+  });
+  replayCamera.cancel();
+  const success=await runner.run(clip,back);
+  pushSync();
+  return success;
+});
 ipcMain.handle('demo:cmd', (_e, cmd) => {
+  focus?.cancel();
   if (!netcon) return false;
   switch (cmd && cmd.type) {
     case 'pause': return netcon.pause();
@@ -988,9 +1048,21 @@ app.whenReady().then(() => {
   updateShortcuts();
   gsi = new GsiServer({ port: settings.gsiPort, token: settings.gsiToken }).start();
   gsi.on('state', onGsi);
-  gsi.on('error', e => broadcast('status', { error: "Sync unavailable. Check that COPE isn’t already open.", detail: e.message }));
+  gsi.on('error', e => broadcast('status', { error: "Sync unavailable. Check that DuelLens isn’t already open.", detail: e.message }));
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
+  netcon.on('line', line => {
+    if (!replay?.session || !state.header ||
+        !/^Disconnected from server: NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE\b/.test(line)) return;
+    // CS2 can briefly report tick zero before it rejects the recording.
+    // Keep the local analysis and avoid a misleading camera timeout.
+    replayCamera.cancel();
+    focus?.cancel();
+    playback.reset();
+    pushSync();
+    broadcast('status', { error: Messages.text(
+      'CS2 cannot play this demo version. Use Shot review → 2D.', settings.language) });
+  });
   let reconnect = Promise.resolve(false);
   netcon.on('status', (on) => {
     state.netcon = on;

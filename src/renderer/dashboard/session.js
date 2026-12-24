@@ -1,6 +1,6 @@
 'use strict';
 /* global window, document, localStorage, requestAnimationFrame, MutationObserver, api, S, V, $, showTab, renderAll, renderBatch, renderBatchFiles, renderDuelTable, renderLab, renderKpis */
-// Puts the dashboard back where it was when the app was closed: tab, COPE rules,
+// Puts the dashboard back where it was when the app was closed: tab, DuelLens rules,
 // sorts, searches, filters, speed-chart picks, spread lab, the chosen duel and
 // every scroll position. Saved to localStorage as things change.
 // The open demo + player and the Many demos results are restored by main

@@ -46,7 +46,7 @@ class Netcon extends EventEmitter {
       try {
         const password = await this.authorize(s.localPort);
         if (!password || s !== this.sock || this.stopped || s.destroyed) return s.destroy();
-        challenge = 'cope_ready_' + randomBytes(16).toString('hex');
+        challenge = 'duellens_ready_' + randomBytes(16).toString('hex');
         s.write('PASS ' + password + '\necho ' + challenge + '\n');
       } catch { s.destroy(); }
     });
@@ -86,7 +86,7 @@ class Netcon extends EventEmitter {
   }
   readDemoPosition() {
     if (!this.connected) return Promise.resolve('');
-    const marker = 'cope_position_' + (++this.queryId);
+    const marker = 'duellens_position_' + (++this.queryId);
     return new Promise((resolve) => {
       let capturing = false, position = '';
       const finish = (text) => {

@@ -25,7 +25,7 @@
       content.append(button);
     }
     if (step === 0) {
-      title("Select Alex", "Explore COPE without a file or game. Choose the player to follow.");
+      title("Select Alex", "Explore DuelLens without a file or game. Choose the player to follow.");
       for (const name of ['Alex','Nova','Rio','Lyra']) option(name,b=>{
         if (name==='Alex') { step++; show(); } else b.textContent = name + t(" · Try Alex");
       });

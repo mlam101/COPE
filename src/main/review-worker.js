@@ -253,7 +253,11 @@ if (parentPort && require.main === module) {
     const saved = cacheDir && cache.read(cacheDir, key);
     if (saved?.smokeShots) parentPort.postMessage(saved);
     else {
-      const match = read(file, player);
+      // Only a full team map can reuse events without the player's tick source.
+      const raw = !player && workerData.analysisDir &&
+        new (require('./analysis-cache').AnalysisCache)(workerData.analysisDir).readReview(file);
+      const loaded = raw ? { raw, buffer: require('node:fs').readFileSync(file) } : undefined;
+      const match = read(file, player, loaded);
       if (cacheDir) cache.save(cacheDir, key, match);
       parentPort.postMessage(match);
     }

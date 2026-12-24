@@ -7,7 +7,7 @@ const { parentPort, workerData, Worker } = require('worker_threads');
 const { once } = require('node:events');
 const path = require('path');
 const fs = require('fs');
-const { loadDemo, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
+const { loadDemo, makeTickSource, speedTimeline, TIMELINE_EVERY } = require('../core/demo-loader');
 const { movementReader, movementPlan, sampledSource } = require('../core/movement-samples');
 const { analyzePlayer } = require('../core/analyze');
 const B = require('../core/batch');
@@ -55,7 +55,14 @@ function scheduleSave(demo, delay = 400) {
 function saveNow(demo) {
   if (!disk) return;
   clearTimeout(demo.saveTimer); demo.saveTimer = null;
-  disk.write(demo.file, { header: demo.header, players: Object.fromEntries(demo.cache), all: demo.all || null });
+  const entry = { header: demo.header, players: Object.fromEntries(demo.cache), all: demo.all || null };
+  // Keep the expensive event/shot pass in the same atomic checkpoint as the
+  // curves. Drop it once all duel details exist. Never persist the demo buffer.
+  if (demo.raw && !demo.all && !demo.header.movementRoster?.every(id => demo.cache.has(id))) {
+    const { fires, hurts, deaths, prediction } = demo.raw;
+    entry.events = { fires, hurts, deaths, prediction };
+  }
+  disk.write(demo.file, entry);
 }
 
 function playerAnalysis(demo, steamid, options) {
@@ -308,15 +315,25 @@ async function prepareTimelines(demo, loadId, priority) {
     if (current === demo && !signal.aborted) report();
   }
 }
-function openDemo(file) {
+async function openDemo(file) {
   if (current && current.saveTimer) saveNow(current);
   const saved = disk && disk.read(file);
   if (saved && saved.header) {
-    return { file, header: saved.header, raw: null, cache: new Map(Object.entries(saved.players || {})), all: saved.all || null, fromDisk: true };
+    const demo = { file, header: saved.header, raw: null, cache: new Map(Object.entries(saved.players || {})), all: saved.all || null, fromDisk: true };
+    const events = saved.events;
+    if (events && [events.fires, events.hurts, events.deaths].every(Array.isArray)) {
+      const { meta, players, rounds } = demo.header;
+      demo.raw = { meta, players, rounds, fires: events.fires, hurts: events.hurts,
+        deaths: events.deaths, prediction: events.prediction };
+      demo.tickSource = makeTickSource(file, meta.buttonsProp, meta.tickrate || 64);
+    }
+    return demo;
   }
-  const d = loadDemo(file);
+  const pending = require('../core/shot-engine').readShotsAsync(file);
+  const d = await loadDemo(file, undefined, null, pending);
   const demo = { file, header: header(d.raw), raw: d.raw, tickSource: d.tickSource, buffer: d.buffer, cache: new Map(), all: null, fromDisk: false };
   saveNow(demo); // remember the header right away, players follow as they are analyzed
+  disk?.saveReview(file, d.raw);
   return demo;
 }
 
@@ -371,12 +388,19 @@ async function readBatchDemo(file, report) {
   return { ...result.summary, cached: result.cached };
 }
 
+// Keep requests in arrival order while a cold load awaits its helper.
+// A failed load must not block later loads or replace the active recording.
+let opening;
 parentPort.on('message', async (msg) => {
+  while (opening) await opening;
   const reply = (data) => parentPort.postMessage({ id: msg.id, ...data });
   try {
     if (msg.type === 'load') {
       const t0 = Date.now();
-      const next = openDemo(msg.file);
+      const request = openDemo(msg.file);
+      opening = request.then(() => {}, () => {});
+      let next;
+      try { next = await request; } finally { opening = null; }
       next.header.squads ??= require('./teams').readTeams(next);
       stopPreparation(current);
       current = next;

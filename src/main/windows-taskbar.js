@@ -2,7 +2,7 @@
 const path = require('node:path');
 
 const appId = 'dev.duellens.app';
-const icon = path.join(__dirname, 'cope.ico');
+const icon = path.join(__dirname, '../brand/DuelLens.ico');
 
 function details({ packaged, executable, appPath, portableFile }) {
   // The portable EXE extracts a temporary copy. Pin the original launcher.
@@ -10,7 +10,7 @@ function details({ packaged, executable, appPath, portableFile }) {
   return {
     appId,
     appIconPath: packaged ? launcher : icon,
-    relaunchDisplayName: 'COPE',
+    relaunchDisplayName: 'DuelLens',
     relaunchCommand: packaged ? `"${launcher}"` : `"${launcher}" "${appPath}"`,
   };
 }

@@ -283,6 +283,9 @@
     max-width: 360px;
   }
 }
+@media screen {
+  #rvPrint .report-logo { display: none; }
+}
 @media print {
   @page {
     size: A4;
@@ -2144,7 +2147,12 @@ tr[data-preview] .rvLink {
 .rvStrip em { color:#ff9482; font-style:normal; font-size:15px; font-weight:800; }
 .rvStrip > span small { margin-top:2px; }
 .rvRounds .rvRound { padding:3px 6px 2px; }
-.rvDuelTabs { flex:none; padding:0; background:none; border:none; border-bottom:1px solid var(--line); border-radius:0; }
+.rvDuelTabs {
+  position:sticky; top:0; z-index:5; flex:none; padding:0;
+  background:var(--bg); box-shadow:0 -4px var(--bg);
+  border:none; border-bottom:1px solid var(--line); border-radius:0;
+}
+.rvPanel main:has(> .rvDuelTabs) { scroll-padding-top:42px; }
 .rvDuelTabs button { padding:6px; border-radius:0; border-bottom:2px solid transparent; }
 .rvDuelTabs button[aria-pressed=true] { color:var(--ink); background:transparent; border-color:var(--accent); }
 #tab-review .rvWorkspace main:has(.rvSummary) { padding-top:4px; }

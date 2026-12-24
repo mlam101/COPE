@@ -4,6 +4,7 @@ window.ReviewBoard = (() => {
   const { sample } = ReviewMetrics,
     G = RadarGeometry;
   const colors = ['', '#FFF', '#ffb54d', '#60c8ff'];
+  const logo = document.querySelector('.topbar .brand');
   function create(canvas, m, map, translate) {
     // When the local game has no overview, keep a single uniform world scale.
     if (!map) {
@@ -395,7 +396,17 @@ window.ReviewBoard = (() => {
         }
         for (const v of MarkEditor.corners(selected)) circle(...v, 10, selected.color, true);
       }
-      label('COPE    /    ' + m.meta.map.replace('de_', '').toUpperCase(), 143, 994, '#ffcb71', 21);
+      const mapName = m.meta.map.replace('de_', '').toUpperCase();
+      if (logo?.naturalWidth) {
+        c.save();
+        c.fillStyle = '#0b0e14e6';
+        c.fillRect(12, 961, 206, 50);
+        c.drawImage(logo, 25, 973, 180, 26);
+        c.restore();
+        label(mapName, 295, 994, '#ffcb71', 21);
+      } else {
+        label('DuelLens    /    ' + mapName, 160, 994, '#ffcb71', 21);
+      }
       if (!points) label('R' + round.n + '    +' + ((tick - round.start) / m.tr).toFixed(1) + ' s', 907, 994);
       return hits;
     }

@@ -80,13 +80,19 @@ test('real demo: key data, plausible speeds, duels', { skip: !file && 'set COPE_
   if (d.raw.meta.hasButtons) assert.ok(tl.some((r) => r[9] != null && r[9] !== '0'), 'timeline carries key presses');
 });
 
-test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set COPE_TEST_DEMO to run' }, async () => {
+test('real demo: analysis is saved and reused by the next session', { skip: !file && 'set COPE_TEST_DEMO to run' }, async t => {
   const { Worker } = require('worker_threads');
   const fs = require('fs'), os = require('os'), path = require('path');
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duellens-session-'));
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'DuelLens-session-'));
+  const workers = [];
+  t.after(async () => {
+    await Promise.all(workers.map(w => w.terminate()));
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  });
   const session = () => {
     const selection = new Int32Array(new SharedArrayBuffer(4));
     const w = new Worker(path.join(__dirname, '../src/main/analysis-worker.js'), { workerData: { cacheDir, selection } });
+    workers.push(w);
     let id = 0; const pending = new Map(); const progress = [];
     w.on('message', (m) => { if (m.progress) return progress.push(m.progress.text); const p = pending.get(m.id); pending.delete(m.id); m.ok ? p.resolve(m) : p.reject(new Error(m.error)); });
     const ask = (msg) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); w.postMessage({ ...msg, id: i }); });
@@ -158,8 +164,10 @@ test('opening a demo prepares its movement curves and resumes a partial cache', 
     worker.postMessage({ id: next, type, file });
     return result;
   }
-  let reopen, durableAtInterruption;
+  let reopen, durableAtInterruption, resumedAt;
+  let reparsed = false;
   worker.on('message', msg => {
+    if (reopen && msg.progress?.text?.startsWith('Parsing ')) reparsed = true;
     if (msg.preparation) {
       const p = msg.preparation;
       const list = updates.get(p.loadId) || [];
@@ -168,6 +176,12 @@ test('opening a demo prepares its movement curves and resumes a partial cache', 
       if (!reopen && p.ready > 0 && p.ready < p.total) {
         const snapshot = new AnalysisCache(cacheDir).read(file);
         durableAtInterruption = Object.values(snapshot?.players ?? {}).filter(a => a.timeline).length;
+        assert.ok(snapshot.events?.fires.length, 'partial cache includes the shot pass');
+        if (snapshot.header.meta.shotEngine?.status === 'ready') {
+          const events = new AnalysisCache(cacheDir).readReview(file);
+          assert.deepEqual(events.fires, snapshot.events.fires);
+        }
+        resumedAt = Date.now();
         reopen = ask('load');
       }
       return;
@@ -192,11 +206,14 @@ test('opening a demo prepares its movement curves and resumes a partial cache', 
   assert.equal(resumed.fromDisk, true);
   await waitFor(() => updates.get(resumed.loadId)?.some(p => p.error || p.failed || p.total > 0 && p.ready === p.total));
   const history = updates.get(resumed.loadId);
+  console.log(`# interrupted import: ${history.at(-1).ready} curves after ${Date.now()-resumedAt} ms including reopen`);
+  assert.equal(reparsed, false, 'resume must reuse the event pass');
   assert.ok(history[0].ready > 0, 'completed players survived the switch');
   assert.equal(history.at(-1).failed, 0);
   assert.equal(history.at(-1).ready, history.at(-1).total);
   await ask('flush');
   const saved = new AnalysisCache(cacheDir).read(file);
+  assert.equal(saved.events, undefined, 'completed cache drops the temporary events');
   assert.equal(saved.header.movementRoster.length, history.at(-1).total);
   for (const sid of saved.header.movementRoster) assert.ok(Array.isArray(saved.players[sid].timeline));
   const hot = await ask('load');

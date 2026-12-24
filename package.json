@@ -1,7 +1,7 @@
 {
   "name": "duellens",
-  "version": "0.4.15",
-  "description": "CS2 demo duel analyzer with an in-game overlay: movement speed, shots, hits, accuracy and kills for every duel of a selected player.",
+  "version": "0.4.24",
+  "description": "DuelLens — CS2 demo analysis and in-game overlay",
   "main": "src/main/main.js",
   "license": "MIT",
   "scripts": {
@@ -9,7 +9,8 @@
     "test": "node --test test/*.test.js",
     "analyze": "node scripts/analyze-cli.js",
     "preview": "node scripts/preview.js",
-    "predist": "node scripts/prepare-archive.cjs",
+    "build:engine": "node scripts/build-engine.cjs",
+    "predist": "node scripts/prepare-archive.cjs && npm run build:engine",
     "dist": "electron-builder --win nsis portable --x64 --publish never",
     "smoke": "node scripts/smoke-electron.js"
   },
@@ -23,22 +24,25 @@
   },
   "build": {
     "appId": "dev.duellens.app",
-    "productName": "COPE",
+    "productName": "DuelLens",
     "publish": null,
     "updateManifest": false,
     "nsis": {
-      "artifactName": "COPE-Installation-${version}-x64.exe",
+      "artifactName": "DuelLens-Installation-${version}-x64.exe",
+      "installerIcon": "src/brand/DuelLens.ico",
+      "uninstallerIcon": "src/brand/DuelLens.ico",
+      "installerHeaderIcon": "src/brand/DuelLens.ico",
       "oneClick": true,
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "COPE"
+      "shortcutName": "DuelLens"
     },
     "portable": {
-      "artifactName": "COPE-Portable-${version}-x64.exe"
+      "artifactName": "DuelLens-Portable-${version}-x64.exe"
     },
     "win": {
-      "icon": "src/main/cope.ico"
+      "icon": "src/brand/DuelLens.ico"
     },
     "asar": {
       "unpack": [
@@ -48,6 +52,11 @@
     },
     "fileOptions": {
       "extraResources": [
+        {
+          "from": "vendor/shotreport",
+          "to": "shotreport",
+          "filter": ["bin/duellens-shots.exe", "LICENSE", "THIRD-PARTY-NOTICES.md", "README.md"]
+        },
         {
           "from": "vendor/7zip",
           "to": "7zip",

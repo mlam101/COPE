@@ -47,7 +47,7 @@ if ($Action -eq 'AltTab') {
   if ($game.Id -ne $TargetPid) { throw 'Expected CS2' }
   Add-Type -AssemblyName System.Windows.Forms
   $form=New-Object System.Windows.Forms.Form
-  $form.Text='COPE Alt+Tab test'
+  $form.Text='DuelLens Alt+Tab test'
   $box=New-Object System.Windows.Forms.TextBox
   $box.Text='alpha beta gamma'
   $box.Dock='Fill'

@@ -1,9 +1,9 @@
 'use strict';
 /* global window, document, F, Charts, renderLab, Stats, api, S, $, tip */
-// The COPE views: tabs, all-players table, many-demo groups, spread lab.
+// The DuelLens views: tabs, all-players table, many-demo groups, spread lab.
 // Loaded after app.js (shares its top-level api, S, $, tip).
 const V = {
-  tab: 'home', rules: 'cope', // COPE rules on by default
+  tab: 'home', rules: 'cope', // DuelLens rules on by default
   allRows: null, allSort: { k: 'duels', dir: -1 },
   batchFiles: [], batch: null, batchSort: { k: 'duels', dir: -1 },
   lab: { pct: 52, weapon: 'ak47', crouch: false, walk: true },
@@ -45,7 +45,7 @@ $('copeRules').onchange = (e) => {
 api.on('demo:loaded', () => { V.allRows = null; V.allToken = (V.allToken || 0) + 1; renderAll(); runAll(); });
 api.getState(true).then((st) => { if (st.header && !V.allRows) runAll(); });
 
-// ------------------------------------------------------------- shared COPE table
+// ------------------------------------------------------------- shared DuelLens table
 function fmtCell(kind, v) {
   if (v == null) return '<span class="dim">–</span>';
   if (kind === 'p') return F.pct(v, 1);
@@ -64,7 +64,7 @@ function copeTable(table, rows, sort, opts = {}) {
       if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
       return (x > y ? 1 : x < y ? -1 : 0) * sort.dir;
     });
-  table.innerHTML = `<thead><tr>${cols.map(([k, label, kind, title]) => `<th data-k="${k}" class="${kind === 's' ? '' : 'num'}${sort.k === k ? ' sorted' : ''}" title="${F.esc(title)}">${F.esc(label)}${sort.k === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+  table.innerHTML = `<thead><tr>${cols.map(([k, label, kind, title]) => `<th data-k="${k}" class="${kind === 's' ? '' : 'num'}${sort.k === k ? ' sorted' : ''}" title="${F.esc(Messages.local(title))}">${F.esc(Messages.local(label))}${sort.k === k ? (sort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
     <tbody>${list.map((r, i) => `<tr data-i="${rows.indexOf(r)}">${cols.map(([k, , kind]) => kind === 's'
     ? `<td class="${k === 'name' || k === 'group' ? 'name' : ''}">${F.esc(r[k] ?? '')}</td>`
     : `<td class="num">${fmtCell(kind, val(r, k))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${cols.length}" class="dim center">No players</td></tr>`}</tbody>`;
@@ -76,7 +76,7 @@ function copeTable(table, rows, sort, opts = {}) {
   if (opts.onRow) table.querySelectorAll('tbody tr[data-i]').forEach((tr) => (tr.onclick = () => opts.onRow(rows[+tr.dataset.i])));
 }
 const csvRows = (rows, extra) => rows.map((r) => ({ name: r.name, ...Object.fromEntries(extra.map((k) => [k, r[k]])), ...r[V.rules] }));
-const ruleSuffix = () => (V.rules === 'cope' ? '-cope-rules' : '');
+const ruleSuffix = () => (V.rules === 'cope' ? '-duellens-rules' : '');
 
 // ------------------------------------------------------------- all players (one demo)
 async function runAll() {
@@ -97,7 +97,7 @@ function renderAll() {
   $('btnAllCsv').disabled = !V.allRows?.length;
   renderSpeedDist('all');
   if (!V.allRows) { $('allTable').innerHTML = ''; $('allHint').textContent = V.allRunning ? "Analyzing players…" : S.header ? "Analyzing players…" : "Open a demo to start."; return; }
-  $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>COPE rules</b> · rifles and Deagle, shots in the 2 s before a kill' : 'all duels and all weapons'} · click a row for that player’s duels`;
+  $('allHint').innerHTML = `${V.allRows.length} players · ${V.rules === 'cope' ? '<b>DuelLens rules</b> · rifles and Deagle, shots in the 2 s before a kill' : 'all duels and all weapons'} · click a row for that player’s duels`;
   copeTable($('allTable'), V.allRows, V.allSort, {
     search: $('allSearch').value,
     onRow: (row) => { api.selectPlayer(row.steamid); window.Review.open('replay'); },
@@ -105,7 +105,7 @@ function renderAll() {
 }
 $('btnAllRun').onclick = () => { if (!V.allRunning) { V.allRows = null; runAll(); } };
 $('allSearch').oninput = renderAll;
-$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`COPE-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
+$('btnAllCsv').onclick = () => V.allRows && api.exportCsv(`DuelLens-players${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.allRows, []), ['name']));
 
 // ------------------------------------------------------------- many demos / groups
 const base = (p) => String(p).split(/[\\/]/).pop();
@@ -348,7 +348,7 @@ $('btnBatchRun').onclick = async () => {
     batchBusy(false);
   }
 };
-$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`COPE-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
+$('btnBatchCsv').onclick = () => V.batch && api.exportCsv(`DuelLens-groups${ruleSuffix()}.csv`, Stats.toCsv(csvRows(V.batch.players, ['group', 'demos']), ['name', 'group', 'demos']));
 $('batchSearch').oninput = () => V.batch && renderBatchTable();
 
 const GROUP_METRICS = [
@@ -433,7 +433,7 @@ function renderSpeedDist(where) {
       ${st.players.length ? '<button class="btn small sd-clear">Clear players</button>' : ''}</div></div>
     <p class="hint">Share of bullets per 5% of the weapon's top speed · shaded = running · pick players${groups.length ? ' or groups' : ''} and compare them with pros (dashed).</p>
     <details class="sd-refs"><summary>Compare with pros &amp; skill groups</summary><div class="sd-ref-list">${refBoxes}</div>
-      <div class="hint">Reference data: <a href="#" class="sd-src">pirateswap.com/data-jeff</a> (917 CS2 maps; rifles + Deagle, 2 s before each kill).${rk === 'cope' ? '' : ' <b>Turn on COPE rules</b> for a like-for-like comparison.'}</div></details>
+      <div class="hint">Reference data: <a href="#" class="sd-src">pirateswap.com/data-jeff</a> (917 CS2 maps; rifles + Deagle, 2 s before each kill).${rk === 'cope' ? '' : ' <b>Turn on DuelLens rules</b> for a like-for-like comparison.'}</div></details>
     <div class="legend">${lines.map(chip).join('') || '<span class="dim">Add a player above, or click one in the table.</span>'}</div>
     <div class="speed-dist"><div><div class="sd-title">First bullet</div><div class="chart-box sd-first"></div></div>
     <div><div class="sd-title">Every bullet</div><div class="chart-box sd-every"></div></div></div>`;

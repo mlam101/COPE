@@ -5,6 +5,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const engine = require('./shot-engine');
 
 let parser = null;
 function dp() {
@@ -34,7 +35,7 @@ function safeEvent(file, name, playerExtra = [], otherExtra = []) {
 }
 
 /** Parse events and round structure. Cheap relative to tick parsing. */
-function loadDemo(file, buf = fs.readFileSync(file), events = null) {
+function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = null) {
   // The goal worker already has a batch of events from this exact buffer.
   const event = events ? (_, name) => events.filter(e => e.event_name === name) : safeEvent;
   const header = dp().parseHeader(buf) || {};
@@ -72,24 +73,31 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null) {
   // fall back to anyone seen in events (bots etc.)
   for (const f of fires) if (!names.has(f.steamid)) names.set(f.steamid, { steamid: f.steamid, name: f.name || f.steamid, team: f.team });
 
-  const lastTick = Math.max(0, ...fires.map((f) => f.tick), ...deaths.map((d) => d.tick), ...rounds.map((r) => r.endTick || 0));
+  // Do not publish provisional shots. The helper can restore shots missing
+  // from weapon_fire, changing both the roster and the last tick.
+  function finish(report) {
+    engine.annotate(fires, report, [...names.values()]);
+    const lastTick = Math.max(0, ...fires.map((f) => f.tick), ...deaths.map((d) => d.tick), ...rounds.map((r) => r.endTick || 0));
 
-  const raw = {
-    meta: {
-      file: path.basename(file), map: header.map_name || 'unknown', server: header.server_name || null,
-      tickrate: 64, lastTick, weaponData: require('./weapon-versions').resolve(header.patch_version),
-    },
-    players: [...names.values()].filter((p) => p.team === 2 || p.team === 3 || fires.some((f) => f.steamid === p.steamid)),
-    rounds, fires, hurts, deaths,
-  };
+    const raw = {
+      meta: {
+        file: path.basename(file), map: header.map_name || 'unknown', server: header.server_name || null,
+        tickrate: 64, lastTick, weaponData: require('./weapon-versions').resolve(header.patch_version),
+        shotEngine: { version: engine.version, status: report.status },
+      },
+      players: [...names.values()].filter((p) => p.team === 2 || p.team === 3 || fires.some((f) => f.steamid === p.steamid)),
+      rounds, fires, hurts, deaths, prediction:report.prediction,
+    };
 
-  // sample a few live ticks to see whether this demo carries key presses
-  const firstLive = (rounds[0] && rounds[0].freezeEndTick) || 0, probeEnd = lastTick || firstLive;
-  const probe = Array.from({ length: 16 }, (_, i) => Math.round(firstLive + ((probeEnd - firstLive) * (i + 0.5)) / 16));
-  raw.meta.buttonsProp = findButtonsProp(buf, probe);
-  raw.meta.hasButtons = !!raw.meta.buttonsProp;
-  const tickSource = makeTickSource(buf, raw.meta.buttonsProp, raw.meta.tickrate || 64);
-  return { raw, tickSource, buffer: buf };
+    // sample a few live ticks to see whether this demo carries key presses
+    const firstLive = (rounds[0] && rounds[0].freezeEndTick) || 0, probeEnd = lastTick || firstLive;
+    const probe = Array.from({ length: 16 }, (_, i) => Math.round(firstLive + ((probeEnd - firstLive) * (i + 0.5)) / 16));
+    raw.meta.buttonsProp = findButtonsProp(buf, probe);
+    raw.meta.hasButtons = !!raw.meta.buttonsProp;
+    const tickSource = makeTickSource(buf, raw.meta.buttonsProp, raw.meta.tickrate || 64);
+    return { raw, tickSource, buffer: buf };
+  }
+  return pending ? pending.then(finish) : finish(engine.readShots(file));
 }
 
 function buildRounds(starts, freezeEnds, ends, plants) {
@@ -262,6 +270,6 @@ function speedTimeline(buf, steamid, ...args) {
 }
 
 module.exports = {
-  velocityBetween, loadDemo, buildRounds, movementColumns, speedTimeline, speedTimelines,
+  velocityBetween, loadDemo, makeTickSource, buildRounds, movementColumns, speedTimeline, speedTimelines,
   timelineRow, TIMELINE_EVERY, TICK_PROPS,
 };

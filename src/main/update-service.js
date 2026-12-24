@@ -21,11 +21,11 @@ function installService({ app, dashboard, shell, dialog, busy, connection, setti
   const blocked = () => busy() || connection().connected || connection().live;
   const confirm = async later => {
     const en = settings().language === 'en';
-    const now = en ? 'Close COPE and install the verified update?' : 'Fermer COPE et installer la mise à jour vérifiée ?';
-    const exit = en ? 'Install when you close COPE? An active replay or analysis will skip installation.'
-      : 'Installer à la fermeture de COPE ? Si une analyse ou un replay est en cours, la mise à jour sera reportée.';
+    const now = en ? 'Close DuelLens and install the verified update?' : 'Fermer DuelLens et installer la mise à jour vérifiée ?';
+    const exit = en ? 'Install when you close DuelLens? An active replay or analysis will skip installation.'
+      : 'Installer à la fermeture de DuelLens ? Si une analyse ou un replay est en cours, la mise à jour sera reportée.';
     const result = await dialog.showMessageBox(dashboard, {
-      type: 'question', title: 'COPE', defaultId: 1, cancelId: 1, message: later ? exit : now,
+      type: 'question', title: 'DuelLens', defaultId: 1, cancelId: 1, message: later ? exit : now,
       buttons: en ? ['Install', 'Cancel'] : ['Installer', 'Annuler'],
     });
     return result.response === 0;

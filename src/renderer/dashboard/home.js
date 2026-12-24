@@ -51,7 +51,7 @@ window.addEventListener('focus', () => {
 });
 new MutationObserver(()=>{if($('poolInfo'))drawRecent();}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 function demoTitle(name) {
-  return String(name).replace(/^cope-(.+)-[0-9a-f]{16}\.dem$/i, '$1.dem');
+  return String(name).replace(/^(?:duellens|cope)-(.+)-[0-9a-f]{16}\.dem$/i, '$1.dem');
 }
 const poolText=Messages.local;
 let searching = false, searchMessage = '';

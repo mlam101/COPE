@@ -81,7 +81,10 @@ async function prepare({ source, online, directory, binary, choose, report, sign
     signal.throwIfAborted();
     const hash = createHash('sha256');
     for await (const chunk of fs.createReadStream(ready, {signal})) hash.update(chunk);
-    const target = path.join(directory, 'cope-' + safeStem(title) + '-' + hash.digest('hex').slice(0, 16) + '.dem');
+    const filename = safeStem(title) + '-' + hash.digest('hex').slice(0, 16) + '.dem';
+    const legacy = path.join(directory, 'cope-' + filename);
+    if (fs.existsSync(legacy)) return legacy;
+    const target = path.join(directory, 'duellens-' + filename);
     if (!fs.existsSync(target)) await fs.promises.rename(ready, target);
     return target;
   } finally {

@@ -3,13 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
-  <title>COPE overlay</title>
+  <title>DuelLens overlay</title>
+  <link rel="icon" href="../../brand/DuelLens.ico">
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="overlay.css">
 </head>
 <body>
   <div id="root">
-    <div class="chip" id="chip" data-key="chip"><span class="dot"></span><span id="chipText">Waiting for CS2…</span></div>
+    <div class="chip" id="chip" data-key="chip">
+      <span class="dot"></span>
+      <img class="brand" src="../../brand/logo.svg" alt="DuelLens" height="16">
+      <span id="chipText">Waiting for CS2…</span>
+    </div>
     <div class="edit-banner" id="editBanner">Edit layout · drag the panels · <button id="resetLayout">Reset to default</button> · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>E</kbd> when done</div>
 
     <section class="w" id="w-duel" data-key="duel">
@@ -50,6 +55,8 @@
       <div class="hud">
         <div class="hud-graph">
           <canvas id="spark"></canvas>
+          <canvas id="keyHistory"></canvas>
+          <div id="coachReading"><b id="coachLead"></b><span id="coachHint"></span></div>
           <div id="shotHover" hidden>
             <div class="shot-tip" role="tooltip"><strong id="shotTitle"></strong><span id="shotResult"></span><span id="shotSpeed"></span></div>
           </div>
@@ -81,6 +88,12 @@
     </section>
     <section class="w" id="w-playback" data-key="playback">
       <div class="w-grip">Playback controls</div>
+        <div id="focusBar">
+          <button id="focusPrev">◀</button><button id="focusCount"></button><button id="focusNext">▶</button>
+          <button id="focusDeath"></button><button id="focusBack" hidden></button>
+          <button id="lessZoom">−</button><button id="zoomReadout">4 s</button><button id="moreZoom">+</button>
+          <button id="captureToggle">◉</button>
+        </div>
         <div class="pb" id="pb">
           <button data-seek="-10" title="Back 10 seconds" aria-label="Back 10 seconds"><span aria-hidden="true" class="rewind-icon">↺</span>10 s</button>
           <button data-seek="10" title="Forward 10 seconds" aria-label="Forward 10 seconds">10 s<span aria-hidden="true" class="rewind-icon">↻</span></button>
@@ -118,6 +131,8 @@
   <script src="upcoming.js"></script>
   <script src="../shared/spread-data.js"></script>
   <script src="../../core/weapon-limits.js"></script>
+  <script src="../../core/coach.js"></script>
+  <script src="coach-hud.js"></script>
   <script src="overlay.js"></script>
   <script src="../shared/locale.js"></script>
 </body>

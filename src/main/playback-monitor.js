@@ -5,6 +5,8 @@ const basename = (file) => path.win32.basename(file).toLowerCase();
 const rates = [0.1, 0.125, 0.25, 0.5, 1, 1.5, 2, 4, 8];
 const nearestRate = value => rates.reduce((a, b) => Math.abs(a - value) <= Math.abs(b - value) ? a : b);
 
+const { PlaybackRateLabel } = require('./playback-rate-label');
+
 // A bare demo_goto asks CS2 for the current tick without moving the playhead.
 function currentRecording(output) {
   const match = /^\s*Currently playing (\d+) of (\d+) ticks\..*? File:(.+)$/mi.exec(output);
@@ -138,11 +140,31 @@ class PlaybackMonitor {
     try {
       const text = await this.client.readDemoPosition();
       if (generation !== this.generation || revision !== this.transportRevision) return;
+      // A round transition may temporarily suppress the console readback.
+      // Keep the seek pending for the next poll, without accepting a tick or
+      // extending its timeout. An explicit error or another file still fails.
+      if (!text && this.pending?.pauseAtTarget && !this.pending.missedRead) {
+        this.pending.missedRead = true;
+        return;
+      }
       const pos = readPosition(text, file);
       if (!pos) { this.lastSpeed = null; this.reset(); this.publish(); return; }
       const now = Date.now();
       if (this.pending) {
         const { target, completed } = this.pending;
+        // A pause just before the requested frame can leave CS2 stuck one
+        // tick short without a completion message. Retry once after a second
+        // identical position, without publishing that neighbouring tick.
+        if (this.pending.pauseAtTarget && !this.pending.retriedShort) {
+          const short = pos.tick === target - 1;
+          if (short && this.pending.short) {
+            this.pending.retriedShort = true;
+            this.pending.completed = false;
+            this.client.gotoTick(target, true);
+            return;
+          }
+          this.pending.short = short;
+        }
         // An exact readback also confirms a no-op seek. While playing, accept
         // a later tick only after the engine reports completion for this target.
         if (pos.tick !== target && !(completed && pos.tick > target)) return;
@@ -203,4 +225,4 @@ class PlaybackMonitor {
   }
 }
 
-module.exports = { PlaybackMonitor, readPosition, currentRecording };
+module.exports = { PlaybackRateLabel, PlaybackMonitor, readPosition, currentRecording };

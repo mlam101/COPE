@@ -1,6 +1,7 @@
 node_modules/
 dist/
 vendor/7zip/
+vendor/shotreport/bin/
 *.dem
 .DS_Store
 config/update-channel.json

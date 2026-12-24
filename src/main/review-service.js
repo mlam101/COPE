@@ -103,6 +103,7 @@ function install(app, context) {
         player: file ? ctx.player : null,
         paths,
         cacheDir: file ? null : cacheDir,
+        analysisDir: file || paths ? null : path.join(app.getPath('userData'), 'analysis-cache'),
         key,
       },
     });
@@ -153,8 +154,8 @@ function install(app, context) {
   handle('save', async ({ win }, type, bytes) => {
     if (!['pdf', 'json', 'png', 'webm', 'csv'].includes(type)) return false;
     const r = await dialog.showSaveDialog(win, {
-      defaultPath: 'COPE-review.' + type,
-      filters: [{ name: 'COPE', extensions: [type] }],
+      defaultPath: 'DuelLens-review.' + type,
+      filters: [{ name: 'DuelLens', extensions: [type] }],
     });
     if (r.canceled || !r.filePath.toLowerCase().endsWith('.' + type)) return false;
     if (type === 'pdf')

@@ -1,6 +1,6 @@
 'use strict';
 // Opt-in integration test. Start with Steam running and CS2 closed.
-// Use COPE's ordinary replay flow and an isolated profile without replacing GSI settings.
+// Use DuelLens's ordinary replay flow and an isolated profile without replacing GSI settings.
 const { _electron } = require('playwright');
 const assert = require('node:assert/strict');
 const path = require('node:path');

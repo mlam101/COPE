@@ -21,7 +21,7 @@ function newer(a, b) {
 }
 function assetName(version, portable) {
   if (!parts(version)) throw Error('version');
-  return 'COPE-' + (portable ? 'Portable-' : 'Installation-') + version + '-x64.exe';
+  return 'DuelLens-' + (portable ? 'Portable-' : 'Installation-') + version + '-x64.exe';
 }
 function repositoryName(repo) {
   if (typeof repo !== 'string' || !/^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9_.-]*$/i.test(repo))
