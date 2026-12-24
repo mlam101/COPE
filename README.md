@@ -35,6 +35,14 @@ It has two surfaces:
 
 *(Screenshots are rendered from a generated test match, not a real one.)*
 
+## Review shot timing
+
+In **Duels**, open the weapon accuracy view. By default the charts show confirmed stabilized shots. Switch on comparison to see where all measured shots cluster. The speed curve changes color at 34% of maximum speed with the weapon. The timing curve changes color when the player crosses the movement threshold. Shots without an observed crossing still count in the speed chart.
+
+**Cumulative** counts outward from the threshold within each group. Click a shot to review it or drag over a range to compare several. The [0.4.24 performance report](docs/performance-0.4.24.md) covers cold imports, saved matches and chart navigation.
+
+![DuelLens showing speed and timing for donk on Dust2](docs/review/match/dust2-curves.png)
+
 ## Quick start
 
 **Windows x64** · Choose the DuelLens installer for desktop and Start menu shortcuts, or keep the portable executable in a permanent folder. Both include the runtime. See the [French installation and first-use guide](docs/demarrer.md).
