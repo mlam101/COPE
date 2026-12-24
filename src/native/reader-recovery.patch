@@ -1,0 +1,218 @@
+diff --git a/src/parser/src/first_pass/parser.rs b/src/parser/src/first_pass/parser.rs
+index 4ca054c..79ca0c4 100644
+--- a/src/parser/src/first_pass/parser.rs
++++ b/src/parser/src/first_pass/parser.rs
+@@ -27,6 +27,7 @@ use prost::Message;
+ use snap::raw::decompress_len;
+ use snap::raw::Decoder as SnapDecoder;
+ use std::collections::BTreeMap;
++use crate::first_pass::parser_settings::PlayerTable;
+ use std::sync::Arc;
+
+ pub const HEADER_ENDS_AT_BYTE: usize = 16;
+@@ -61,7 +62,7 @@ pub struct FirstPassOutput<'a> {
+     pub ge_list: &'a AHashMap<i32, DescriptorT>,
+     pub wanted_ticks: AHashSet<i32>,
+     pub string_tables: Vec<StringTable>,
+-    pub stringtable_players: BTreeMap<i32, UserInfo>,
++    pub stringtable_players: PlayerTable<UserInfo>,
+     pub added_temp_props: Vec<String>,
+     pub wanted_players: AHashSet<u64>,
+     pub header: AHashMap<String, String>,
+diff --git a/src/parser/src/first_pass/parser_settings.rs b/src/parser/src/first_pass/parser_settings.rs
+index 0ae595f..6b790d5 100644
+--- a/src/parser/src/first_pass/parser_settings.rs
++++ b/src/parser/src/first_pass/parser_settings.rs
+@@ -19,7 +19,7 @@ use csgoproto::csvc_msg_game_event_list::DescriptorT;
+ use csgoproto::CDemoSendTables;
+ use memmap2::Mmap;
+ use memmap2::MmapOptions;
+-use std::collections::BTreeMap;
++
+ use std::fs::File;
+ use std::path::Path;
+ use std::sync::Arc;
+@@ -66,7 +66,7 @@ pub struct FirstPassParser<'a> {
+     pub prop_controller: PropController,
+     pub ge_list: AHashMap<i32, DescriptorT>,
+     pub qf_mapper: QfMapper,
+-    pub stringtable_players: BTreeMap<i32, UserInfo>,
++    pub stringtable_players: PlayerTable<UserInfo>,
+     pub qf_map_set: bool,
+     pub ge_list_set: bool,
+     pub cls_by_id_set: bool,
+@@ -116,7 +116,7 @@ impl<'a> FirstPassParser<'a> {
+             needs_velocity: needs_velocity(&inputs.wanted_player_props),
+             added_temp_props: vec![],
+             is_multithreadable: check_multithreadability(&inputs.wanted_player_props),
+-            stringtable_players: BTreeMap::default(),
++            stringtable_players: PlayerTable::default(),
+             only_header: inputs.only_header,
+             ge_list_set: false,
+             cls_by_id_set: false,
+@@ -221,3 +221,76 @@ pub fn create_mmap(path: impl AsRef<Path>) -> Result<Mmap, DemoParserError> {
+     };
+     Ok(mmap)
+ }
++
++// Both packet passes walk small player tables in entity/user ID order.
++// A slice iterator has a single source of truth for the remaining rows.
++#[derive(Clone, Debug)]
++pub struct PlayerTable<V>(Vec<(i32, V)>);
++
++impl<V> Default for PlayerTable<V> {
++    fn default() -> Self {
++        Self(Vec::new())
++    }
++}
++
++impl<V> PlayerTable<V> {
++    fn locate(&self, id: &i32) -> Result<usize, usize> {
++        self.0.binary_search_by_key(id, |p| p.0)
++    }
++
++    pub fn insert(&mut self, id: i32, value: V) {
++        match self.locate(&id) {
++            Ok(i) => self.0[i].1 = value,
++            Err(i) => self.0.insert(i, (id, value)),
++        }
++    }
++
++    pub fn remove(&mut self, id: &i32) {
++        if let Ok(i) = self.locate(id) {
++            self.0.remove(i);
++        }
++    }
++
++    pub fn get(&self, id: &i32) -> Option<&V> {
++        self.locate(id).ok().map(|i| &self.0[i].1)
++    }
++
++    pub fn len(&self) -> usize { self.0.len() }
++    pub fn is_empty(&self) -> bool { self.0.is_empty() }
++    pub fn clear(&mut self) { self.0.clear(); }
++    pub fn contains_key(&self, id: &i32) -> bool { self.get(id).is_some() }
++    pub fn iter(&self) -> std::slice::Iter<'_, (i32, V)> { self.0.iter() }
++    pub fn values(&self) -> impl Iterator<Item = &V> { self.iter().map(|p| &p.1) }
++}
++
++impl<'a, V> IntoIterator for &'a PlayerTable<V> {
++    type Item = &'a (i32, V);
++    type IntoIter = std::slice::Iter<'a, (i32, V)>;
++    fn into_iter(self) -> Self::IntoIter { self.iter() }
++}
++
++impl<V> std::ops::Index<&i32> for PlayerTable<V> {
++    type Output = V;
++    fn index(&self, id: &i32) -> &V { self.get(id).expect("unknown player") }
++}
++
++#[test]
++fn player_table_tracks_replacements_and_disconnects() {
++    let mut table = PlayerTable::default();
++    let mut reference = std::collections::BTreeMap::new();
++    for step in 0..1024 {
++        let id = (step * 13) % 29 - 1;
++        if step % 5 == 0 {
++            table.remove(&id);
++            reference.remove(&id);
++        } else {
++            table.insert(id, step);
++            reference.insert(id, step);
++        }
++        assert_eq!(table.get(&id), reference.get(&id));
++        assert!(table.iter().map(|(k, v)| (k, v)).eq(&reference));
++        assert!(table.clone().values().eq(reference.values()));
++    }
++    table.clear();
++    assert!(table.is_empty());
++}
+diff --git a/src/parser/src/first_pass/stringtables.rs b/src/parser/src/first_pass/stringtables.rs
+index a03ad1c..9eb0557 100644
+--- a/src/parser/src/first_pass/stringtables.rs
++++ b/src/parser/src/first_pass/stringtables.rs
+@@ -8,7 +8,7 @@ use prost::Message;
+ use snap::raw::Decoder;
+ use ahash::AHashMap;
+ use csgoproto::CDemoStringTables;
+-use std::collections::BTreeMap;
++use crate::first_pass::parser_settings::PlayerTable;
+
+ /// One string table as created by svc_CreateStringTable. Its position in the parser's table list
+ /// is its table id (ids are assigned in creation order, reset by svc_ClearAllStringTables).
+@@ -125,7 +125,7 @@ impl StringTable {
+ }
+
+ /// Apply one decoded entry of a tracked table to the parser state.
+-fn apply_entry(table: &str, key: &str, value: &[u8], baselines: &mut AHashMap<u32, Vec<u8>>, players: &mut BTreeMap<i32, UserInfo>) {
++fn apply_entry(table: &str, key: &str, value: &[u8], baselines: &mut AHashMap<u32, Vec<u8>>, players: &mut PlayerTable<UserInfo>) {
+     if table == "instancebaseline" {
+         if let Ok(cls_id) = key.parse::<u32>() {
+             baselines.insert(cls_id, value.to_vec());
+@@ -146,7 +146,7 @@ fn create_string_table(
+     bytes: &[u8],
+     tables: &mut Vec<StringTable>,
+     baselines: &mut AHashMap<u32, Vec<u8>>,
+-    players: &mut BTreeMap<i32, UserInfo>,
++    players: &mut PlayerTable<UserInfo>,
+ ) -> Result<(), DemoParserError> {
+     let msg = CsvcMsgCreateStringTable::decode(bytes).map_err(|_| DemoParserError::MalformedMessage)?;
+     let mut table = StringTable::from_create(&msg);
+@@ -172,7 +172,7 @@ fn update_string_table(
+     bytes: &[u8],
+     tables: &mut [StringTable],
+     baselines: &mut AHashMap<u32, Vec<u8>>,
+-    players: &mut BTreeMap<i32, UserInfo>,
++    players: &mut PlayerTable<UserInfo>,
+ ) -> Result<(), DemoParserError> {
+     let msg = CsvcMsgUpdateStringTable::decode(bytes).map_err(|_| DemoParserError::MalformedMessage)?;
+     let Some(table) = tables.get_mut(msg.table_id() as usize) else {
+@@ -191,7 +191,7 @@ pub fn apply_full_packet_string_tables(
+     snapshot: &CDemoStringTables,
+     tables: &mut [StringTable],
+     baselines: &mut AHashMap<u32, Vec<u8>>,
+-    players: &mut BTreeMap<i32, UserInfo>,
++    players: &mut PlayerTable<UserInfo>,
+ ) {
+     for snap in &snapshot.tables {
+         let name = snap.table_name();
+diff --git a/src/parser/src/second_pass/parser_settings.rs b/src/parser/src/second_pass/parser_settings.rs
+index ba50f92..7f1ce48 100644
+--- a/src/parser/src/second_pass/parser_settings.rs
++++ b/src/parser/src/second_pass/parser_settings.rs
+@@ -22,7 +22,7 @@ use ahash::RandomState;
+ use csgoproto::csvc_msg_game_event_list::DescriptorT;
+ use csgoproto::CsgoUserCmdPb;
+ use csgoproto::CsvcMsgVoiceData;
+-use std::collections::BTreeMap;
++use crate::first_pass::parser_settings::PlayerTable;
+ use std::collections::BTreeSet;
+ use std::env;
+ const HUF_LOOKUPTABLE_MAXVALUE: u32 = (1 << 17) - 1;
+@@ -67,7 +67,7 @@ pub struct SecondPassParser<'a> {
+     pub qf_mapper: &'a QfMapper,
+     pub prop_controller: &'a PropController,
+     pub cls_by_id: &'a Vec<Class>,
+-    pub stringtable_players: BTreeMap<i32, UserInfo>,
++    pub stringtable_players: PlayerTable<UserInfo>,
+     pub net_tick: u32,
+     pub parse_inventory: bool,
+     pub paths: Vec<FieldPath>,
+@@ -87,7 +87,7 @@ pub struct SecondPassParser<'a> {
+     pub cls_bits: Option<u32>,
+     pub entities: Vec<Option<Entity>>,
+     pub tick: i32,
+-    pub players: BTreeMap<i32, PlayerMetaData>,
++    pub players: PlayerTable<PlayerMetaData>,
+     pub teams: Teams,
+     pub huffman_lookup_table: &'a [(u8, u8)],
+     pub game_events: Vec<GameEvent>,
+@@ -262,7 +262,7 @@ impl<'a> SecondPassParser<'a> {
+             entities: vec![None; DEFAULT_MAX_ENTITY_ID],
+             cls_bits: None,
+             tick: -99999,
+-            players: BTreeMap::default(),
++            players: PlayerTable::default(),
+             output: AHashMap::default(),
+             game_events: vec![],
+             wanted_events: first_pass_output.settings.wanted_events.clone(),

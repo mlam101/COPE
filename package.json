@@ -1,6 +1,6 @@
 {
   "name": "duellens",
-  "version": "0.4.27",
+  "version": "0.4.28",
   "description": "DuelLens — CS2 demo analysis and in-game overlay",
   "main": "src/main/main.js",
   "license": "MIT",

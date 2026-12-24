@@ -233,10 +233,29 @@ function ensureReader() {
     worker = null;
     reader.terminate();
     const problem = Messages.text('Demo reader stopped. Reopen the demo to resume.', settings.language);
-    for (const request of pending.values()) request.reject(Error(problem));
-    pending.clear();
+    // Only an unanswered open is safe to replay. Preserve its ID so a
+    // priority choice made on the preview still belongs to this import.
+    let retry;
+    for (const [id, request] of pending) {
+      if (!flushing && importing && request.open && !retry) {
+        retry = request.open;
+        request.open = null;
+      } else {
+        pending.delete(id);
+        request.reject(Error(problem));
+      }
+    }
     state.importCamera = null;
     releaseCameraWait();
+    if (retry) {
+      try {
+        ensureReader().postMessage(retry);
+        return;
+      } catch (error) {
+        pending.get(retry.id)?.reject(error);
+        pending.delete(retry.id);
+      }
+    }
     if (!flushing) {
       state.preparation = { error:problem };
       dashboard?.webContents.send('timeline:progress', state.preparation);
@@ -251,6 +270,9 @@ function ensureReader() {
 function onWorkerMessage(m) {
   if (m.preview) {
     if (pending.has(m.loadId) && importing) {
+      // A replacement process may publish the roster a second time.
+      if (preview?.loadId === m.loadId && preview.choice &&
+          (m.preview.saved || m.preview.players?.some(p => p.steamid === preview.choice))) return;
       preview = {...m.preview, loadId:m.loadId};
       dashboard?.webContents.send('demo:preview', preview);
     }
@@ -295,8 +317,9 @@ const ask = async (msg) => {
   const id = ++reqId;
   try {
     return await new Promise((resolve,reject) => {
-      pending.set(id, {resolve,reject});
-      reader.postMessage({...msg,id});
+      const message = {...msg, id};
+      pending.set(id, {resolve, reject, open: msg.type === 'load' ? message : null});
+      reader.postMessage(message);
     });
   } finally { pending.delete(id); }
 };

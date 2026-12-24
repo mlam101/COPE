@@ -38,15 +38,46 @@ async function test() {
       return child;
     };
   });
+  // Target only the utility process belonging to this isolated profile.
+  const stopReader = async previous => app.evaluate(async ({app}, previous) => {
+    const until = Date.now() + 10000;
+    while (Date.now() < until) {
+      const reader = app.getAppMetrics().find(p => p.type === 'Utility' &&
+        p.name === 'DuelLens analysis-worker' && p.pid !== previous);
+      if (reader) {
+        process.kill(reader.pid);
+        return reader.pid;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('Test analysis reader not found');
+  }, previous);
+  const pick = '[data-preview-player="76561198386265483"]';
+  if (!process.env.COPE_TEST_CACHE) {
+    const interrupted = pg.evaluate(f => api.openRecent(f), file);
+    await pg.waitForSelector(pick, {timeout:45000});
+    const first = await stopReader();
+    await stopReader(first);
+    const failed = await interrupted;
+    assert.equal(failed.ok, false);
+    assert(await pg.evaluate(() => !S.header && !S.analysis));
+    await pg.waitForSelector(pick, {state:'detached'});
+    console.log('PASS · two interrupted attempts stop without publishing partial data');
+  }
   const open = pg.evaluate(file=>api.openRecent(file),file);
   if (!process.env.COPE_TEST_CACHE) {
-    await pg.click('[data-preview-player="76561198386265483"]',{timeout:45000});
+    await pg.click(pick,{timeout:45000});
     assert.equal(await pg.locator('#dlChoices [aria-pressed=true]').innerText(),'donk');
     assert(await pg.evaluate(()=>!S.analysis && !S.header));
     await capture('loading');
+    await stopReader();
   }
   const r=await open;
   assert(r.ok,r.detail);
+  if (!process.env.COPE_TEST_CACHE) {
+    await pg.waitForFunction(() => S.analysis?.player.name === 'donk', null, {timeout:120000});
+    console.log('PASS · automatic restart kept the preview choice');
+  }
   if(process.env.COPE_TEST_CACHE)
     await pg.evaluate(()=>api.selectPlayer('76561198386265483'));
   await pg.waitForSelector('#rvRetry',{timeout:180000});
@@ -70,12 +101,7 @@ async function test() {
   assert.equal(await pg.evaluate(()=>Review.selection()),6);
   await pg.click('[data-pane=weapons]');
   await pg.waitForSelector('.aw-watch');
-  const readers = await app.evaluate(({app})=>app.getAppMetrics().filter(p=>p.name==='DuelLens analysis-worker'));
-  assert.equal(readers.length,1);
-  await app.evaluate(({app},pid)=>{
-    if(!app.getAppMetrics().some(p=>p.type==='Utility' && p.pid===pid && p.name==='DuelLens analysis-worker'))throw Error('test reader not found');
-    process.kill(pid);
-  },readers[0].pid);
+  await stopReader();
   await pg.waitForFunction(()=>document.querySelector('#timelineProgress').classList.contains('warning'),null,{timeout:6000});
   assert.equal(await pg.evaluate(()=>S.analysis.duels.length),96);
   const reopened=await pg.evaluate(f=>api.openRecent(f),file);
