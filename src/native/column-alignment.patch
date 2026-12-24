@@ -1,0 +1,173 @@
+diff --git a/src/node/src/lib.rs b/src/node/src/lib.rs
+index b01cd03..fc806ae 100644
+--- a/src/node/src/lib.rs
++++ b/src/node/src/lib.rs
+@@ -637,7 +637,7 @@ pub fn parse_ticks(
+
+   let helper = OutputSerdeHelperStruct {
+     prop_infos: prop_infos.clone(),
+-    inner: output.df.clone().into(),
++    inner: output.df.into(),
+   };
+
+   let is_soa = match struct_of_arrays {
+diff --git a/src/parser/src/first_pass/read_bits.rs b/src/parser/src/first_pass/read_bits.rs
+index 43019cf..273bfd1 100644
+--- a/src/parser/src/first_pass/read_bits.rs
++++ b/src/parser/src/first_pass/read_bits.rs
+@@ -267,6 +267,7 @@ pub enum DemoParserError {
+     EntityNotFound,
+     ClassNotFound,
+     MalformedMessage,
++    MisalignedColumn { id: u32, ticks: usize, rows: usize },
+     StringTableNotFound,
+     Source1DemoError,
+     DemoEndsEarly(String),
+diff --git a/src/parser/src/parse_demo.rs b/src/parser/src/parse_demo.rs
+index 8e0b637..1a4c1ed 100644
+--- a/src/parser/src/parse_demo.rs
++++ b/src/parser/src/parse_demo.rs
+@@ -7,7 +7,6 @@ use crate::second_pass::collect_data::ProjectileRecord;
+ use crate::second_pass::game_events::{EventField, GameEvent};
+ use crate::second_pass::parser::SecondPassOutput;
+ use crate::second_pass::parser_settings::*;
+-use crate::second_pass::variants::VarVec;
+ use crate::second_pass::variants::{PropColumn, Variant};
+ use ahash::AHashMap;
+ use ahash::AHashSet;
+@@ -17,6 +16,60 @@ use rayon::iter::IntoParallelIterator;
+ use rayon::iter::IntoParallelRefIterator;
+ use rayon::prelude::ParallelIterator;
+
++// collect_entities already filters with wanted_ticks before it appends a row.
++// Check each packet range and the merged result instead of selecting the same
++// rows again with unchecked indices. Never truncate a column: a missing value
++// in the middle would associate all following samples with the wrong ticks.
++fn check_rows(df: &AHashMap<u32, PropColumn>, players: &AHashMap<u64, AHashMap<u32, PropColumn>>) -> Result<(), DemoParserError> {
++    for columns in std::iter::once(df).chain(players.values()) {
++        if let Some(tick) = columns.get(&TICK_ID) {
++            let ticks = tick.len();
++            for (&id, column) in columns {
++                let rows = column.len();
++                if rows != ticks {
++                    return Err(DemoParserError::MisalignedColumn { id, ticks, rows });
++                }
++            }
++        }
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod column_tests {
++    use super::*;
++
++    #[test]
++    fn short_float_column_is_rejected_before_publication() {
++        let mut columns = AHashMap::default();
++        let mut ticks = PropColumn::new();
++        let mut x = PropColumn::new();
++        for t in 0..55627 {
++            ticks.push(Some(Variant::I32(t)));
++            if t != 100 {
++                x.push(Some(Variant::F32(1.0)));
++            }
++        }
++        columns.insert(TICK_ID, ticks);
++        columns.insert(42, x);
++        let error = DemoParserError::MisalignedColumn { id: 42, ticks: 55627, rows: 55626 };
++        assert_eq!(check_rows(&columns, &AHashMap::default()), Err(error.clone()));
++        let mut grouped = AHashMap::default();
++        grouped.insert(1, columns);
++        assert_eq!(check_rows(&AHashMap::default(), &grouped), Err(error));
++    }
++
++    #[test]
++    fn nulls_and_repeated_ticks_are_rows() {
++        let mut df = AHashMap::default();
++        for t in [10, 10, 12] {
++            df.entry(TICK_ID).or_insert_with(PropColumn::new).push(Some(Variant::I32(t)));
++            df.entry(42).or_insert_with(PropColumn::new).push(None);
++        }
++        assert_eq!(check_rows(&df, &AHashMap::default()), Ok(()));
++    }
++}
++
+ pub const HEADER_ENDS_AT_BYTE: usize = 16;
+
+ /// The demo's frames, without the SpawnGroups and FileInfo frames the recorder appends
+@@ -93,9 +146,10 @@ impl<'a> Parser<'a> {
+         {
+             // Snapshot boundaries in some SourceTV recordings need the earlier entity state.
+             match self.second_pass_multi_threaded(demo_bytes, first_pass_output.clone()) {
+-                Err(_chunk_error)
++                Err(chunk_error)
+                     if self.parsing_mode == ParsingMode::Normal =>
+                 {
++                    if _prof { eprintln!("[prof] sequential replay: {:?}", chunk_error); }
+                     self.second_pass_single_threaded(demo_bytes, first_pass_output)
+                 }
+                 result => result,
+@@ -120,13 +174,14 @@ impl<'a> Parser<'a> {
+         for result in second_pass_outputs {
+             match result {
+                 Err(e) => return Err(e),
+-                Ok(r) => ok.push(r),
++                Ok(r) => {
++                    check_rows(&r.df, &r.df_per_player)?;
++                    ok.push(r);
++                }
+             };
+         }
+         let mut outputs = self.combine_outputs(&mut ok, first_pass_output);
+-        if let Some(new_df) = self.rm_unwanted_ticks(&mut outputs.df) {
+-            outputs.df = new_df;
+-        }
++        check_rows(&outputs.df, &outputs.df_per_player)?;
+         Parser::remove_duplicate_player_connects(&mut outputs.game_events);
+         Parser::add_item_purchase_sell_column(&mut outputs.game_events);
+         Parser::remove_item_sold_events(&mut outputs.game_events);
+@@ -163,9 +218,7 @@ impl<'a> Parser<'a> {
+         if prof { eprintln!("[prof] create_output: {:.3}s", t.elapsed().as_secs_f64()); t = std::time::Instant::now(); }
+         let mut outputs = self.combine_outputs(&mut vec![second_pass_output], first_pass_output);
+         if prof { eprintln!("[prof] combine_outputs: {:.3}s", t.elapsed().as_secs_f64()); t = std::time::Instant::now(); }
+-        if let Some(new_df) = self.rm_unwanted_ticks(&mut outputs.df) {
+-            outputs.df = new_df;
+-        }
++        check_rows(&outputs.df, &outputs.df_per_player)?;
+         Parser::add_item_purchase_sell_column(&mut outputs.game_events);
+         Parser::remove_item_sold_events(&mut outputs.game_events);
+         if prof { eprintln!("[prof] post-proc: {:.3}s", t.elapsed().as_secs_f64()); }
+@@ -214,32 +267,6 @@ impl<'a> Parser<'a> {
+             }
+         }
+     }
+-    fn rm_unwanted_ticks(&self, hm: &mut AHashMap<u32, PropColumn>) -> Option<AHashMap<u32, PropColumn>> {
+-        // Used for removing ticks when velocity is needed
+-        if self.input.wanted_ticks.is_empty() {
+-            return None;
+-        }
+-        let mut wanted_indicies = vec![];
+-        if let Some(ticks) = hm.get(&TICK_ID) {
+-            if let Some(VarVec::I32(t)) = &ticks.data {
+-                for (idx, val) in t.iter().enumerate() {
+-                    if let Some(tick) = val {
+-                        if self.input.wanted_ticks.contains(tick) {
+-                            wanted_indicies.push(idx);
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-        let mut new_df = AHashMap::default();
+-        for (k, v) in hm {
+-            if let Some(new) = v.slice_to_new(&wanted_indicies) {
+-                new_df.insert(*k, new);
+-            }
+-        }
+-        Some(new_df)
+-    }
+-
+     fn combine_outputs(&self, second_pass_outputs: &mut Vec<SecondPassOutput>, first_pass_output: FirstPassOutput) -> DemoOutput {
+         // Combines all inner DemoOutputs into one big output
+         let mut outputs = std::mem::take(second_pass_outputs);
