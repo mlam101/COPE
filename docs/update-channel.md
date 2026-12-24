@@ -1,8 +1,8 @@
 # Windows updates
 
-COPE can follow stable releases or include betas. The installed x64 app checks on startup and every 24 hours when automatic checks are enabled. Settings also has a manual check, release notes, download progress and a choice to install now or at the next exit. Cancel an exit installation from the same panel. An active analysis or replay prevents installation. A missed exit installation must be selected again next time.
+DuelLens can follow stable releases or include betas. The installed x64 app checks on startup and every 24 hours when automatic checks are enabled. Settings also has a manual check, release notes, download progress and a choice to install now or at the next exit. Cancel an exit installation from the same panel. An active analysis or replay prevents installation. A missed exit installation must be selected again next time.
 
-The portable build checks for releases and waits for a click before downloading. Use **Show in folder** to find the verified portable executable. Close COPE before replacing your existing copy. Source builds and local packages without a channel make no update requests.
+The portable build checks for releases and waits for a click before downloading. Use **Show in folder** to find the verified portable executable. Close DuelLens before replacing your existing copy. Source builds and local packages without a channel make no update requests.
 
 ## One-time repository setup
 
@@ -18,7 +18,7 @@ Setting the public variable enables the workflows. Without it, merging the code 
 
 ## Publish a version
 
-1. Test the chosen commit. Optionally add plain-text notes in `releases/v2.0.0-beta.1.md` before tagging. Otherwise the workflow requests GitHub-generated notes. COPE displays the first 3,000 characters as text.
+1. Test the chosen commit. Optionally add plain-text notes in `releases/v2.0.0-beta.1.md` before tagging. Otherwise the workflow requests GitHub-generated notes. DuelLens displays the first 3,000 characters as text.
 2. Create a tag such as `v2.0.0-beta.1` or `v2.0.0` on that commit. Review and approve the deployment. The job sets the package version from the tag in its own checkout, installs dependencies, runs the tests and builds both Windows executables. It leaves the source branch version alone.
 3. GitHub Releases receives both executables and a signed metadata snapshot, `latest.json`. A beta is a prerelease. The stable channel ignores betas. Beta users receive the newest eligible release across both tracks, including the final version. Switching off beta access never downgrades an installation.
 4. Verify the release assets and the live `latest.json` on the **cope-updates** branch. The client fetches the live file from GitHub over HTTPS. Binary URLs are derived from the embedded repository, version and package type. If publishing succeeds but updating the live file fails, correct the feed before announcing the release. Never reuse an existing release version.

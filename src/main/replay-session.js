@@ -84,13 +84,13 @@ class ReplaySession {
       if (this.session !== session || owner !== session.pid || !games.some(g => sameProcess(session, g))) return null;
       return session.password;
     });
-    // Also cover a game inherited after restarting COPE, when there is no ChildProcess.
+    // Also cover a game inherited after restarting DuelLens, when there is no ChildProcess.
     const started = Date.now();
     this.timer = setInterval(() => {
       try { process.kill(session.pid, 0); } // existence check only
       catch (err) { if (err.code === 'ESRCH') this.ended(session); }
       if (this.session === session && this.phase === 'connecting' && Date.now() - started > 60000)
-        this.status('retry', 'Console unavailable. COPE is still trying to reconnect.');
+        this.status('retry', "Console unavailable. DuelLens is still trying to reconnect.");
     }, 2000);
     this.timer.unref();
   }
@@ -121,31 +121,32 @@ class ReplaySession {
       this.attach(saved);
       return true;
     } catch {
-      this.status('idle', 'Unable to verify the replay session. Exit CS2 before trying again.');
+      this.status('idle', "Unable to verify the replay session. Exit CS2 before trying again.");
       return false;
     } finally { this.busy = false; }
   }
-  async start(file) {
-    if (this.busy) return { ok: false, error: 'Launching.' };
+  async start(file, trueView = false) {
+    if (this.busy) return { ok: false, error: "Launching." };
     this.busy = true;
     const fail = error => ({ ok: false, error });
     try {
       const exe = this.executable();
-      if (!exe || !fs.existsSync(exe)) return fail('CS2 installation not found.');
+      if (!exe || !fs.existsSync(exe)) return fail("CS2 installation not found.");
       const demo = demoName(file, exe);
       if (file && (!demo || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()))
-        return fail('Choose a local .dem file with a CS2-compatible name.');
+        return fail("Choose a local .dem file with a CS2-compatible name.");
       if (this.session) {
-        if (!this.netcon.connected) return fail('Connecting to CS2.');
+        if (!this.netcon.connected) return fail("Connecting to CS2.");
         return { ok: true, existing: true, demo };
       }
-      if (!await this.safeStorage.isAsyncEncryptionAvailable()) return fail('Windows encryption unavailable. Launch canceled.');
+      if (!await this.safeStorage.isAsyncEncryptionAvailable()) return fail("Windows encryption unavailable. Launch canceled.");
       const info = await this.probe();
-      if (info.games.length) return fail('CS2 is already running outside this session. Close it before launching replay mode.');
-      if (!info.steam) return fail('Open Steam before launching CS2.');
+      if (info.games.length) return fail("CS2 is already running outside this session. Close it before launching replay mode.");
+      if (!info.steam) return fail("Open Steam before launching CS2.");
       const port = await this.allocate();
       const password = randomBytes(16).toString('hex');
       const args = ['-steam', '-insecure', '-ip', '127.0.0.1', '-netconport', String(port), '-netconpassword', password];
+      if (trueView) args.push('+cl_demo_predict', '2');
       if (demo) args.push('+playdemo', demo);
       const child = this.launch(exe, args, { cwd: path.dirname(exe), shell: false, detached: true, stdio: 'ignore' });
       await new Promise((resolve, reject) => {
@@ -154,9 +155,9 @@ class ReplaySession {
       });
       child.unref();
       const game = (await this.probe()).games.find(g => g.pid === child.pid);
-      const session = { ...game, port, password };
+      const session = { ...game, port, password, ...(trueView && {trueView:true}) };
       if (!validSession(session, exe) || child.exitCode != null)
-        return fail('CS2 launch could not be verified. Close the game before trying again.');
+        return fail("CS2 launch could not be verified. Close the game before trying again.");
       child.once('exit', () => this.ended(session));
       let saved = false;
       try {
@@ -169,13 +170,13 @@ class ReplaySession {
       }
       if (child.exitCode != null || child.signalCode) {
         this.clearSaved();
-        return fail('CS2 exited during launch.');
+        return fail("CS2 exited during launch.");
       }
       this.attach(session);
       return { ok: true, saved, demo };
     } catch {
       // Errors from spawn may contain the entire argument list.
-      return fail('Could not launch or verify CS2. Check Steam and the local demo.');
+      return fail("Could not launch or verify CS2. Check Steam and the local demo.");
     } finally { this.busy = false; }
   }
   stop() { this.stopped = true; clearInterval(this.timer); }

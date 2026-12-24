@@ -25,17 +25,19 @@ function read(file, player, loaded) {
     const rounds = new Map(raw.rounds.map((r) => [r.index + 1, sides.get(r.freezeEndTick + 8)]));
     return { key, file, map: meta.map, player, duels: a.duels.map((d) => M.compact(d, rounds.get(d.round))) };
   }
-  const step = Math.max(8, Math.ceil(meta.lastTick / 40000));
+  const { step, length } = require('../core/native-columns').grid(meta.lastTick);
   if (!Number.isSafeInteger(meta.lastTick) || meta.lastTick > 8000000) throw Error('Duration');
   // Team goals only sample positions immediately before a death. Preserve the
   // same sampling grid as the replay so the proximity calculation agrees.
   const goalOnly = loaded?.goalOnly;
-  const length = Math.floor(meta.lastTick / step) + 1;
-  const ticks = goalOnly
+  const board = loaded?.board;
+  const reuse = !goalOnly && board?.lastTick === meta.lastTick && board.step === step &&
+    Object.keys(board.tracks).length && Object.values(board.tracks).every(a => a instanceof Float32Array && a.length === length * 6);
+  const ticks = reuse ? [] : goalOnly
     ? [...new Set(deaths.map(d => Math.floor((d.tick - 1) / step) * step).filter(t => t >= 0))].sort((a,b) => a-b)
     : Array.from({ length }, (_, i) => i * step);
-  const tracks = {};
-  progress('positions', 0, ticks.length);
+  const tracks = reuse ? board.tracks : {};
+  if (!reuse) progress('positions', 0, ticks.length);
   for (let n = 0; n < ticks.length; n += 12000) {
     const rows = dp.parseTicks(
       buffer,
@@ -57,23 +59,15 @@ function read(file, player, loaded) {
   }
   progress('economy');
   const at = raw.rounds.map((r) => r.freezeEndTick + 8);
-  const roster = dp.parseTicks(
-    buffer,
-    goalOnly ? ['team_num', 'is_alive'] : [
-      'team_num',
-      'is_alive',
-      'balance',
-      'current_equip_value',
-      'inventory',
-      'armor_value',
-      'has_helmet',
-      'has_defuser',
-    ],
-    at,
-  );
-  const inventory = deaths.length
-    ? dp.parseTicks(buffer, ['inventory'], [...new Set(deaths.map((d) => d.tick - 2).filter((t) => t >= 0))])
-    : [];
+  const beforeDeaths = new Set(deaths.map(d => d.tick - 2).filter(t => t >= 0));
+  const props = ['team_num', 'is_alive', 'balance', 'current_equip_value',
+    'inventory', 'armor_value', 'has_helmet', 'has_defuser'];
+  // Inventory is already part of the economy query. Keep sparse goal-only
+  // reads independent since those don't request the other economy fields.
+  const roster = goalOnly ? dp.parseTicks(buffer, ['team_num', 'is_alive'], at)
+    : dp.parseTicks(buffer, props, [...new Set([...at, ...beforeDeaths])]);
+  const inventory = !goalOnly ? roster.filter(p => beforeDeaths.has(p.tick))
+    : beforeDeaths.size ? dp.parseTicks(buffer, ['inventory'], [...beforeDeaths]) : [];
   progress('effects');
   const kinds = [
     'hegrenade_detonate',
@@ -253,7 +247,11 @@ if (parentPort && require.main === module) {
     const saved = cacheDir && cache.read(cacheDir, key);
     if (saved?.smokeShots) parentPort.postMessage(saved);
     else {
-      const match = read(file, player);
+      // Only a full team map can reuse events without the player's tick source.
+      const raw = !player && workerData.analysisDir &&
+        new (require('./analysis-cache').AnalysisCache)(workerData.analysisDir).readReview(file);
+      const loaded = raw ? { raw, board: workerData.board, buffer: require('node:fs').readFileSync(file) } : undefined;
+      const match = read(file, player, loaded);
       if (cacheDir) cache.save(cacheDir, key, match);
       parentPort.postMessage(match);
     }

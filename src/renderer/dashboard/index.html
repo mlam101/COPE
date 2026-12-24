@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
-  <title>COPE</title>
+  <title>DuelLens</title>
+  <link rel="icon" href="../../brand/DuelLens.ico">
   <link rel="stylesheet" href="radar.css">
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="duel-gap.css">
@@ -11,11 +12,14 @@
   <link rel="stylesheet" href="home.css">
   <link rel="stylesheet" href="experience.css">
   <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="review-insights.css">
   <link rel="stylesheet" href="goals.css">
+  <link rel="stylesheet" href="focus.css">
+  <link rel="stylesheet" href="match-loading.css">
 </head>
 <body class="at-home no-demo">
   <header class="topbar">
-    <div class="brand"><span class="logo">◎</span> COPE <span class="tag">CS2 analysis</span></div>
+    <img class="brand" src="../../brand/logo.svg" alt="DuelLens" height="24">
     <div class="file" id="fileInfo">No demo open</div>
     <div class="player-pick" id="playerPickWrap" hidden>
       <button id="playerSelect" popovertarget="playerMenu" title="Switch player">
@@ -66,9 +70,10 @@
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M3 2.5a1 1 0 0 1 1.5-.86l9 5.5a1 1 0 0 1 0 1.72l-9 5.5A1 1 0 0 1 3 13.5Z"/></svg>
       <span>Launch CS2 in replay mode</span>
     </button>
-    <label class="rule-toggle" title="Checked — Stats count only rifle and Desert Eagle duels ending in a kill or death, and only shots in the last 2 seconds before it.&#10;Unchecked — Stats include every duel, every weapon and every shot, even without a kill."><input type="checkbox" id="copeRules" checked> COPE rules</label>
+    <label class="rule-toggle" title="Checked — Stats count only rifle and Desert Eagle duels ending in a kill or death, and only shots in the last 2 seconds before it.&#10;Unchecked — Stats include every duel, every weapon and every shot, even without a kill."><input type="checkbox" id="copeRules" checked> DuelLens rules</label>
   </nav>
   <div class="status-line"><div class="statusbar" id="status" role="status"></div><button class="btn small" id="errorDetail" hidden>Details</button><span id="timelineProgress" role="status" hidden></span>
+    <button class="btn small" id="focusOpen" hidden></button>
     <div class="index-controls">
       <span id="indexState" role="status"></span>
       <button id="indexNow" class="btn small" hidden>Index this demo</button>
@@ -106,7 +111,7 @@
       <section id="drop" class="intro">
         <div class="eyebrow">COUNTER-STRIKE 2</div>
         <h1>Review your duels.</h1>
-        <p>Analyze movement and shots, then revisit<br>each duel in CS2 with the COPE overlay.</p>
+        <p>Analyze movement and shots, then revisit<br>each duel in CS2 with the DuelLens overlay.</p>
         <div class="actions"><button class="btn primary" id="btnOpen2"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Open demo</button><button id="fromLink" class="btn">Import a link</button></div>
         <div class="dropTypes">Or drop a file here · DEM, ZIP, RAR, 7Z, BZ2</div>
         <div class="opening-choice">
@@ -169,14 +174,15 @@
     <div class="dialog-actions"><button class="btn" data-close>Exit</button><span class="spacer"></span><button id="goBack" class="btn">Previous</button><button id="goNext" class="btn primary">Next</button></div>
   </dialog>
   <dialog id="help" aria-labelledby="helpTitle">
-    <h2 id="helpTitle">Getting started with COPE</h2>
+    <img src="../../brand/logo.svg" height="30" alt="DuelLens">
+    <h2 id="helpTitle">Getting started with DuelLens</h2>
     <h3>Which view should I use?</h3>
     <p>In Match, pick a round and an event. The map and timeline stay visible. Choose Duels to compare shots and My session to save sequences for practice.</p>
     <p>Use Progress → Demo history to review a player across demos. Use Compare demos to compare groups of players by folder.</p>
     <h3>Where can I find a demo?</h3>
     <p>Download a match from your match history in CS2. In Steam, browse the local files for CS2 and open <code>game › csgo › replays</code>. You can also open a ZIP, RAR, 7Z or BZ2 archive directly.</p>
     <h3>How do I resume an analysis?</h3>
-    <p>In Library, click a demo to return to the last player viewed. Use the star to mark favorites. COPE reads local .dem files in place. If you move them, choose Find missing demos… in Library and select the new folder.</p>
+    <p>In Library, click a demo to return to the last player viewed. Use the star to mark favorites. DuelLens reads local .dem files in place. If you move them, choose Find missing demos… in Library and select the new folder.</p>
     <h3>How do I display the overlay on Windows?</h3>
     <p>Open Steam and close CS2. From Match, start replay mode. Set CS2 to Fullscreen Windowed. The overlay appears when CS2 is in the foreground.</p>
     <p>Replay mode starts the game with <code>-insecure</code> and a temporary password. Exit CS2 and relaunch normally through Steam before playing online.</p>
@@ -222,10 +228,18 @@
     </section>
 
     <section class="grid-3">
-      <div class="card">
-        <div class="card-head"><h2>Accuracy by movement speed</h2><span class="hint">share of max speed when firing</span></div>
+      <div class="card" id="accuracyWindow">
+        <div class="card-head">
+          <h2 id="windowTitle"></h2>
+          <select id="windowScope" aria-labelledby="windowTitle"></select>
+        </div>
         <div id="speedBuckets" class="chart-box"></div>
-        <p class="note">The green band marks the area below the 34% movement limit.</p>
+        <details id="hitRates" open>
+          <summary></summary>
+          <p class="note"></p>
+          <div id="awHits" class="aw-plot"></div>
+          <div class="aw-read"></div>
+        </details>
       </div>
       <div class="card">
         <div class="card-head"><h2>Duels by round</h2><div class="legend"><span><span class="sq good"></span>Won</span><span><span class="sq critical"></span>Lost</span><span><span class="sq warning"></span>Traded</span><span><span class="sq neutral"></span>No kill</span></div></div>
@@ -234,6 +248,7 @@
       <div class="card">
         <div class="card-head"><h2>By weapon</h2></div>
         <table class="mini" id="weaponTable"></table>
+        <p class="note" id="weaponSpeedNote">Average player movement speed when firing, in units per second. Includes every measured duel shot with that weapon, hits and misses alike.</p>
       </div>
     </section>
   </main>
@@ -375,7 +390,8 @@
   </dialog>
   <dialog id="settings">
     <form method="dialog">
-      <h2>COPE settings</h2>
+      <img src="../../brand/logo.svg" height="26" alt="DuelLens">
+      <h2>DuelLens settings</h2>
       <section id="preferences">
         <label>Theme <select id="theme"><option value="midnight">Midnight</option><option value="slate">Slate</option><option value="contrast">High contrast</option></select></label>
         <label>Text size <select id="fontScale"><option value="1">100 %</option><option value="1.1">110 %</option><option value="1.25">125 %</option></select></label>
@@ -400,13 +416,13 @@
       </details>
       <div class="setup-step">
         <h3>1 · Sync with CS2</h3>
-        <p>GSI lets CS2 send COPE the clock and current player.</p>
+        <p>GSI lets CS2 send DuelLens the clock and current player.</p>
         <p id="gsiAuto" class="hint"></p>
         <button type="button" class="btn" id="btnInstallGsi">Reinstall GSI configuration</button> <span id="gsiResult" class="hint"></span>
       </div>
       <div class="setup-step">
         <h3>2 · Demo playback</h3>
-        <p>On Windows, click <b>Launch CS2 in replay mode</b>. COPE uses <code>-insecure</code> with a temporary password and reconnects when reopened. Exit CS2 and restart from Steam before online play.</p>
+        <p>On Windows, click <b>Launch CS2 in replay mode</b>. DuelLens uses <code>-insecure</code> with a temporary password and reconnects when reopened. Exit CS2 and restart from Steam before online play.</p>
       </div>
       <div class="setup-step">
         <h3>3 · Display</h3>
@@ -446,6 +462,11 @@
   <script src="../shared/player-selection.js"></script>
   <script src="../../core/radar.js"></script>
   <script src="radar.js"></script>
+  <script src="review-insights.js"></script>
+  <script src="../../core/weapon-limits.js"></script>
+  <script src="accuracy-curves.js"></script>
+  <script src="accuracy-window.js"></script>
+  <script src="match-loading.js"></script>
   <script src="app.js"></script>
   <script src="pool.js"></script>
   <script src="library-selection.js"></script>
@@ -465,6 +486,9 @@
   <script src="goal-panel.js"></script>
   <script src="duel-search.js"></script>
   <script src="sequence-layout.js"></script>
+  <dialog id="focusDialog" aria-labelledby="focusTitle"></dialog>
+  <script src="../../core/coach.js"></script>
   <script src="review.js"></script>
+  <script src="focus.js"></script>
 </body>
 </html>

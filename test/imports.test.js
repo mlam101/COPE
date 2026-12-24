@@ -64,6 +64,13 @@ test('ZIP, 7z, BZ2 and RAR only extract the selected demo and reuse identical co
     assert.deepEqual(fs.readFileSync(result),sample);
   }
   assert.equal(fs.readdirSync(directory).length,1);
+  const [file] = fs.readdirSync(directory);
+  assert.match(file, /^duellens-/);
+  const legacy = path.join(directory, file.replace(/^duellens-/, 'cope-'));
+  fs.renameSync(path.join(directory, file), legacy);
+  const reused = await prepare({source:path.join(dir,'match.rar'),directory,binary,
+    report:()=>{},signal:new AbortController().signal});
+  assert.equal(reused,legacy);
   await assert.rejects(prepare({source:path.join(dir,'match.zip'),directory,binary,report:()=>{},signal:new AbortController().signal,choose:()=>-1}),/cancel/);
   assert.equal(fs.readdirSync(directory).length,1);
 });

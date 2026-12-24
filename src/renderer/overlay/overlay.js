@@ -55,6 +55,7 @@ api.on('overlay:cycle', () => {
 function applySettings() {
   window.Locale?.use(O.settings?.language);
   const s = O.settings; if (!s) return;
+  CoachHud.configure(s);
   document.body.classList.toggle('still', s.animate === false);
   applyDensity();
   const root = $('root');
@@ -164,7 +165,7 @@ document.addEventListener('pointercancel', endDrag);
 function tr() { return (O.analysis && O.analysis.tickrate) || (O.header && O.header.meta.tickrate) || 64; }
 const displayClock = new window.DemoSync.DisplayClock();
 function nowTick() {
-  return displayClock.tick(O.sync, performance.timeOrigin + performance.now(), tr());
+  return Coach.viewTick(O.analysis,displayClock.tick(O.sync, performance.timeOrigin + performance.now(), tr()),O.sync);
 }
 
 function roundAt(tick) {
@@ -201,14 +202,22 @@ function speedAt(tick, duel) {
 }
 // Cache integer samples shared by the graph and keyboard across adjacent frames.
 const samples = new Map();
-let sampleAnalysis;
+let sampleAnalysis, shotsAtTick = new Map();
 function speedNow(t) {
   t = Math.floor(t);
   if (O.analysis !== sampleAnalysis || samples.size > 2048) {
     samples.clear();
-    sampleAnalysis = O.analysis;
+    if (sampleAnalysis !== O.analysis) {
+      sampleAnalysis = O.analysis;
+      shotsAtTick = new Map((O.analysis?.fireMarks || []).filter(f => f.verdict && f.speed != null).map(f => [f.tick, f]));
+    }
   }
-  if (!samples.has(t)) samples.set(t, speedAt(t, traceDuelAt(t)));
+  if (!samples.has(t)) {
+    const current = speedAt(t, traceDuelAt(t));
+    const shot = shotsAtTick.get(t);
+    samples.set(t, shot && current && !current.dead ? { ...current, speed: shot.speed, limit: shot.limit,
+      weapon: shot.weapon, point: { ...current.point, air: shot.airborne } } : current);
+  }
   return samples.get(t);
 }
 function displaySpeed(tick, current) {
@@ -234,11 +243,11 @@ function traceDuelAt(tick) {
 function renderChip(tick) {
   const s = O.sync, chip = $('chip');
   let text, cls = '';
-  if (!O.header) text = 'No demo loaded in COPE';
+  if (!O.header) text = 'No demo loaded in DuelLens';
   else if (s?.aiming) text = 'Selecting camera · ' + (O.analysis?.player.name || '');
   else if (s?.noCameraTarget) text = 'Waiting for a player in the CS2 camera';
   else if (O.loading) text = 'Loading ' + (O.loading.name || 'player') + '…';
-  else if (!O.analysis) text = 'Pick a player in COPE';
+  else if (!O.analysis) text = 'Pick a player in DuelLens';
   else if (s?.awaitingSeek) text = 'Waiting for CS2 to confirm the seek';
   else if (s?.netcon && tick == null) text = 'Waiting for the selected demo in CS2';
   else if (!s || (!s.netcon && (s.gsiAge == null || s.gsiAge > 3000))) {
@@ -250,7 +259,7 @@ function renderChip(tick) {
     // player · round · demo playback speed · manual sync nudge (only when not zero)
     text = `${O.analysis.player.name} · Round ${r ? r.index + 1 : '?'} · ${speed === 0 ? 'paused' : speed + '× speed'}${s.offsetTicks ? ` · sync ${s.offsetTicks > 0 ? '+' : ''}${(s.offsetTicks / tr()).toFixed(2)}s` : ''}`;
     cls = 'live';
-    if (s.playerLocked) {
+    if (s.playerLocked || s.focus?.pov) {
       const observed = s.gsiAge != null && s.gsiAge < 3000 && O.header.players?.find(p => p.steamid === s.spectating);
       if (observed && observed.steamid !== O.analysis.player.steamid) {
         text += ' · Camera ' + observed.name;
@@ -259,7 +268,7 @@ function renderChip(tick) {
     }
   }
   chip.className = 'chip ' + cls + (drag?.w === chip ? ' dragging' : '');
-  $('chipText').innerHTML = `<span class="brand">COPE</span> ${F.esc(text)}`;
+  $('chipText').textContent = text;
 }
 
 function renderDuel(tick, st) {
@@ -293,7 +302,7 @@ function renderDuel(tick, st) {
     <div class="d-head"><span class="d-title">Duel ${d.id} · R${d.round}${d.opening ? ' · opening' : ''}</span>${live && !resolved ? '<span class="d-live">LIVE</span>' : ''}</div>
     <div class="d-vs"><span class="me">${F.esc(O.analysis.player.name)}</span><span class="x">vs</span><span class="en">${F.esc(d.enemyName)}</span></div>
     <div class="d-wp"><span>${F.esc(F.weapon(d.weapon))} · ${d.healthStart ?? '–'} HP</span><span>${F.esc(F.weapon(d.enemyWeapon))} · ${d.enemyHealthStart ?? '–'} HP</span></div>
-    <div class="shots">${shown.map((s) => s.accurate == null ? '<span title="Unknown speed">?</span>' : s.accurate ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
+    <div class="shots">${shown.map((s) => F.shotOK(s) == null ? '<span title="Unknown speed">?</span>' : F.shotOK(s) ? `<i class="shot ${s.hit ? 'hit' : 'miss'}${s.headshot ? ' hs' : ''}${s.taggedSlowdown ? ' tag' : ''}" title="${s.tick} · ${Math.round(s.speed)} u/s"></i>` : `<i class="shot x ${s.hit ? 'hit' : 'miss'}" title="${s.tick} · ${Math.round(s.speed)} u/s">✕</i>`).join('') || '<span class="dim">no shots yet</span>'}</div>
     <div class="d-stats">
       <div class="st"><span>Hits</span><b>${hits}/${shown.length}</b></div>
       <div class="st"><span>Accuracy</span><b>${shown.length ? Math.round((hits / shown.length) * 100) + '%' : '–'}</b></div>
@@ -323,7 +332,7 @@ const visibleShots = [];
 let pointer = null, hoveredShot = null;
 let pressedMarker = null, markerInteractive = false;
 function syncMarkerMouse() {
-  const active = !O.edit && !!(hoveredShot || pressedMarker);
+  const active = !O.edit && !O.settings?.captureMode && !!(pointer || pressedMarker);
   if (active === markerInteractive) return;
   markerInteractive = active;
   spark.style.cursor = active ? 'pointer' : '';
@@ -331,7 +340,7 @@ function syncMarkerMouse() {
 }
 function updateShotHover() {
   let nearest = null;
-  if (pointer && visibleShots.length && !O.edit && !drag && !$('w-speed').classList.contains('hidden')) {
+  if (pointer && !O.settings?.captureMode && visibleShots.length && !O.edit && !drag && !$('w-speed').classList.contains('hidden')) {
     const rect = spark.getBoundingClientRect();
     const x = (pointer.x - rect.left) * spark.clientWidth / rect.width;
     const y = (pointer.y - rect.top) * spark.clientHeight / rect.height;
@@ -352,10 +361,15 @@ function updateShotHover() {
     $('shotTitle').textContent = `${F.weapon(shot.weapon)} · Tick ${shot.tick}`;
     const outcome = shot.headshot ? 'Headshot' : shot.hit ? 'Hit' : 'Miss';
     const result = [outcome];
+    if (shot.verdict) result.push(F.verdict(shot));
+    const notes = F.shotNotes(shot);
+    if (notes) result.push(notes);
     if (duelShot?.damage > 0) result.push(`${duelShot.damage} damage`);
     if (shot.speed != null && shot.limit != null) {
-      result.push(shot.speed <= shot.limit ? 'Within limit' : `+${Math.round(shot.speed - shot.limit)} u/s over`);
-      if (duelShot?.accurateForMs != null) result.push(`${duelShot.accurateForMs} ms within limit`);
+      if (shot.withinLimit ?? shot.speed <= shot.limit) result.push('Within limit');
+      else result.push(shot.speed > shot.limit ? '+' + +(shot.speed - shot.limit).toFixed(2) + ' u/s over' : Messages.local('Above speed limit'));
+      const stopped = shot.verdict ? shot.stoppedBeforeMs : duelShot?.accurateForMs;
+      if (stopped != null) result.push(`${Math.round(stopped)} ms within limit`);
     }
     $('shotResult').textContent = result.join(' · ');
     const speed = shot.speed == null ? 'Speed unknown' : `${Math.round(shot.speed)} u/s`;
@@ -425,6 +439,7 @@ function layoutImpacts(impacts, left, right) {
   return groups;
 }
 function renderSpeed(tick, st, cur) {
+  if (!cur) CoachHud.clear();
   const d = st.active;
   const max = 260;
   if (!cur) { $('spdVal').textContent = '–'; $('spdState').textContent = 'NO SAMPLE'; $('spdState').className = 'spd-state'; $('hudWeapon').textContent = $('hudLimit').textContent = $('spdOver').textContent = ''; $('gFill').style.width = $('gZone').style.width = '0'; $('gLimit').style.left = '-10px'; sctx.clearRect(0, 0, spark.width, spark.height); return; }
@@ -458,13 +473,13 @@ function renderSpeed(tick, st, cur) {
   fill.className = 'g-fill ' + (state === 'cs' ? 'acc' : state);
   const se = $('spdState'); se.textContent = label; se.className = 'spd-state ' + state;
 
-  // graph: last 4 s, always on (in and out of duels)
+  // The graph and keyboard history share the same horizontal axis.
   if (!COL.ink) Object.assign(COL, { ink: css('--ink'), ink3: css('--ink-3'), zone: css('--zone'), edge: css('--zone-edge'), hit: css('--hit'), miss: css('--miss'), serious: css('--serious'), critical: css('--critical'), font: css('--font') });
   const dpr = window.devicePixelRatio || 1, W = spark.clientWidth, H = spark.clientHeight;
   if (spark.width !== Math.round(W * dpr) || spark.height !== Math.round(H * dpr)) { spark.width = Math.round(W * dpr); spark.height = Math.round(H * dpr); }
   sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   sctx.clearRect(0, 0, W, H);
-  const span = 4 * tr(), t1 = tick, t0 = t1 - span;
+  const span = CoachHud.span() * tr(), t1 = tick, t0 = t1 - span;
   const hurts = (O.analysis.hurtMarks || []).filter(h => h.tick >= t0 + 1 && h.tick <= t1);
   const m = { l: 30, r: 6, t: hurts.length ? 39 : 8, b: 16 };
   const X = (t) => m.l + ((t - t0) / span) * (W - m.l - m.r), Y = (v) => H - m.b - (Math.min(v, max) / max) * (H - m.t - m.b);
@@ -503,7 +518,9 @@ function renderSpeed(tick, st, cur) {
   // tick axis
   sctx.fillStyle = COL.ink3; sctx.font = '600 10px ' + COL.font;
   sctx.textAlign = 'center';
-  for (let t = Math.ceil(t0 / tr()) * tr(); t <= t1; t += tr()) sctx.fillText(t, X(t), H - 3);
+  const step=Math.max(1,Math.round(tr()*CoachHud.span()/Math.max(3,Math.floor(W/74))));
+  for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) sctx.fillText(t, X(t), H - 3);
+  CoachHud.draw(t0,t1,m.l,m.r);
   // hits taken: ▼ at the hit, and when the bullet slowed the player (tagging) the speed
   // lost is shaded red between the speed before the hit and the line, until it recovers
   const impacts = [];
@@ -552,15 +569,21 @@ function renderSpeed(tick, st, cur) {
     const known = f.speed != null && f.limit != null;
     const x = X(f.tick), y = known ? Y(f.speed) : m.t + 6;
     visibleShots.push({ x, y, shot: f, duelShot: ds });
-    if (f.speed == null || f.limit == null) {
+    if (f.speed == null || f.limit == null || (f.verdict && f.shotAccurate == null)) {
       sctx.textAlign = 'center'; sctx.fillStyle = COL.ink; sctx.fillText('?', x, y + 4);
       continue;
     }
-    const accurate = ds ? ds.accurate : f.speed <= f.limit;
+    const accurate = f.verdict ? f.shotAccurate : ds ? F.shotOK(ds) : f.speed <= f.limit;
     const col = f.hit ? COL.hit : COL.miss;
     // marker size: ~20% smaller than before (dot r 4, X arm 3.6)
     sctx.beginPath(); sctx.arc(x, y, 6, 0, Math.PI * 2); sctx.fillStyle = 'rgba(11,14,20,.92)'; sctx.fill();
-    if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
+    if (f.verdict==='in_air' || f.verdict==='recovering') {
+      sctx.strokeStyle=col;sctx.lineWidth=2;sctx.beginPath();
+      sctx.moveTo(x-4,y+3);sctx.lineTo(x,y-4);sctx.lineTo(x+4,y+3);
+      if (f.verdict==='recovering') {sctx.lineTo(x,y+5);sctx.lineTo(x-4,y+3);}
+      sctx.stroke();
+    }
+    else if (accurate) { sctx.beginPath(); sctx.arc(x, y, 4, 0, Math.PI * 2); sctx.fillStyle = col; sctx.fill(); }
     else { sctx.strokeStyle = col; sctx.lineWidth = 2.2; sctx.lineCap = 'round'; sctx.beginPath(); sctx.moveTo(x - 3.6, y - 3.6); sctx.lineTo(x + 3.6, y + 3.6); sctx.moveTo(x + 3.6, y - 3.6); sctx.lineTo(x - 3.6, y + 3.6); sctx.stroke(); }
     if (f.headshot) { sctx.beginPath(); sctx.arc(x, y, 6.5, 0, Math.PI * 2); sctx.strokeStyle = COL.hit; sctx.lineWidth = 1.3; sctx.stroke(); }
   }
@@ -646,7 +669,7 @@ $('optionsPanel').addEventListener('click', async (event) => {
 
 function renderSummary() {
   const el = $('sumBody');
-  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in COPE.</div>'; return; }
+  if (!O.analysis) { el.innerHTML = '<div class="dim">Select a player in DuelLens.</div>'; return; }
   const s = O.analysis.summary;
   el.innerHTML = `<div class="s-name">${F.esc(O.analysis.player.name)}</div><div class="s-sub">${s.duels} duels this match</div>
     <div class="s-row"><span>Duels W–L–T</span><b>${s.won}–${s.lost}–${s.traded}</b></div>
@@ -666,6 +689,7 @@ function renderSummary() {
 let lastFrameTick, lastFrameAnalysis, lastFrameSync, lastLoading, lastNoTarget;
 function renderFrame() {
   const tick = nowTick();
+  CoachHud.update(tick);
   const connectionChanged = O.sync?.netcon !== lastFrameSync?.netcon;
   if (O.sync !== lastFrameSync || O.analysis !== lastFrameAnalysis || O.loading !== lastLoading) renderChip(tick);
   lastFrameSync = O.sync;

@@ -1,5 +1,5 @@
 'use strict';
-const { Worker } = require('node:worker_threads');
+const Worker = require('./reader-process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { ipcMain, dialog } = require('electron');
@@ -97,12 +97,25 @@ function install(app, context) {
   let cached, pathJob;
   async function run(ctx, key, file, paths = false) {
     if (job && !paths) await job.terminate();
+    if (!file && await fs.stat(require('./review-cache').filename(cacheDir,key,paths)).catch(()=>null)) {
+      const thread = new (require('node:worker_threads').Worker)(path.join(__dirname,'review-cache.js'),
+        {workerData:{dir:cacheDir,key,paths}});
+      const saved = await new Promise(resolve => {
+        thread.once('message',resolve);
+        thread.once('error',()=>resolve(null));
+        thread.once('exit',()=>resolve(null));
+      });
+      if (context().key !== key) throw Error('Changed demo');
+      if (paths ? saved : saved?.smokeShots) return saved;
+    }
     const worker = new Worker(path.join(__dirname, 'review-worker.js'), {
       workerData: {
         file: file || ctx.file,
         player: file ? ctx.player : null,
+        board: file || paths ? undefined : ctx.board,
         paths,
         cacheDir: file ? null : cacheDir,
+        analysisDir: file || paths ? null : path.join(app.getPath('userData'), 'analysis-cache'),
         key,
       },
     });
@@ -153,8 +166,8 @@ function install(app, context) {
   handle('save', async ({ win }, type, bytes) => {
     if (!['pdf', 'json', 'png', 'webm', 'csv'].includes(type)) return false;
     const r = await dialog.showSaveDialog(win, {
-      defaultPath: 'COPE-review.' + type,
-      filters: [{ name: 'COPE', extensions: [type] }],
+      defaultPath: 'DuelLens-review.' + type,
+      filters: [{ name: 'DuelLens', extensions: [type] }],
     });
     if (r.canceled || !r.filePath.toLowerCase().endsWith('.' + type)) return false;
     if (type === 'pdf')

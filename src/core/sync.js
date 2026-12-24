@@ -191,7 +191,7 @@ class DisplayClock {
       const dt = (now - prev.time) / 1000;
       const predicted = prev.tick + rate * tr * dt;
       const error = target - predicted;
-      // Small console seeks must snap too, even when triggered outside COPE.
+      // Small console seeks must snap too, even when triggered outside DuelLens.
       if (Math.abs(error) <= (s.netcon ? 2 : 0.5 * tr)) {
         const correction = s.netcon ? Math.sign(error) * Math.max(0, Math.abs(error) - 0.6) : error;
         tick = Math.max(prev.tick, predicted + correction * (1 - Math.exp(-dt / 0.3)));

@@ -10,7 +10,7 @@ const { ForegroundWatcher, parseLine, overlayShouldShow, shortcutContext } = req
 
 test('only the foreground process can claim shortcuts, even with stale Electron focus', () => {
   const game = parseLine('cs2|10|False');
-  const local = parseLine('COPE|' + process.pid + '|False');
+  const local = parseLine('DuelLens|' + process.pid + '|False');
   assert.equal(shortcutContext(game, false), 'game');
   assert.equal(shortcutContext(game, true), 'game');
   assert.equal(shortcutContext(local, false), '');
@@ -122,10 +122,10 @@ test('overlay shows only while CS2 is the active window', () => {
 test('upgrading COPE reuses the installed GSI file without creating another stream', t => {
   const dir = tmp('legacy-gsi');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const file = path.join(dir, 'gamestate_integration_duellens.cfg');
-  assert.equal(defaultGsiToken(dir), 'COPE');
-  fs.writeFileSync(file, cfgText({ token: 'duellens' }).replace('"COPE"', '"DuelLens"'));
+  const file = path.join(dir, 'gamestate_integration_COPE.cfg');
   assert.equal(defaultGsiToken(dir), 'duellens');
+  fs.writeFileSync(file, cfgText({ token: 'COPE' }).replace('"DuelLens"', '"COPE"'));
+  assert.equal(defaultGsiToken(dir), 'COPE');
   assert.equal(ensureCfg({ token: defaultGsiToken(dir) }, dir).changed, false);
   const opts = { token: 'existing' };
   const migrated = ensureCfg(opts, dir);
@@ -134,5 +134,34 @@ test('upgrading COPE reuses the installed GSI file without creating another stre
   assert.equal(ensureCfg(opts, dir).changed, false);
   assert.deepEqual(fs.readdirSync(dir), [path.basename(file)]);
   fs.unlinkSync(file);
-  assert.equal(path.basename(ensureCfg({}, dir).file), 'gamestate_integration_COPE.cfg');
+  const fresh = ensureCfg({}, dir).file;
+  assert.equal(path.basename(fresh), 'gamestate_integration_duellens.cfg');
+  assert.equal(defaultGsiToken(dir), 'duellens');
+  const sample = path.join(__dirname, '../config', path.basename(fresh));
+  assert.equal(fs.readFileSync(sample, 'utf8').replace(/\r\n/g, '\n'), cfgText());
+});
+
+test('2D events reuse the recording identity and disappear on change, damage or eviction', t => {
+  const dir = tmp('review'), demo = path.join(dir,'match.dem');
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  fs.writeFileSync(demo,'data');
+  const cache = new AnalysisCache(dir);
+  const meta = {shotEngine:{status:'ready'}};
+  const raw = {meta, players:[], rounds:[], deaths:[], hurts:[], fires:[{tick:73}], prediction:'omitted'};
+  cache.write(demo,{header:{meta},players:{}});
+  cache.saveReview(demo,raw);
+  const copy = new AnalysisCache(dir).readReview(demo);
+  assert.deepEqual(copy.fires,raw.fires);
+  assert.equal(copy.prediction,undefined);
+  const file = cache.reviewFile(cache.keyFor(demo).key);
+  fs.writeFileSync(file,'broken');
+  assert.equal(cache.readReview(demo),undefined);
+  cache.saveReview(demo,raw);
+  fs.writeFileSync(demo,'different');
+  assert.equal(cache.readReview(demo),undefined);
+  cache.write(demo,{header:{meta},players:{}});
+  assert.equal(fs.existsSync(file),false);
+  cache.saveReview(demo,raw);
+  cache.clear();
+  assert.equal(cache.readReview(demo),undefined);
 });

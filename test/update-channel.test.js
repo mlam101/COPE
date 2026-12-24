@@ -52,7 +52,7 @@ test('stable channel downloads only final packages and reports verified progress
   assert.equal(result.next, stable);
   assert.equal(result.notes, notes);
   assert.deepEqual(requests, ['https://raw.githubusercontent.com/example/COPE/cope-updates/latest.json',
-    'https://github.com/example/COPE/releases/download/v2.0.0/COPE-Installation-2.0.0-x64.exe']);
+    'https://github.com/example/COPE/releases/download/v2.0.0/DuelLens-Installation-2.0.0-x64.exe']);
   assert(events.some(e => e.phase === 'downloading' && e.bytes === e.total));
   assert.equal((await updates.check()).phase, 'ready');
   assert.equal(requests.length, 3);

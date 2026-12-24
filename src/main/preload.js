@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const CHANNELS = ['batch:progress','review:search','review:goals','review:progress','review:history','demo:loaded', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status', 'import:progress', 'import:choices'];
+const CHANNELS = ['batch:progress','review:search','review:goals','review:progress','review:history','demo:loaded', 'demo:preview', 'timeline:progress', 'player:prepare', 'player:loading', 'player:stage', 'player:commit', 'status', 'sync', 'settings', 'overlay:edit', 'overlay:visible', 'overlay:cycle', 'replay:status', 'updates:status', 'import:progress', 'import:choices'];
 
 contextBridge.exposeInMainWorld('api', {
   weaponCatalog: () => ipcRenderer.invoke('weapons:catalog'),
@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   reviewPath:(key)=>ipcRenderer.invoke('review:path',key),
   reviewRead:(key,file)=>ipcRenderer.invoke('review:read',key,file),
   reviewCamera:(key,target,tick)=>ipcRenderer.invoke('review:camera',key,target,tick),
+  focusReplay:(key,player,kind,tick)=>ipcRenderer.invoke('demo:focus',key,player,kind,tick),
   reviewSave:(type,data)=>ipcRenderer.invoke('review:save',type,data),
   downloadDemo: url => ipcRenderer.invoke('import:link',url),
   chooseEntry: index => ipcRenderer.invoke('import:choose',index),
@@ -37,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   removeBookmark: id => ipcRenderer.invoke('bookmarks:remove', id),
   openDemo: () => ipcRenderer.invoke('demo:open'),
   openDemoFile: (file) => ipcRenderer.invoke('demo:openPath', webUtils.getPathForFile(file)),
+  prioritizePlayer: (loadId, id) => ipcRenderer.send('demo:priority', loadId, id),
   selectPlayer: (steamid) => ipcRenderer.invoke('player:select', steamid),
   playerReady: (generation) => ipcRenderer.send('player:ready', generation),
   playerCached: (loadId, steamid) => ipcRenderer.send('player:cached', loadId, steamid),

@@ -27,5 +27,31 @@
   const csShort = { 'counter-strafed': 'Opposite key', 'braked-mixed': 'Key + hit', 'braked-hit': 'After hit', braked: 'Braked', 'braked-no-input': 'No inputs', stationary: 'In limit', moving: 'Moving' };
   // Backward-compatible with sync samples recorded before displayRate existed.
   const playbackRate = s => s.rate === 0 ? 0 : s.displayRate ?? +s.rate.toFixed(3);
-  window.F = { playbackRate, esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
+  const shotOK = s => s.verdict ? s.shotAccurate : s.accurate;
+  const stopped = s => s.verdict ? s.stoppedBeforeMs : s.accurateForMs;
+  const label = key => typeof Messages === 'undefined' ? key : Messages.local(key);
+  function verdict(s) {
+    const text = { accurate: 'Ready to fire', moving: 'Moving shot', in_air: 'Airborne shot',
+      recovering: 'Recovering', at_limit: 'At the limit', unknown: 'Unknown verdict' };
+    if (s.verdict) return label(text[s.verdict] || 'Unknown verdict');
+    return label(s.accurate == null ? 'Unknown speed' : s.accurate ? 'Within speed limit' : 'Above speed limit');
+  }
+  function shotNotes(s) {
+    const cause = { landing: 'After landing', scoped: 'After zoom', drew: 'After draw' }[s.recoveryCause];
+    const r = s.recovery;
+    return [s.verdictSource === 'local' && label('Local speed only'),
+      s.verdictSource === 'speed' && label('Speed model'),
+      s.burstShot === 1 && label('Burst opener'),
+      cause && label(cause) + ' · ' + ms(s.sinceCauseMs),
+      r?.ticks > 0 && label('Estimated wait') + ' ≈ ' + ms(r.remainingMs),
+      r?.ticks > 0 && label('Excess inaccuracy') + ' +' + num(r.excess, 5),
+      r && s.verdict !== s.officialVerdict && label('Official verdict') + ' · ' + verdict({verdict:s.officialVerdict}),
+      s.recoverySkip === 'stance' && label('Stance uncertain'),
+      s.tooEarlyMs != null && ms(s.tooEarlyMs) + label(' too early'),
+      s.keptMoving && label('No stop within 0.5 s'),
+      s.punchDeg != null && label('Aim punch') + ' ' + num(s.punchDeg, 2) + '°',
+      s.punchRemainingMs > 0 && label('Aim punch clears in') + ' ≈ ' + ms(s.punchRemainingMs)
+    ].filter(Boolean).join(' · ');
+  }
+  window.F = { shotOK, stopped, verdict, shotNotes, playbackRate, esc, pct, num, ms, weapon, outcome, clock, csLabel, csShort, OUTCOME };
 })();

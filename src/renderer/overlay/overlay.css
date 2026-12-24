@@ -25,7 +25,7 @@ kbd { font-family: var(--mono); font-size: 11px; background: #0003; border-radiu
 .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
 .chip.live .dot { background: var(--good); box-shadow: 0 0 8px var(--good); }
 .chip.warn .dot { background: var(--warning); }
-.chip .brand { color: var(--accent); font-weight: 800; }
+.chip .brand { flex: none; }
 
 /* duel card */
 #w-duel { width: 330px; z-index: 1; background: rgba(11,14,20,.84); overflow-y: auto; scrollbar-width: thin; }
@@ -174,6 +174,7 @@ body.still * { transition: none !important; animation: none !important; }
 #shotHover::before { content: ''; position: absolute; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #121216, inset 0 0 0 1px #121216; }
 .shot-tip { position: absolute; top: 11px; left: 12px; display: grid; gap: 2px; width: max-content; padding: 7px 10px; border: 1px solid #ffffff50; border-radius: 4px; background: #171719; color: #ecece8; font: 600 12px/1.35 var(--font); font-variant-numeric: tabular-nums; }
 .shot-tip strong { color: #fff; }
+.shot-tip { max-width: 240px; white-space: normal; }
 .shot-tip span:last-child { color: #c8c8c6; }
 #shotHover.to-left .shot-tip { left: auto; right: 12px; }
 #shotHover.above .shot-tip { top: auto; bottom: 11px; }
@@ -214,3 +215,23 @@ body.still * { transition: none !important; animation: none !important; }
 #upLock b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-left:auto }
 #upcoming #upLock:is(:hover,[aria-pressed=true]) { color:#ffcd72; border-color:#ffcd7285; background:#f2b33d16 }
 #upLock[aria-pressed=false] path { d:path('M5 8V5a4 4 0 0 1 8 0M9 12v1') }
+#keyHistory {display:block;width:100%;height:18px;pointer-events:none}
+.withKeys #keyHistory {height:78px}
+#coachReading {display:flex;align-items:center;font:600 11px/1.4 var(--font);gap:12px;padding-top:4px;color:#ccd5de}
+#coachLead {color:#b4d7fb;white-space:nowrap}
+#coachHint {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#w-playback {display:flex;align-items:flex-end;gap:4px}
+#focusBar {display:grid;grid-template-columns:30px 87px 30px 30px;grid-template-rows:repeat(3,24px);gap:3px;padding:6px;background:#101013da}
+#focusBar button {color:#f1f3f5;background:#18191c;border:1px solid #ffffff44;font:600 11px var(--font);border-radius:3px;cursor:pointer}
+#focusBar button:hover {background:#36393c}
+#focusBar button:disabled {opacity:.5;cursor:default}
+#focusBar button[hidden] {display:none}
+#focusCount {color:#f7bd61!important}
+#focusDeath {grid-area:2/1/3/4}
+#focusBack {grid-area:2/1/3/5;z-index:1}
+#lessZoom {grid-area:3/1}
+#zoomReadout {grid-area:3/2}
+#moreZoom {grid-area:3/3}
+#captureToggle {grid-area:1/4/2/5}
+body.cleanHud:not(.edit) :is(#w-playback,.w-handle,#hudOptions,#chip,#upcoming,#shotHover) {display:none!important}
+body.killerView:not(.edit) :is(#w-speed,#w-keys,#w-duel,#w-summary) {visibility:hidden!important}

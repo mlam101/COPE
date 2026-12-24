@@ -1,7 +1,7 @@
 // Reference speed distributions from "CS2 Run & Gun: What the data shows"
 // (https://pirateswap.com/data-jeff, Speedgraph section, read 2026-12-10).
 // Same buckets as Stats.DIST_BUCKETS: share of bullets per 5% of the weapon's top speed.
-// Their rules match COPE rules: AK-47, M4A4, M4A1-S, FAMAS, Galil AR, AUG, SG 553 and Deagle,
+// Their rules match DuelLens rules: AK-47, M4A4, M4A1-S, FAMAS, Galil AR, AUG, SG 553 and Deagle,
 // bullets in the 2 s before each kill. first = first bullet of each duel, every = every bullet.
 (function (root) {
   const ProSpeedRef = {

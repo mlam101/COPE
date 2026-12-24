@@ -9,7 +9,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 
-const CORE = ['analyze.js', 'demo-loader.js', 'movement-samples.js', 'batch.js', 'weapons.js', 'weapon-limits.js', 'weapon-versions.js', 'stats.js'];
+const CORE = ['analyze.js', 'coach.js', 'shot-engine.js', 'demo-loader.js', 'movement-samples.js', 'batch.js', 'weapons.js', 'weapon-limits.js', 'weapon-versions.js', 'stats.js'];
 const MAX_DEMOS = 60;
 
 // all is set only after every shooter has been analyzed.
@@ -34,6 +34,14 @@ class AnalysisCache {
     // existing curves after the switch to columnar reads. Future edits get a new key.
     // The optional event batch for goals leaves regular analyses unchanged.
     this.version = ({
+      // 0.4.27 shares snapshots and changes transfer and storage only.
+      '5322ee18c487': '7c2045d682ba', '25346dd2ff91': '7c2045d682ba', '947d51e1688f': '7c2045d682ba',
+      // 0.4.25 schedules the input probe earlier, using the same final tick extent.
+      '93baf19df314': '7c2045d682ba', '389c4b318daf': '7c2045d682ba', 'a2832431febd': '7c2045d682ba',
+      // 0.4.24 overlaps parsing and changes gzip levels, not the saved analysis.
+      c2be3eff962d: '7c2045d682ba', '3116131f4023': '7c2045d682ba', '43e350a4d544': '7c2045d682ba',
+      // 0.4.21 only exports the existing tick reader for partial checkpoints.
+      '1dab03098410': '7d25263ba36b',
       '8fd2c006645a': '15edd098009d', '2b7f3242eff3': '15edd098009d',
       ffdc728701e0: 'b3226dfd7253',
     })[fingerprint] ?? fingerprint;
@@ -47,6 +55,35 @@ class AnalysisCache {
   }
 
   fileOf(key) { return path.join(this.dir, key + '.json.gz'); }
+
+  // Match review needs the annotated events but none of the movement curves.
+  // Keep this small companion under the same validity and eviction rules.
+  reviewFile(key) { return path.join(this.dir, key + '.review.json.gz'); }
+
+  saveReview(file, { meta, players, rounds, fires, hurts, deaths }) {
+    if (meta.shotEngine?.status !== 'ready') return;
+    try {
+      const { key } = this.keyFor(file);
+      if (!fs.existsSync(this.fileOf(key))) return;
+      const target = this.reviewFile(key);
+      const data = { key, meta, players, rounds, fires, hurts, deaths };
+      fs.writeFileSync(target + '.tmp', zlib.gzipSync(JSON.stringify(data), { level: 1 }));
+      fs.renameSync(target + '.tmp', target);
+    } catch { /* Optional, the review worker can read the original. */ }
+  }
+
+  readReview(file) {
+    try {
+      const { key } = this.keyFor(file);
+      const bytes = fs.readFileSync(this.reviewFile(key));
+      const data = JSON.parse(zlib.gunzipSync(bytes, { maxOutputLength: 64 * 1024 * 1024 }));
+      if (data.key !== key || data.meta?.shotEngine?.status !== 'ready' ||
+          !versions.compatible(data.meta.weaponData) ||
+          ![data.players, data.rounds, data.fires, data.hurts, data.deaths].every(Array.isArray)) return;
+      if (data.meta.weaponData) data.meta.weaponData = versions.resolve(data.meta.weaponData.patch);
+      return data;
+    } catch { return undefined; }
+  }
 
   summaryFile(key) { return path.join(this.dir, key + '.batch.json'); }
 
@@ -82,12 +119,13 @@ class AnalysisCache {
 
   // entry: { header, players: { steamid: analysis }, all }
   write(file, entry) {
+    if (entry.header?.meta?.shotEngine?.status === 'failed') return false;
     let id;
     try { id = this.keyFor(file); } catch { return false; }
     const data = { version: this.version, file: id.abs, size: id.size, mtimeMs: id.mtimeMs, savedAt: Date.now(), ...entry };
     try {
       const tmp = this.fileOf(id.key) + '.tmp';
-      fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: 6 }));
+      fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(data), { level: 1 }));
       fs.renameSync(tmp, this.fileOf(id.key));
       this.writeSummary(id.key, batchSummary(data));
       this.updateIndex(id.key, data);
@@ -106,7 +144,7 @@ class AnalysisCache {
     idx.unshift({ key, file: data.file, map: h.meta && h.meta.map, rounds: (h.rounds || []).length, players: Object.keys(data.players || {}).length, savedAt: data.savedAt });
     const drop = idx.slice(MAX_DEMOS); idx = idx.slice(0, MAX_DEMOS);
     for (const e of [...replaced, ...drop]) {
-      for (const file of [this.fileOf(e.key), this.summaryFile(e.key)]) {
+      for (const file of [this.fileOf(e.key), this.summaryFile(e.key), this.reviewFile(e.key)]) {
         try { fs.unlinkSync(file); } catch { /* gone */ }
       }
     }

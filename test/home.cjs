@@ -16,7 +16,7 @@ async function launch() {
   app = await _electron.launch({ executablePath: binary || require('electron'),
     args: [...(binary ? [] : [root]), '--user-data-dir=' + profile], cwd: root });
   await app.firstWindow();
-  for (const w of app.windows()) if (await w.title() === 'COPE') page = w;
+  for (const w of app.windows()) if (await w.title() === 'DuelLens') page = w;
   assert.ok(page);
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(15000);

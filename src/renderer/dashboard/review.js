@@ -312,14 +312,43 @@ window.Review = (() => {
     }
   }
   function showEarly() {
-    if ($('rvFallback')) return;
+    if ($('rvFallback') || !S.analysis) return;
     const host = document.createElement('div');
     host.id = 'rvFallback';
-    root.append(host);
-    host.append($('app'));
-    $('rvEarly').hidden = true;
-    renderDuelTable();
-    selectDuel(S.selectedDuel);
+    const tabs = document.createElement('div');
+    tabs.className = 'rvModes rvDuelTabs';
+    const changePane = id => {
+      duelPane = host.dataset.panel = id;
+      for (const b of tabs.children) b.setAttribute('aria-pressed',String(b.dataset.panel === id));
+      if (id === 'weapons') renderBuckets();
+      if (id === 'sequence') {
+        renderDuelTable();
+        selectDuel(S.selectedDuel);
+      }
+    };
+    for (const [id,label] of [['sequence',t('Sequences')],['report',t('Player report')],['weapons',t('Weapons and accuracy')]]) {
+      const button = document.createElement('button');
+      button.dataset.panel = id;
+      button.textContent = label;
+      button.onclick = () => changePane(id);
+      tabs.append(button);
+    }
+    root.querySelector('.dlWorkspace').append(host);
+    host.append(tabs,$('app'));
+    changePane(duelPane);
+  }
+  function showPendingMap(failed=false) {
+    const status = failed ? t('2D map unavailable. Your duels are still accessible.') + btn('Retry', t('Retry')) :
+      '<p id="rvStage">'+t('Reading demo…')+'</p><div class="work-track"><progress id="rvLoadBar" aria-labelledby="rvStage"></progress></div>';
+    root.innerHTML = '<div class="dlWorkspace">'+MatchLoading.map(status)+'</div>';
+    const pane = root.querySelector('.dlMap');
+    pane.querySelector('strong').textContent = S.header.meta.map;
+    if (failed) {
+      pane.classList.remove('dlSkeleton');
+      pane.setAttribute('aria-busy','false');
+      on('Retry',load);
+    }
+    showEarly();
   }
   function reset() {
     parkWidgets();
@@ -378,15 +407,10 @@ window.Review = (() => {
     const token = gen;
     loading = true;
     error = false;
-    root.innerHTML =
-      '<div class="rvLoad" role="status"><h2>' +
-      t("Preparing match") +
-      '</h2><div class="work-track"><progress id="rvLoadBar" aria-labelledby="rvStage"></progress></div><p id="rvStage">' +
-      t("Reading demo…") +
-      '</p>' +
-      btn('Early', t("View available charts")) +
-      '</div>';
-    on('Early', showEarly);
+    root.replaceChildren();
+    const timer = setTimeout(() => {
+      if (token === gen && loading) showPendingMap();
+    }, S.header.savedPlayers?.length ? 420 : 180);
     try {
       const result = await Promise.all([
         api.reviewRead(S.header.resumeKey),
@@ -411,18 +435,12 @@ window.Review = (() => {
       m = null;
       loading = false;
       error = true;
-      root.innerHTML =
-        hint(
-          t("Analysis unavailable. Check your file and retry."),
-        ) + btn('Retry', t("Retry")) +
-        btn('Early', t("View available charts"));
-      on('Early', showEarly);
+      showPendingMap(true);
       if (drawerPending) {
         drawerEl.close();
         showTab('review');
       }
-      on('Retry', load);
-    }
+    } finally { clearTimeout(timer); }
   }
   const windowStart = d => Math.max(round().start, d.startTick ?? d.firstContactTick);
   function locate(d) {
@@ -627,6 +645,9 @@ window.Review = (() => {
         locate(ds().find((d) => d.id === dashboardDuel));
       }
       render();
+    } else if ($('rvFallback')) {
+      if (duelPane === 'weapons') renderBuckets();
+      else if (duelPane === 'sequence') selectDuel(S.selectedDuel);
     } else load();
   }
   function followDuel(id, pos) {
@@ -693,15 +714,56 @@ window.Review = (() => {
     revealSelection();
     return true;
   }
-  function revealSelection() {
-    const tr = $('duelTable').querySelector('tr.sel');
+  // Rebind after a sort/filter, and touch the DOM only at contact boundaries.
+  let updateDuelTime, centerDuel;
+  function trackDuels(duels) {
+    const locator = $('rvLocate');
+    updateDuelTime = centerDuel = null;
+    if (!locator || duelPane !== 'sequence') return;
+    const rows = [...$('duelTable').querySelectorAll('tbody tr[data-id]')].map((tr, i) => {
+      const duel = duels[i];
+      const when = duel.round < rn ? 'earlier' : duel.round > rn ? 'later' : 'current';
+      tr.dataset.roundTime = when;
+      const label = t({ earlier: 'Earlier round', current: 'Current round', later: 'Later round' }[when]);
+      return { tr, duel, label, icon: tr.querySelector('.rvWhen'), ...ReviewInsights.bounds(duel) };
+    });
+    const labels = {
+      past: ['✓', t('Past duel')], active: ['▶', t('In progress')], future: ['○', t('Upcoming duel')],
+    };
+    let target, previous;
+    function paint(row, time) {
+      const state = ReviewInsights.phase(row, time);
+      if (row.tr.dataset.phase === state) return;
+      row.tr.dataset.phase = state;
+      const [symbol, label] = labels[state];
+      row.icon.textContent = symbol;
+      row.icon.parentElement.title = row.label + ' · ' + label;
+      row.icon.setAttribute('aria-label', row.icon.parentElement.title);
+    }
+    for (const row of rows) paint(row, Math.round(tick));
+    const currentRows = rows.filter(row => row.duel.round === rn);
+    locator.disabled = !currentRows.length;
+    locator.onclick = centerDuel = () => { if (target) revealSelection(target.tr, true); };
+    updateDuelTime = value => {
+      const time = Math.round(value);
+      if (time === previous) return;
+      previous = time;
+      for (const row of currentRows) paint(row, time);
+      const closest = ReviewInsights.nearest(currentRows, time, rn);
+      if (closest === target && locator.textContent) return;
+      target = closest;
+      locator.textContent = '◎ ' + (target ? '#' + target.duel.id : '—');
+    };
+    updateDuelTime(tick);
+  }
+  function revealSelection(tr = $('duelTable').querySelector('tr.sel'), centerRow = false) {
     if (!tr) return;
     const wrap = tr.closest('.table-wrap');
     const row = tr.getBoundingClientRect(), viewport = wrap.getBoundingClientRect();
     const header = $('duelTable').tHead.getBoundingClientRect().height;
     if (!viewport.height) return;
     const scale = viewport.height / wrap.offsetHeight;
-    if (row.top < viewport.top + header || row.bottom > viewport.top + wrap.clientHeight * scale) {
+    if (centerRow || row.top < viewport.top + header || row.bottom > viewport.top + wrap.clientHeight * scale) {
       wrap.scrollTop += (row.top - viewport.top - (header - row.height) / 2) / scale - wrap.clientHeight / 2;
     }
   }
@@ -853,6 +915,8 @@ window.Review = (() => {
       t("Full match") + ' · ' + ds().length + '</button>' +
       '<button data-scope="' + rn + '" aria-pressed="' + !allRounds + '">' +
       t("Round ") + rn + ' · ' + ds().filter(d => d.round === rn).length + '</button></div>' +
+      '<button class="btn small" id="rvLocate" title="' + t('Find the closest duel in this round') + '"></button>' +
+      `<span class="rvWhenKey"><span>✓ ${t('Past')}</span><span>▶ ${t('In progress')}</span><span>○ ${t('Upcoming')}</span></span>` +
       (duelSet ? btn('All', t("Clear filter")) : '') +
       btn('Queue', t("Add to session") + ' · ' + rows.length) +
       '</div></section>'
@@ -871,6 +935,7 @@ window.Review = (() => {
     mount('rvStatsSlot', $('kpis'));
     mount('rvWeaponSlot', $('speedBuckets').closest('.card'));
     mount('rvWeaponSlot', $('weaponTable').closest('.card'));
+    if (duelPane === 'weapons') renderBuckets();
     mount('rvTableSlot', $('duelListCard'));
     if ($('rvGapSlot')) mount('rvGapSlot', $('detail'));
     for (const tile of root.querySelectorAll('.rvReport .rvKpis > div')) {
@@ -897,11 +962,6 @@ window.Review = (() => {
     }, { once:true });
     renderDuelTable();
     renderRounds();
-    const resize = new ResizeObserver(() => {
-      if ($('speedBuckets').clientWidth) renderBuckets();
-    });
-    resize.observe($('speedBuckets'));
-    controller.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
   }
   function detail() {
     const d = duel();
@@ -2136,6 +2196,41 @@ window.Review = (() => {
     });
     persist();
   }
+  function focusReady() { return !!m && !!S.analysis && !loading && current?.player===me(); }
+  function focusShot(row,clip) {
+    if (!focusReady() || !clip) return;
+    CopeNav.remember();
+    if (followingPlayback()) setFollow(false);
+    if (row.d) {
+      selectDuel(row.d.id);
+      dashboardDuel=row.d.id;
+      locate(row.d);
+    } else {
+      did=focus=undefined;
+      dashboardDuel=S.selectedDuel;
+    }
+    duelPane='sequence';
+    const r=at(row.tick);
+    if (!r) return;
+    rn=r.n;
+    tick=Math.max(r.start,clip.start);
+    active=-1;
+    page=1;
+    if (V.tab!=='review') showTab('review');
+    render(previewUntil(clip.end,true));
+  }
+  function focusSession(rows,question) {
+    if (!focusReady()) return;
+    for (const row of rows) {
+      const d=row.d, r=d && at(d.firstContactTick);
+      if (!r || session.some(s=>s.id===d.id)) continue;
+      const start=Math.max(r.start,row.tick-m.tr*2), end=Math.min(r.end,row.tick+m.tr);
+      if (end<=start) continue;
+      session.push({id:d.id,start,end,rate:0.5,note:'Tick '+row.tick,question:question(row).slice(0,160)});
+    }
+    persist();
+    drawer();
+  }
   function playEntry(i, autoplay = true) {
     const s = session[i];
     if (!s) return;
@@ -2225,9 +2320,9 @@ window.Review = (() => {
       hint(
         t("Sessions contain notes and a demo reference without local paths. Open the same demo and player to import."),
       ) +
-      '<div id="rvPrint">' +
+      '<div id="rvPrint"><img class="report-logo" src="../../brand/logo-noir.svg" alt="DuelLens" height="32">' +
       box(
-        'COPE   /   ' + name(me()) + '    ·    ' + m.meta.file,
+        name(me()) + '    ·    ' + demoTitle(m.meta.file),
         overview().split('<div class="rvGrid">')[0],
       ) +
       box(
@@ -2888,6 +2983,7 @@ window.Review = (() => {
       }
       if (pin && points) b.mark({ tool: 'circle', a: pin, b: [pin[0] + 85, pin[1]], color: '#fafaff' });
       if (bar) {
+        if (page === 1 && duelPane === 'sequence' && !job) updateDuelTime?.(tick);
         bar.value = tick;
         const index = r.steps.findLastIndex((x) => x.tick <= tick);
         if (bar.dataset.step !== String(index)) {
@@ -3530,6 +3626,7 @@ window.Review = (() => {
         CopeNav.remember();
         position(v);
         render();
+        if (page === 1 && duelPane === 'sequence') centerDuel?.();
       },
       'blur',
     );
@@ -3819,11 +3916,15 @@ window.Review = (() => {
         if (map?.lower && p) layer = RadarGeometry.floor(map, p.z);
       }
       if (page === 1 && button.closest('.rvSteps')) {
+        // A manual step owns the map cursor, just like scrubbing the timebar.
+        // Otherwise the next CS2 update immediately restores the live tick.
+        if (followingPlayback() || ($('followCs2').checked && S.sync?.awaitingSeek)) setFollow(false);
         did = undefined;
         focus = undefined;
       }
       if (page === 4) page = 5;
       render();
+      if (page === 1 && duelPane === 'sequence' && button.closest('.rvSteps')) centerDuel?.();
       return;
     }
     if (a.pov) return camera(a.pov);
@@ -4102,8 +4203,8 @@ window.Review = (() => {
     if (drawerEl.open) drawer();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   async function clearIndex() {
-    for (const k of Object.keys(localStorage)) if (k.startsWith('coach.history.')) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith('coach.history.') || k.startsWith('cope.openers.v20.')) localStorage.removeItem(k);
     await Pool.clear();
   }
-  return { followDuel, tableActive, selection, roundScope, sideChanged, filterChanged, revealSelection, duelScope, clearScope, sessionButton, pickDuel, tab, open, reset, changed, clearIndex, refreshPool, snapshot, restore, progression, drawer };
+  return { focusReady, focusSession, focusShot, followDuel, tableActive, trackDuels, selection, roundScope, sideChanged, filterChanged, revealSelection, duelScope, clearScope, sessionButton, pickDuel, tab, open, reset, changed, clearIndex, refreshPool, snapshot, restore, progression, drawer };
 })();

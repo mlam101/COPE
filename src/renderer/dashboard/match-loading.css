@@ -1,0 +1,73 @@
+/* Match loading keeps the table usable independently from the 2D board. */
+body:has(#dlOpening) > section.tab:not([hidden]) { display:none; }
+.dlWorkspace {
+  flex:1; display:grid; min-height:0; grid-template-columns:minmax(0,48fr) minmax(0,52fr);
+  gap:12px; padding:10px 12px; overflow:auto;
+}
+.dlMap, .dlMock {
+  position:relative; border:1px solid var(--line); background:var(--surface);
+  min-height:260px; border-radius:11px; overflow:hidden; padding:14px;
+}
+.dlSkeleton::after {
+  content:""; position:absolute; inset:0; pointer-events:none; transform:translateX(-100%);
+  background:linear-gradient(104deg,transparent 35%,#9fb9dc0d,transparent 65%);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .dlSkeleton::after { animation:dlSweep 2.8s ease-in-out infinite; }
+  @keyframes dlSweep { to {transform:translateX(100%)} }
+}
+.dlMap {
+  display:flex; flex-direction:column; justify-content:space-between;
+  background:linear-gradient(#1b29384d 1px, transparent 1px) 0 0/40px 40px,
+    linear-gradient(90deg,#1b29384d 1px,transparent 1px) 0 0/40px 40px,
+    radial-gradient(ellipse at center,#1d3043,#101823 68%);
+}
+.dlMap section { text-align:center; color:var(--ink-2); margin:12px 0; }
+.dlMap strong,.dlPending strong {display:block;font-size:17px;color:var(--ink);margin:8px 0}
+.dlRadar {
+  width:clamp(60px,12vh,130px);aspect-ratio:1;border:1px solid #435a73;border-radius:50%;
+  margin:0 auto 18px; background:radial-gradient(circle,#68dcc7 3px,transparent 4px),
+    repeating-radial-gradient(circle,transparent 0 22%,#435a73 23% 24%),
+    conic-gradient(transparent 45deg,#69d9c6 46deg,#69d9c633 48deg 90deg,transparent 91deg);
+}
+.dlBars {display:flex;gap:8px}
+.dlBars i {flex:1;background:#273443;border-radius:5px;height:30px}
+.dlTop i:nth-child(2) {visibility:hidden}
+.dlSteps i {height:40px}
+.dlRow {gap:3%;padding:12px 6px;border-top:1px solid var(--line)}
+.dlRow i {height:10px}
+.dlRow i:first-child,.dlRow i:last-child {flex:.35}
+.dlRow:nth-child(odd) i:nth-child(3) {flex:1.55}
+.dlPending {display:flex;flex-direction:column;min-height:0;overflow:auto}
+.dlMock {flex:1;min-height:340px}
+.dlGrid {height:36%;background:repeating-linear-gradient(#24313f 0 1px,transparent 1px 32px)}
+#dlChoices {display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 16px}
+#dlChoices .btn[aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:#322919}
+.dlMap .work-track {width:75%;margin:16px auto}
+.dlMap #rvRetry {margin-top:16px}
+#rvFallback {min-width:0;display:flex;flex-direction:column}
+#rvFallback #app {padding:8px 0;gap:10px}
+#rvFallback .grid-2,#rvFallback .grid-3 {display:flex;align-items:stretch;flex-direction:column;gap:10px}
+#rvFallback .detail-grid {grid-template-columns:minmax(0,1fr)}
+#rvFallback .grid-2 > .card {flex:none}
+body.still .dlSkeleton::after {animation:none}
+#rvFallback:not([data-panel=sequence]) .grid-2,
+#rvFallback:not([data-panel=report]) :is(#kpis,.grid-3>.card:has(#roundStrip)),
+#rvFallback:not([data-panel=weapons]) .grid-3>.card:not(:has(#roundStrip)) {display:none}
+#rvFallback .kpis {grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}
+#rvFallback #app .grid-2 .table-wrap {max-height:24vh}
+#rvFallback #app .grid-2 #detail {order:0}
+#rvFallback #duelListCard {padding:8px}
+#rvFallback #duelListCard .card-head {flex-wrap:wrap}
+#rvFallback #duelListCard .filters {flex-wrap:wrap}
+#rvFallback #detail .card-head {flex-wrap:wrap}
+#rvFallback #detail h2 {font-size:16px}
+.dlMap #rvRetry {display:block;margin:12px auto}
+#rvFallback #app {overflow-anchor:none}
+#rvFallback #watch2d {display:none}
+@media(max-width:850px) {
+  .dlWorkspace {grid-template-columns:1fr;grid-template-rows:auto minmax(340px,1fr)}
+  .dlMap {min-height:0;padding:6px}
+  .dlMap .dlBars,.dlMap .dlRadar {display:none}
+  .dlMap section {margin:0}
+}

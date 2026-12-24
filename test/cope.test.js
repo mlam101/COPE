@@ -51,7 +51,7 @@ test('AD-AD detection and running shots that hit are lucky', () => {
   assert.ok(d.apm > 0);
 });
 
-test('counters merge across demos and the COPE weapon filter excludes SMGs', () => {
+test('counters merge across demos and the DuelLens weapon filter excludes SMGs', () => {
   const a = match({ move: 'moving', shots: [{ dt: 0, hit: true }], enemyShots: [] });
   const b = buildMatch({ players, me: 'me', rounds: 1, duels: [{ round: 0, enemy: 'a', at: 10, dist: 900, weapon: 'mp9', enemyWeapon: 'ak47', move: 'still', shots: [{ dt: 0, hit: false }], enemyShots: [] }] });
   const ra = analyzePlayer(a.raw, 'me', a.tickSource), rb = analyzePlayer(b.raw, 'me', b.tickSource);
@@ -61,7 +61,7 @@ test('counters merge across demos and the COPE weapon filter excludes SMGs', () 
   assert.equal(all.inaccuratePct, 0.5);
   assert.equal(all.inaccurateHitPct, 1);
   const cope = Stats.rates(Stats.mergeCounters(ra.summary.counters.cope, rb.summary.counters.cope));
-  assert.equal(cope.duels, 0, 'no kill happened, so COPE rules count nothing');
+  assert.equal(cope.duels, 0, 'no kill happened, so DuelLens rules count nothing');
   const csv = Stats.toCsv([{ player: 'Me', ...all }], ['player']);
   assert.match(csv.split('\n')[0], /^player,Duels,Won/);
 });
@@ -83,7 +83,7 @@ test('analyzeAllPlayers + aggregate by group', () => {
   assert.equal(you.demos, 2);
 });
 
-test('COPE rules: only bullets in the 2 s before a kill', () => {
+test('DuelLens rules: only bullets in the 2 s before a kill', () => {
   const { raw, tickSource } = match({ move: 'still', shots: [{ dt: 0, hit: false }, { dt: 1.5, hit: false }, { dt: 2.2, hit: true, hs: true }], enemyShots: [] });
   const a = analyzePlayer(raw, 'me', tickSource);
   assert.equal(a.duels.length, 1);
@@ -111,7 +111,7 @@ test('speed distribution of first bullets and every bullet, in 5% steps', () => 
   assert.equal(Stats.mergeCounters(old, rb.summary.counters.all).firstSpeedDist.reduce((x, y) => x + y, 0), 1);
 });
 
-test('pro reference speed distributions line up with the COPE buckets', () => {
+test('pro reference speed distributions line up with the DuelLens buckets', () => {
   const Ref = require('../src/renderer/shared/pro-speed-reference');
   assert.ok(Ref.sets.some((s) => s.id === 'donk') && Ref.sets.some((s) => s.id === 'cs2-pro'));
   for (const s of Ref.sets) {
@@ -186,4 +186,9 @@ test('unknown movement is distinct from a measured stop, including group statist
   assert.equal(analysis.summary.byWeapon[0].accurateShotPct, 1);
   assert.equal(analysis.summary.speedBuckets[0].shots, 1);
   assert.equal(analysis.fireMarks[0].speed, null);
+});
+
+test('CSV preserves text fields and protects formula-like player or group names', () => {
+  const csv = Stats.toCsv([{ name: ' =example', group: 'A,"B"', metric: -3 }], ['name', 'group', 'metric']);
+  assert.ok(csv.split('\n')[1].startsWith("' =example,\"A,\"\"B\"\"\",-3,"));
 });

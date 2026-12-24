@@ -23,7 +23,7 @@ test('only a newer, signed, unexpired Windows release is eligible',async t=>{
   const updates=new Updates(channel,dir,'1.0.0',async url=>Readable.from([url.pathname.endsWith('.json')?JSON.stringify(envelope):bytes]));
   assert.equal((await updates.check()).phase,'ready');
   const target=await updates.verifiedInstaller();
-  assert.ok(target.endsWith('COPE-Installation-1.1.0-x64.exe'));
+  assert.ok(target.endsWith('DuelLens-Installation-1.1.0-x64.exe'));
   fs.writeFileSync(target,Buffer.alloc(bytes.length));
   await assert.rejects(updates.verifiedInstaller(),/hash/);
   assert.equal((await new Updates(null,dir,'1.0.0').check()).phase,'disabled');

@@ -602,8 +602,8 @@ async function run() {
   await p.waitForFunction(() => !document.querySelector('#rvClip').disabled, null, { timeout: 30000 });
   await p.waitForTimeout(500);
   for (const ext of ['png', 'csv', 'json', 'pdf', 'webm'])
-    assert(fs.statSync(path.join(dir, 'COPE-review.' + ext)).size > 200, ext);
-  const report = JSON.parse(fs.readFileSync(path.join(dir, 'COPE-review.json')));
+    assert(fs.statSync(path.join(dir, 'DuelLens-review.' + ext)).size > 200, ext);
+  const report = JSON.parse(fs.readFileSync(path.join(dir, 'DuelLens-review.json')));
   assert.equal(report.notes.length, 3);
   assert(
     Math.abs(report.notes[0].a[0] / 1024 - 0.18) < 0.01 &&
@@ -613,7 +613,7 @@ async function run() {
   assert(Math.abs(report.notes[2].b[0] / 1024 - 0.7) < 0.01);
   assert.equal(report.session.length, 2);
   await nav(15);
-  const sessionFile = path.join(dir, 'COPE-review.json');
+  const sessionFile = path.join(dir, 'DuelLens-review.json');
   await p.setInputFiles('#rvFile', sessionFile);
   await p.waitForSelector('#actionDialog[open]');
   assert.equal(await p.evaluate(() => document.activeElement.id), 'actionCancel');
@@ -621,7 +621,7 @@ async function run() {
   await shot('replace-session');
   await p.keyboard.press('Escape');
   await p.waitForSelector('#actionDialog', {state:'hidden'});
-  await p.setInputFiles('#rvFile', path.join(dir, 'COPE-review.json'));
+  await p.setInputFiles('#rvFile', path.join(dir, 'DuelLens-review.json'));
   await click('#actionAccept');
   await p.waitForSelector('#actionDialog', {state:'hidden'});
   await nav(8);

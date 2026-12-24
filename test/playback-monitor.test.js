@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { DemoClock } = require('../src/core/sync');
-const { PlaybackMonitor } = require('../src/main/playback-monitor');
+const { PlaybackRateLabel, PlaybackMonitor } = require('../src/main/playback-monitor');
 const { Netcon } = require('../src/main/netcon');
 
 test('bookmark playback starts inside the recording and quotes its name as one console argument', () => {
@@ -14,6 +14,27 @@ test('bookmark playback starts inside the recording and quotes its name as one c
   assert.equal(client.playDemo('ok.dem', NaN), false);
   assert.equal(client.spectate('bad\nname'), false);
   assert.deepEqual(sent, ['playdemo "replays/Cache match.dem" start=18285']);
+});
+
+test('playback labels absorb tick rounding, including when CS2 is in the background', () => {
+  const label = new PlaybackRateLabel();
+  const raw = [0.9702457956015523, 1, 0.9452846975088967, 1.073, 0.938, 1.1, 1, 0.958, 1.053];
+  assert.deepEqual(raw.map((r,i) => label.read(r, 250*i)), raw.map(() => 1));
+  assert.equal(label.read(0.25, 3000), 0.25);
+  assert.equal(label.read(0.26726973684210525, 3250), 0.25);
+  assert.equal(label.read(0, 3300), 0);
+  for (const [i,r] of [0.125,0.1,0.5,1,1.5,2,4,8].entries())
+    assert.equal(label.read(r, 3500+i*250), r);
+});
+
+test('labels preserve sustained nonstandard rates and count distinct clock times only', () => {
+  const label = new PlaybackRateLabel();
+  label.read(1, 0);
+  for (let i=0; i<100; i++) assert.equal(label.read(0.95, 250), 1);
+  for (const t of [500,750,1000]) assert.equal(label.read(0.95,t), 1);
+  assert.equal(label.read(0.95,1250), 0.95);
+  assert.equal(label.read(0.73423452,1500), 0.73);
+  assert.equal(label.read(1,1750), 1);
 });
 
 const demo = 'mirage.dem';
@@ -67,6 +88,22 @@ test('one-tick step corrects a packet overshoot before publishing the paused tic
   assert.deepEqual(await jump, { ok: true, tick: 1636, requestedTick: 1636 });
 });
 
+test('a pause one tick short retries once and still requires the exact target', async () => {
+  const { client, clock, monitor, sample } = setup();
+  const requests = [];
+  client.gotoTick = (...args) => { requests.push(args); return true; };
+  const jump = monitor.seek(2020, { pauseAtTarget:true });
+  await sample(position(2019));
+  assert.equal(requests.length, 1);
+  await sample(position(2019));
+  await sample(position(2019));
+  assert.deepEqual(requests, [[2020,true],[2020,true]]);
+  assert.equal(clock.anchorTick,null);
+  await sample(position(2020));
+  assert.equal((await jump).tick,2020);
+  assert.equal(clock.rate,0);
+});
+
 test('slow playback tracks quantized readbacks and freezes at the exact paused tick', async (t) => {
   const { clock, sample } = setup();
   let now = 10000;
@@ -83,6 +120,20 @@ test('slow playback tracks quantized readbacks and freezes at the exact paused t
   await sample(position(1519));
   assert.equal(clock.rate, 0);
   assert.equal(clock.tick(now + 1000), 1519);
+});
+
+test('a paused seek tolerates one empty read but still needs the correct file and tick', async () => {
+  for (const [next, ok] of [[position(1200),true],['',false],[position(1200,'other.dem'),false]]) {
+    const { client, clock, monitor, sample } = setup();
+    const jump = monitor.seek(1200,{pauseAtTarget:true});
+    client.emit('seek-complete',1200);
+    await sample('');
+    assert.ok(monitor.pending);
+    assert.equal(clock.anchorTick,null);
+    await sample(next);
+    assert.equal((await jump).ok,ok);
+    assert.equal(clock.anchorTick,ok?1200:null);
+  }
 });
 
 test('missing or different demo cannot confirm even with a completion message', async () => {
@@ -116,10 +167,9 @@ const resumed = 'CGameRules - unpaused on tick 109567, pause duration was 1 tick
 const drain = () => new Promise(resolve => setImmediate(resolve));
 
 test('a pause reads the current demo tick immediately, independently of the game tick', async t => {
-  const { client, clock, monitor, sample } = setup();
+  const { client, clock, sample } = setup();
   let time = 1000;
   t.mock.method(Date, 'now', () => time);
-  t.after(() => monitor.reset());
   await sample(position(100));
   time += 250;
   await sample(position(104));
@@ -138,8 +188,8 @@ test('a pause reads the current demo tick immediately, independently of the game
   assert.equal(clock.rate, 0);
   assert.equal(clock.tick(time + 5000), 105);
   client.emit('line', resumed);
-  // The resume notification starts its own verified read.
-  await drain();
+  await drain(); // The first read after resume can still be on the paused tick.
+  assert.equal(clock.rate, 0.25);
   time += 250;
   await sample(position(109));
   assert.equal(clock.rate, 0.25);
@@ -223,6 +273,132 @@ test('without a pause notification, repeated console positions still detect a st
   await sample(position(108));
   assert.equal(clock.rate, 0);
   assert.equal(clock.anchorTick, 108);
+});
+
+async function startResume(t, speed) {
+  const { client, clock, monitor, sample } = setup();
+  let time = 1000;
+  t.mock.method(Date, 'now', () => time);
+  t.after(() => monitor.reset());
+  await sample(position(100));
+  monitor.lastSpeed = speed;
+  client.emit('line', resumed);
+  await drain();
+  return {
+    client, clock, monitor,
+    async at(ms, delta) {
+      time = 1000 + ms;
+      await sample(position(100 + delta));
+      return clock.rate;
+    },
+  };
+}
+
+test('resume reuses a known slow rate through repeated ticks and ends the burst', async t => {
+  const { clock, monitor, at } = await startResume(t, 0.1);
+  assert.equal(clock.rate, 0.1);
+  assert.equal(await at(62, 0), 0.1);
+  assert.equal(await at(150, 0), 0.1);
+  assert.equal(await at(202, 1), 0.1);
+  assert.equal(await at(410, 2), 0.1);
+  assert.equal(monitor.resumeBase, null);
+});
+
+test('resume with no speed history waits for motion and excludes time spent paused', async t => {
+  const { clock, at } = await startResume(t, null);
+  assert.equal(clock.rate, 0);
+  assert.equal(await at(50, 0), 0);
+  assert.equal(await at(90, 1), 0.25);
+  assert.equal(await at(210, 3), 0.25);
+});
+
+test('a slower speed selected in CS2 during pause is recognized from whole ticks', async t => {
+  const { monitor, at } = await startResume(t, 0.5);
+  assert.equal(await at(28, 0), 0.5);
+  assert.equal(await at(84, 1), 0.25);
+  assert.equal(await at(142, 2), 0.25);
+  assert.equal(await at(186, 2), 0.25);
+  assert.equal(monitor.lastSpeed, 0.25);
+});
+
+test('a faster speed selected in CS2 replaces the old rate during the burst', async t => {
+  const { monitor, at } = await startResume(t, 0.25);
+  assert.equal(await at(30, 0), 0.25);
+  assert.equal(await at(90, 2), 0.25);
+  assert.equal(await at(150, 4), 0.5);
+  assert.equal(await at(202, 6), 0.5);
+  assert.equal(monitor.lastSpeed, 0.5);
+});
+
+test('a resume without progress falls back to the exact paused tick', async t => {
+  const { clock, monitor, at } = await startResume(t, 0.25);
+  assert.equal(await at(230, 0), 0);
+  assert.equal(clock.tick(2000), 100);
+  assert.equal(monitor.resumeBase, null);
+});
+
+test('a zero at the first tick boundary cannot demote quarter speed', async t => {
+  const { at } = await startResume(t, 0.25);
+  assert.equal(await at(75, 0), 0.25);
+  assert.equal(await at(129, 2), 0.25);
+  assert.equal(await at(220, 3), 0.25);
+  assert.equal(await at(358, 5), 0.25);
+  assert.equal(await at(870, 13), 0.25);
+  assert.equal(await at(1120, 18), 0.25);
+  assert.equal(await at(1370, 22), 0.25);
+});
+
+test('a single tick at 160 ms matches the slowest CS2 slider setting', async t => {
+  const { at } = await startResume(t, 0.25);
+  assert.equal(await at(67, 1), 0.25);
+  assert.equal(await at(160, 1), 0.1);
+  assert.equal(await at(205, 1), 0.1);
+  assert.equal(await at(507, 3), 0.1);
+});
+
+test('the short resume timer samples automatically and stops on a seek', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client, monitor, clock } = await startResume(t, 0.25);
+  let reads = 0;
+  client.readDemoPosition = async () => { reads++; return position(101); };
+  t.mock.timers.tick(40);
+  await drain();
+  assert.equal(reads, 1);
+  const jump = monitor.seek(200, { pauseAtTarget: true });
+  t.mock.timers.tick(300);
+  await drain();
+  assert.equal(reads, 1);
+  assert.equal(clock.anchorTick, null);
+  monitor.reset();
+  assert.equal((await jump).ok, false);
+});
+
+test('a new pause cancels the resume checks immediately', async t => {
+  const { client, clock, monitor } = await startResume(t, 0.25);
+  client.readDemoPosition = async () => position(101);
+  client.emit('line', paused);
+  await drain();
+  assert.equal(clock.tick(2000), 101);
+  assert.equal(clock.rate, 0);
+  assert.equal(monitor.resumeBase, null);
+});
+
+test('a queued resume reads the recording again and rejects a different file', async () => {
+  const { client, clock, monitor, sample } = setup();
+  await sample(position(100));
+  let release;
+  client.readDemoPosition = () => new Promise(resolve => { release = resolve; });
+  const pending = monitor.poll(demo);
+  client.emit('line', resumed);
+  client.emit('line', resumed);
+  let reads = 0;
+  client.readDemoPosition = async () => { reads++; return position(101, 'other.dem'); };
+  release(position(100));
+  await pending;
+  await drain();
+  assert.equal(reads, 1);
+  assert.equal(clock.anchorTick, null);
+  assert.equal(monitor.resumeBase, null);
 });
 
 test('Cache at 0.25x freezes at the first confirmed recording tick in all seven traces', async t => {

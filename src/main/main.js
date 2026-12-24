@@ -3,7 +3,7 @@ const Messages = require('../i18n/messages');
 const { app, BrowserWindow, ipcMain, dialog, globalShortcut, screen, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { Worker } = require('worker_threads');
+const Worker = require('./reader-process');
 const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackRateLabel } = require('./playback-rate-label');
@@ -15,6 +15,8 @@ const { ForegroundWatcher, overlayShouldShow, shortcutContext, isCs2 } = require
 const { estimateTickFromGsi, DemoClock, duelAt } = require('../core/sync');
 
 const isWindows = process.platform === 'win32';
+app.setName('DuelLens');
+const windowIcon = isWindows ? taskbar.icon : path.join(__dirname, '../brand/DuelLens.png');
 if (isWindows) app.setAppUserModelId(taskbar.appId);
 // Renaming the executable must not strand existing settings and demo caches.
 if (app.isPackaged && !app.commandLine.hasSwitch('user-data-dir'))
@@ -132,7 +134,7 @@ let importing = false, batchCount = 0, installAtExit;
 // ------------------------------------------------------------------ state
 let dashboard = null, overlay = null;
 let overlayEdit = false, restoringBookmark = false, watchingDuel = false;
-const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, netcon: false, lastPhase: null,
+const state = { header: null, analysis: null, selected: null, spectating: null, gsiSeen: 0, gsiSequence: 0, netcon: false, lastPhase: null,
   overlayWanted: false, gsiCfg: null };
 const clock = new DemoClock(64);
 const rateLabel = new PlaybackRateLabel();
@@ -140,6 +142,9 @@ const radar = new (require('./radar-service').RadarService)();
 let gsi = null, netcon = null, fgWatch = null;
 let replay = null, replayLaunch = false, currentFile = null;
 const { ReplayCamera } = require('./replay-camera');
+const Coach = require('../core/coach');
+const { FocusReplay } = require('./focus-replay');
+let focus, focusOwner;
 function aimAtPlayer(name) {
   if (!netcon.spectate(name)) return false;
   netcon.send('spec_mode 1');
@@ -171,6 +176,7 @@ function updateImportCamera(id) {
   if (!state.importCamera) return;
   const index = id ? state.header.players.findIndex(p => p.steamid === id) : -1;
   Atomics.store(state.importCamera, 0, index + 1);
+  worker?.sync(state.loadId, index + 1);
   if (index < 0 || preparedCurves.has(id) ||
       (state.header.movementRoster && !state.header.movementRoster.includes(id))) return;
   const wait = { id };
@@ -200,8 +206,7 @@ const weaponReady = require('./weapon-sync').start(path.join(app.getPath('userDa
   .catch(() => null).then(result => {
     const catalog = result ?? { current: builtIn, versions: { [builtIn.version]: builtIn }, source:'bundled', changes:[] };
     weaponVersions.install(weaponVersions.profiles(catalog.current, catalog.versions));
-    worker = new Worker(path.join(__dirname, 'analysis-worker.js'), { workerData: { selection, prepareTimelines: true, cacheDir: path.join(app.getPath('userData'), 'analysis-cache') } });
-    worker.on('message', onWorkerMessage);
+    app.whenReady().then(ensureReader);
     return catalog;
   });
 ipcMain.handle('weapons:catalog', async () => {
@@ -212,7 +217,67 @@ ipcMain.handle('weapons:catalog', async () => {
 });
 let reqId = 0;
 const pending = new Map();
+let preview = null;
+ipcMain.on('demo:priority', (event, loadId, id) => {
+  if (event.sender === dashboard?.webContents && importing && preview?.loadId === loadId &&
+      preview.players?.some(p => p.steamid === id)) preview.choice = id;
+});
+
+function ensureReader() {
+  if (worker) return worker;
+  const reader = worker = new Worker(path.join(__dirname, 'analysis-worker.js'), {
+    workerData: { selection, preview:true, prepareTimelines:true, cacheDir:path.join(app.getPath('userData'), 'analysis-cache') },
+  });
+  const interrupted = () => {
+    if (worker !== reader) return;
+    worker = null;
+    reader.terminate();
+    const problem = Messages.text('Demo reader stopped. Reopen the demo to resume.', settings.language);
+    // Only an unanswered open is safe to replay. Preserve its ID so a
+    // priority choice made on the preview still belongs to this import.
+    let retry;
+    for (const [id, request] of pending) {
+      if (!flushing && importing && request.open && !retry) {
+        retry = request.open;
+        request.open = null;
+      } else {
+        pending.delete(id);
+        request.reject(Error(problem));
+      }
+    }
+    state.importCamera = null;
+    releaseCameraWait();
+    if (retry) {
+      try {
+        ensureReader().postMessage(retry);
+        return;
+      } catch (error) {
+        pending.get(retry.id)?.reject(error);
+        pending.delete(retry.id);
+      }
+    }
+    if (!flushing) {
+      state.preparation = { error:problem };
+      dashboard?.webContents.send('timeline:progress', state.preparation);
+      broadcast('status', {busy:false, opening:false, error:problem});
+    }
+  };
+  reader.on('message', m => { if (worker === reader) onWorkerMessage(m); });
+  reader.once('error', interrupted);
+  reader.once('exit', interrupted);
+  return reader;
+}
 function onWorkerMessage(m) {
+  if (m.preview) {
+    if (pending.has(m.loadId) && importing) {
+      // A replacement process may publish the roster a second time.
+      if (preview?.loadId === m.loadId && preview.choice &&
+          (m.preview.saved || m.preview.players?.some(p => p.steamid === preview.choice))) return;
+      preview = {...m.preview, loadId:m.loadId};
+      dashboard?.webContents.send('demo:preview', preview);
+    }
+    return;
+  }
   if (m.preparedCurve) {
     if (m.loadId === state.loadId) {
       const id = m.details.player.steamid;
@@ -247,7 +312,16 @@ function onWorkerMessage(m) {
 }
 const ask = async (msg) => {
   await weaponReady;
-  return new Promise((resolve, reject) => { const id = ++reqId; pending.set(id, { resolve, reject }); worker.postMessage({ ...msg, id }); });
+  if (!worker && msg.type === 'flush') return;
+  const reader = ensureReader();
+  const id = ++reqId;
+  try {
+    return await new Promise((resolve,reject) => {
+      const message = {...msg, id};
+      pending.set(id, {resolve, reject, open: msg.type === 'load' ? message : null});
+      reader.postMessage(message);
+    });
+  } finally { pending.delete(id); }
 };
 
 function broadcast(channel, payload) {
@@ -271,6 +345,7 @@ async function loadDemo(file, { restoring = false } = {}) {
     if (session.demo !== path.resolve(file) && playback) playback.lastSpeed = null;
     state.importCamera = importCamera;
     state.loadId = r.loadId;
+    state.board = r.board;
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
@@ -281,8 +356,11 @@ async function loadDemo(file, { restoring = false } = {}) {
     const item = { file: absolute, key, map: r.header.meta.map, rounds: r.header.rounds.length, openedAt: Date.now(),
       player: player || null, name: player ? r.header.players.find(p => p.steamid === player)?.name : null };
     saveSession({ demo: absolute, player: item.player, recent: [item, ...history().filter(x => x.file !== absolute)].slice(0, 60) });
+    r.header.savedPlayers = r.savedPlayers;
     onLoaded(r.header, r.fromDisk, r.details);
-    await startCameraPreparation(r.loadId, file);
+    const choice = preview?.loadId === r.loadId && r.header.players.some(p => p.steamid === preview.choice)
+      ? preview.choice : null;
+    await startCameraPreparation(r.loadId, file, choice || player, choice);
     if (!restoringBookmark && !state.selected && player && r.header.players.some(p => p.steamid === player))
       await selectPlayer(player);
     return { ok: true, header: r.header };
@@ -292,10 +370,11 @@ async function loadDemo(file, { restoring = false } = {}) {
       "Could not read the file. Check that the demo is complete and compatible with CS2.";
     broadcast('status', { busy: false, opening: false, error, detail: e.message });
     return { ok: false, error, detail: e.message };
-  } finally { importing = false; }
+  } finally { preview = null; importing = false; }
 }
 
 function onLoaded(header, fromDisk, details) {
+  focus?.cancel();
   replayCamera.cancel();
   state.playerLocked = false;
   Atomics.add(selection, 0, 1);
@@ -320,7 +399,7 @@ function cameraPlayer() {
     state.cameraMap === state.header.meta.map && state.header.players.some(p => p.steamid === sid) ? sid : null;
 }
 
-async function startCameraPreparation(loadId, file) {
+async function startCameraPreparation(loadId, file, preferred, choice) {
   // Read the latest GSI update after parsing. Two recordings can share both
   // a map and players, so confirm the filename when the console is available.
   let id = cameraPlayer();
@@ -330,14 +409,16 @@ async function startCameraPreparation(loadId, file) {
   }
   if (state.loadId !== loadId) return;
   choosingFirstPlayer = false;
-  if (id && !restoringBookmark) selectPlayer(id, true);
-  worker.postMessage({ type: 'firstPlayer', loadId, steamid: id });
+  if (!restoringBookmark && (id || choice)) selectPlayer(id || choice, !!id);
+  if (!state.selected && preferred && state.header.players.some(p => p.steamid === preferred))
+    updateImportCamera(preferred);
+  worker?.postMessage({ type: 'firstPlayer', loadId, steamid: state.selected || id || preferred });
   if (!id) followCamera();
 }
 
 function followCamera() {
   const sid = cameraPlayer();
-  if (replayLaunch || replayCamera.pending || restoringBookmark || watchingDuel || choosingFirstPlayer || !sid || sid === state.selected) return;
+  if (focus?.active || replayLaunch || replayCamera.pending || restoringBookmark || watchingDuel || choosingFirstPlayer || !sid || sid === state.selected) return;
   if (netcon?.connected && !playback?.previous) return;
   selectPlayer(sid, true);
 }
@@ -377,7 +458,7 @@ async function selectPlayer(steamid, fromCamera = false) {
   const generation = Atomics.add(selection, 0, 1) + 1;
   cancelPlayerSwitch();
   const stale = () => Atomics.load(selection, 0) !== generation;
-  updateImportCamera(fromCamera ? steamid : null);
+  updateImportCamera(steamid);
   state.selected = steamid;
   const player = state.header.players.find(p => p.steamid === steamid) || { steamid };
   if (!preparedCurves.has(steamid) || state.loading) {
@@ -441,6 +522,8 @@ async function selectPlayer(steamid, fromCamera = false) {
 function syncPayload() {
   const gsiAge = state.gsiSeen ? Date.now() - state.gsiSeen : null;
   return {
+    trueView:!!replay?.session?.trueView,
+    focus:focus?.active ? {phase:focus.active.phase,...focus.active.clip} : null,
     generation: playback?.generation, awaitingSeek: restoringBookmark || !!playback?.pending, anchorTick: restoringBookmark ? null : clock.anchorTick, anchorTime: clock.anchorTime, rate: clock.rate, offsetTicks: clock.offsetTicks, maxTick: clock.maxTick(),
     displayRate: rateLabel.read(clock.rate, clock.anchorTime),
     playerLocked: !!state.playerLocked, aiming: !!replayCamera.pending,
@@ -462,6 +545,7 @@ function pushSync() {
 }
 
 function onGsi(data, at) {
+  state.gsiSequence++;
   state.gsiSeen = at;
   state.gameMenu = !data.map && data.player?.activity === 'menu';
   state.spectating = data.player?.steamid ? String(data.player.steamid) : null;
@@ -478,6 +562,7 @@ function onGsi(data, at) {
 }
 
 function jumpTo(tick, { preRoll = true, pauseAtTarget = false } = {}) {
+  focus?.cancel();
   const t = Math.max(0, tick - (preRoll ? settings.preRollSec * clock.tr : 0));
   return playback ? playback.seek(Math.round(t), { pauseAtTarget }) : { ok: false, tick: null };
 }
@@ -521,8 +606,8 @@ function setDashboardMenu() {
 }
 function createDashboard() {
   dashboard = new BrowserWindow({
-    width: 1500, height: 940, minWidth: 960, minHeight: 600, backgroundColor: '#0b0e14', title: 'COPE', autoHideMenuBar: true,
-    icon: isWindows ? taskbar.icon : undefined, show: !isWindows,
+    width: 1500, height: 940, minWidth: 960, minHeight: 600, backgroundColor: '#0b0e14', title: 'DuelLens', autoHideMenuBar: true,
+    icon: windowIcon, show: !isWindows,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   if (isWindows) {
@@ -551,6 +636,7 @@ function createDashboard() {
 function createOverlay() {
   const { bounds } = screen.getPrimaryDisplay();
   overlay = new BrowserWindow({
+    icon: windowIcon, title: 'DuelLens overlay',
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
     skipTaskbar: true, focusable: false, alwaysOnTop: true, show: false, backgroundColor: '#00000000',
@@ -648,6 +734,7 @@ ipcMain.handle('player:lock', (_e, id, locked) => {
   return true;
 });
 ipcMain.handle('player:select', (_e, steamid) => {
+  focus?.cancel();
   const player = state.header?.players.find(p => p.steamid === String(steamid));
   if (!player) return { ok:false, error:'Unknown player' };
   if (replayCamera.pending || (netcon?.connected && playback?.previous && !playback.pending))
@@ -759,14 +846,14 @@ ipcMain.handle('overlay:toggle', (_e, force) => toggleOverlay(force));
 ipcMain.handle('overlay:edit', (_e, on) => { setOverlayEdit(!!on); return overlayEdit; });
 ipcMain.handle('replay:start', async event => {
   if (!replay || event.sender !== dashboard?.webContents || event.senderFrame !== dashboard.webContents.mainFrame)
-    return { ok: false, error: "Launch is available in COPE on Windows." };
+    return { ok: false, error: "Launch is available in DuelLens on Windows." };
   if (importing || replayLaunch || restoringBookmark || watchingDuel || playback.pending)
     return { ok: false, error: "Wait for the current operation to finish." };
   replayLaunch = true;
   try {
     const file = currentFile;
     const header = state.header;
-    const result = await replay.start(file);
+    const result = await replay.start(file, settings.trueView===true);
     if (!result.ok) return result;
     if (file !== currentFile || state.header !== header) return { ok: false, error: "The demo changed." };
     let alreadyPlaying = false;
@@ -786,7 +873,7 @@ ipcMain.handle('replay:start', async event => {
   } finally { replayLaunch = false; }
 });
 // Bookmarks keep CS2's recording name as well as the local analysis path:
-// the game and COPE can open copies in different directories.
+// the game and DuelLens can open copies in different directories.
 const bookmarks = () => session.bookmarks || [];
 ipcMain.handle('bookmarks:list', () => bookmarks());
 function writeBookmarks(list) {
@@ -897,7 +984,50 @@ async function watchDuel(player, id, tick, options) {
     pushSync();
   }
 }
+ipcMain.handle('demo:focus', async (_e,key,id,kind,tick) => {
+  const a=state.analysis, header=state.header;
+  if (!header || !a || header.resumeKey!==key || state.selected!==id || a.player.steamid!==id) return false;
+  const active=focus?.active;
+  if (kind==='cancel') {focus?.cancel();pushSync();return true;}
+  const back=kind==='back';
+  const clip=back ? active?.clip : Coach.clip(a,kind,tick,header.rounds,header.meta.lastTick);
+  if (!clip || (back && !clip.pov) || !netcon?.connected || !playback?.previous ||
+      watchingDuel || restoringBookmark || playback.pending || replayLaunch || state.loading) return false;
+  const owner=focusOwner={};
+  const live=()=>focusOwner===owner && state.header===header && state.analysis===a &&
+    state.selected===id && netcon.connected && !restoringBookmark && !state.loading;
+  focus?.cancel();
+  const runner=focus=new FocusReplay({
+    valid:live, wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+    async seek(t) {
+      // The first console query after a map switch can be empty, just like
+      // a poll during the seek. Never retry a mismatched recording.
+      let position=await netcon.readDemoPosition();
+      if (!position && live() && runner.active) position=await netcon.readDemoPosition();
+      if (!readPosition(position,currentFile) || !live() || !runner.active) return false;
+      // When entering a clip from normal playback CS2 can advance past an
+      // exact first readback. Stop before seeking, just as on the way back.
+      if (runner.active.phase==='seek' && !netcon.pause()) return false;
+      const result=await playback.seek(t,{pauseAtTarget:true});
+      return result.ok && result.tick===t;
+    },
+    aim(target) {
+      const player=header.players.find(p=>p.steamid===target);
+      return !!player && aimAtPlayer(player.name);
+    },
+    atPause:t=>!playback.pending && playback.previous?.tick===t && clock.rate===0,
+    camera:()=>({sequence:state.gsiSequence,
+      player:state.cameraMap===header.meta.map && Date.now()-state.gsiSeen<3000 ? state.spectating : null}),
+    resume:()=>netcon.resume(), pause:()=>netcon.pause(),
+    tick:()=>playback.previous && clock.tick(Date.now())-clock.offsetTicks,
+  });
+  replayCamera.cancel();
+  const success=await runner.run(clip,back);
+  pushSync();
+  return success;
+});
 ipcMain.handle('demo:cmd', (_e, cmd) => {
+  focus?.cancel();
   if (!netcon) return false;
   switch (cmd && cmd.type) {
     case 'pause': return netcon.pause();
@@ -988,9 +1118,21 @@ app.whenReady().then(() => {
   updateShortcuts();
   gsi = new GsiServer({ port: settings.gsiPort, token: settings.gsiToken }).start();
   gsi.on('state', onGsi);
-  gsi.on('error', e => broadcast('status', { error: "Sync unavailable. Check that COPE isn’t already open.", detail: e.message }));
+  gsi.on('error', e => broadcast('status', { error: "Sync unavailable. Check that DuelLens isn’t already open.", detail: e.message }));
   netcon = new Netcon({ port: settings.netconPort });
   playback = new PlaybackMonitor(netcon, clock, pushSync);
+  netcon.on('line', line => {
+    if (!replay?.session || !state.header ||
+        !/^Disconnected from server: NETWORK_DISCONNECT_REPLAY_INCOMPATIBLE\b/.test(line)) return;
+    // CS2 can briefly report tick zero before it rejects the recording.
+    // Keep the local analysis and avoid a misleading camera timeout.
+    replayCamera.cancel();
+    focus?.cancel();
+    playback.reset();
+    pushSync();
+    broadcast('status', { error: Messages.text(
+      'CS2 cannot play this demo version. Use Shot review → 2D.', settings.language) });
+  });
   let reconnect = Promise.resolve(false);
   netcon.on('status', (on) => {
     state.netcon = on;
@@ -1043,7 +1185,7 @@ app.on('window-all-closed', () => app.quit());
 require('./review-service').install(app,()=>({
   weaponReady, relinkHistory,
   win:dashboard,key:state.header?.resumeKey,file:currentFile,player:state.selected,
-  recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
+  board:state.board, recent:history(), loadId:state.loadId, identity:state.header?.library?.identity,
   poolDetails:loadId => ask({ type:'poolDetails', loadId }).then(r => r.prepared),
   async camera(key,target,tick) {
     const header=state.header,player=header?.players.find(p=>p.steamid===target);

@@ -5,7 +5,7 @@ const { createReadStream } = require('node:fs');
 const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
-const { Worker } = require('node:worker_threads');
+const Worker = require('./reader-process');
 
 async function stamp(file) {
   if (typeof file !== 'string' || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.dem')
@@ -102,7 +102,7 @@ class PoolCache {
         const entry = path.join(__dirname, 'goal-worker.js');
         const options = { env: { ...process.env, RAYON_NUM_THREADS: String(threads) } };
         const child = task.child = process.versions.electron
-          ? require('electron').utilityProcess.fork(entry, [], { ...options, serviceName: 'COPE goal analysis' })
+          ? require('electron').utilityProcess.fork(entry, [], { ...options, serviceName: 'DuelLens goal analysis' })
           : require('node:child_process').fork(entry, [], { ...options, windowsHide: true });
         try {
           result = await new Promise((resolve, reject) => {

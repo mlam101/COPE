@@ -1,0 +1,25 @@
+#focusOpen{margin:0 10px 0 4px;color:var(--accent);white-space:nowrap;min-height:21px;padding:2px 9px}
+#focusDialog{width:min(820px,94vw);max-height:92vh;padding:20px 24px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 24px 80px #0009;font-size:13px;font-variant-numeric:tabular-nums}
+#focusDialog::backdrop{background:#010309ad}
+#focusDialog h2{margin:4px 0 0;font-size:21px}
+#focusDialog small{font-size:11px;letter-spacing:.07em;color:var(--accent);text-transform:uppercase}
+#focusDialog p{color:var(--ink-2);font-size:12px;line-height:1.45;margin:8px 0}
+.fc-head,.fc-actions,.fc-options,.fc-tags{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#focusDialog .fc-tags button{padding:5px 7px;font-size:11.5px}
+.fc-head{justify-content:space-between}
+.fc-overview{display:grid;grid-template-columns:1fr 1.65fr;gap:14px;margin:14px 0;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.fc-overview>div{display:grid;gap:4px;align-content:center}
+.fc-overview b{font-size:26px;line-height:1.1}
+.fc-overview span{color:var(--ink-2);font-size:12px}
+.fc-overview strong{font-size:15px}
+#fcList{max-height:min(27vh,238px);overflow:auto;border:1px solid var(--line);border-radius:6px;min-height:50px}
+#fcList button{display:grid;grid-template-columns:1fr 1.2fr 1fr 1.25fr .6fr;gap:6px;align-items:center;text-align:left;width:100%;padding:8px 12px;color:var(--ink-2);background:transparent;font:inherit;border:0;border-bottom:1px solid var(--line);cursor:pointer}
+#fcList b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+#fcList button:hover{background:var(--surface-3)}
+#focusDialog button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface));box-shadow:inset 3px 0 var(--accent)}
+#fcInfo{padding:10px 0;line-height:1.5;min-height:46px}
+#fcQueue{margin-left:auto}
+.fc-options{border-top:1px solid var(--line);padding-top:10px;gap:16px;font-size:12px}
+.fc-options label{display:flex;align-items:center;gap:4px}
+#focusDialog input{accent-color:var(--accent)}
+#fcList p{padding:6px 12px}

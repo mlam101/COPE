@@ -9,9 +9,10 @@ kbd { background: var(--surface-3); border: 1px solid var(--line); border-bottom
 
 /* top bar */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--line); -webkit-app-region: no-drag; }
-.brand { font-weight: 800; font-size: 16px; letter-spacing: .01em; display: flex; align-items: center; gap: 8px; }
-.brand .logo { color: var(--accent); font-size: 20px; }
-.brand .tag { font-weight: 500; font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .08em; }
+.topbar .brand { display: block; flex: none; }
+@media (max-width: 1260px) {
+  body:not(.at-home) .topbar .brand { height: 19px; }
+}
 .file { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
 .file b { color: var(--ink); }
 .player-pick { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }

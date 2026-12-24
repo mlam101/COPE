@@ -23,7 +23,7 @@ async function review(file, nuke) {
     app = await _electron.launch({executablePath:require('electron'),cwd:root,args:[root,'--user-data-dir='+profile]});
     await app.firstWindow();
     let page;
-    for (const w of app.windows()) if (await w.title()==='COPE') page=w;
+    for (const w of app.windows()) if (await w.title()==='DuelLens') page=w;
     const errors=[];
     page.on('pageerror', e=>errors.push(e.message));
     page.setDefaultTimeout(15000);

@@ -15,7 +15,7 @@ const B = require('../src/core/batch');
 
 // DEMO=path/to/match.dem renders a real demo into a separate folder instead of docs/
 const demoFile = process.env.DEMO;
-const out = demoFile ? path.join(require('os').tmpdir(), 'COPE-preview') : path.join(__dirname, '..', 'docs');
+const out = demoFile ? path.join(require('os').tmpdir(), 'DuelLens-preview') : path.join(__dirname, '..', 'docs');
 fs.mkdirSync(out, { recursive: true });
 
 const { timelineRow, TIMELINE_EVERY, loadDemo, speedTimeline } = require('../src/core/demo-loader');
@@ -83,7 +83,7 @@ function mockApi(state) {
   await tab('all', 'all-players.png');
   await tab('batch', 'groups.png', async () => { await page.click('#btnBatchAdd'); await page.waitForTimeout(100); await page.click('#btnBatchRun'); });
   await tab('lab', 'spread-lab.png');
-  await tab('player', 'dashboard-cope-rules.png', async () => page.click('#copeRules'));
+  await tab('player', 'dashboard-duellens-rules.png', async () => page.click('#copeRules'));
 
   // empty state
   const p2 = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 2 });

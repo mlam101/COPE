@@ -159,10 +159,10 @@ window.Experience = (() => {
       check(c.gameFound,'CS2',local("Check your Steam installation."));
       check(c.steam,'Steam', c.steam == null ? local("Unknown") : local("Open Steam."));
       check(c.configured,local("GSI configuration"),local("Reinstall GSI in Settings, then restart CS2."));
-      check(c.receiver,local("Local receiver"),local("Close any other COPE windows."));
+      check(c.receiver,local("Local receiver"),local("Close any other DuelLens windows."));
       check(c.loaded,local("Analysis"),local("Open a demo from Home."));
       check(c.connected,local("Replay mode"),c.phase !== 'idle' && c.phase ? local("Connecting…") :
-        c.running ? local("Close CS2 and launch the replay from COPE.") :
+        c.running ? local("Close CS2 and launch the replay from DuelLens.") :
         local("Launch replay mode in Duels."));
       check(c.live,local("Game data"),local("Wait for the map to load."));
       check(c.synced,local("Sync"),local("Check that CS2 is playing the same demo."));
@@ -190,7 +190,7 @@ window.Experience = (() => {
       ready: scheduled ? local('Will install on exit if idle.')
         : local('Download verified.'),
     };
-    $('releaseState').textContent = 'COPE ' + info.version + ' · ' + text[phase];
+    $('releaseState').textContent = 'DuelLens ' + info.version + ' · ' + text[phase];
     $('updateAutoLabel').textContent = portable ? local('Check automatically')
       : local('Check and download automatically');
     $('betaChoice').hidden = !info.tracks;
@@ -198,14 +198,14 @@ window.Experience = (() => {
     $('betaUpdates').checked = !!info.beta;
     $('checkRelease').disabled = $('autoUpdate').disabled = $('betaUpdates').disabled = locked;
     $('releaseDetail').hidden = !next;
-    $('releaseTitle').textContent = next ? local('What’s new in COPE ') + next : '';
+    $('releaseTitle').textContent = next ? local('What’s new in DuelLens ') + next : '';
     $('releaseNotes').textContent = notes || '';
     $('releaseNotes').hidden = !notes;
     $('releaseProgress').hidden = !loading;
     $('releaseProgress').value = percent;
     $('releaseProgress').setAttribute('aria-label', text[phase]);
     $('updateAvailable').hidden = !['available','ready'].includes(phase);
-    $('viewUpdate').textContent = 'COPE ' + (next || info.version) + ' · ' + text[phase];
+    $('viewUpdate').textContent = 'DuelLens ' + (next || info.version) + ' · ' + text[phase];
     $('scheduleRelease').hidden = portable || phase !== 'ready';
     $('scheduleRelease').textContent = scheduled ? local('Cancel scheduled update')
       : local('Install on exit');

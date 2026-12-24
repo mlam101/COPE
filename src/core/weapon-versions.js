@@ -2,12 +2,14 @@
 const { getEnvironmentData, setEnvironmentData } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const limits = require('./weapon-limits');
+const engine = require('./shot-engine');
 const bundled = require('../renderer/shared/spread-data');
 const slot = 'cope.weapon-versions';
 
 function profile(catalog) {
   const speeds = limits.table(catalog);
-  const fingerprint = createHash('sha256').update(JSON.stringify(speeds)).digest('hex');
+  // Includes the shot rules so saved batch results and progression also refresh.
+  const fingerprint = createHash('sha256').update(JSON.stringify([engine.version, engine.available(), speeds])).digest('hex');
   return { version: catalog.version, speeds, fingerprint };
 }
 function profiles(current, versions) {

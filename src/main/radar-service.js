@@ -1,5 +1,6 @@
 'use strict';
-const { Worker, parentPort, isMainThread } = require('node:worker_threads');
+const { parentPort, isMainThread } = require('node:worker_threads');
+const Worker = require('./reader-process');
 const fs = require('node:fs');
 const path = require('node:path');
 

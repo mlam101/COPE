@@ -96,7 +96,7 @@ test('reopen reuses only the original game and checks the owner on every connect
   assert.equal((await stale.start()).ok, false);
 });
 
-test('game exited while COPE was closed, or the session file is corrupt', async t => {
+test('game exited while DuelLens was closed, or the session file is corrupt', async t => {
   const { create, info } = fixture(t);
   const first = create();
   await first.start();

@@ -1,11 +1,11 @@
 'use strict';
-// Writes gamestate_integration_COPE.cfg into the CS2 cfg folder.
+// Writes DuelLens game state integration into the CS2 cfg folder.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-function cfgText({ port = 3555, token = 'COPE' } = {}) {
-  return `"COPE"
+function cfgText({ port = 3555, token = 'duellens' } = {}) {
+  return `"DuelLens"
 {
   "uri" "http://127.0.0.1:${port}"
   "timeout" "1.0"
@@ -63,8 +63,8 @@ function findCs2CfgDir() {
 
 // Avoid a second stream of GSI messages after upgrading an existing install.
 function configPath(dir) {
-  const preferred = path.join(dir, 'gamestate_integration_COPE.cfg');
-  const legacy = path.join(dir, 'gamestate_integration_duellens.cfg');
+  const preferred = path.join(dir, 'gamestate_integration_duellens.cfg');
+  const legacy = path.join(dir, 'gamestate_integration_COPE.cfg');
   return !fs.existsSync(preferred) && fs.existsSync(legacy) ? legacy : preferred;
 }
 
@@ -74,15 +74,15 @@ function defaultGsiToken(dir = findCs2CfgDir()) {
   if (dir) {
     try {
       const current = fs.readFileSync(configPath(dir), 'utf8');
-      if (/"token"\s+"duellens"/.test(current)) return 'duellens';
+      if (/"token"\s+"COPE"/.test(current)) return 'COPE';
     } catch { /* new installation */ }
   }
-  return 'COPE';
+  return 'duellens';
 }
 
 function installCfg(opts, dirOverride) {
   const dir = dirOverride || findCs2CfgDir();
-  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_COPE.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
+  if (!dir) return { ok: false, error: 'CS2 cfg folder not found. Copy config/gamestate_integration_duellens.cfg into ...\\Counter-Strike Global Offensive\\game\\csgo\\cfg manually.' };
   const file = configPath(dir);
   fs.writeFileSync(file, cfgText(opts));
   return { ok: true, file };
@@ -97,7 +97,7 @@ function ensureCfg(opts, dirOverride) {
   const want = cfgText(opts);
   let have = null;
   try { have = fs.readFileSync(file, 'utf8'); } catch { /* missing */ }
-  if (have === want || have?.replace(/^"DuelLens"/, '"COPE"') === want) return { ok: true, file, changed: false };
+  if (have?.replace(/^"COPE"/, '"DuelLens"').replace(/\r\n/g, '\n') === want) return { ok: true, file, changed: false };
   try { fs.writeFileSync(file, want); } catch (e) { return { ok: false, error: `Could not write ${file}: ${e.message}` }; }
   return { ok: true, file, changed: true, created: have === null };
 }

@@ -42,7 +42,7 @@ function maxSpeedFor(raw, scoped, speeds) {
 
 function accurateSpeed(raw, scoped, speeds) { return maxSpeedFor(raw, scoped, speeds) * ACCURATE_RATIO; }
 
-// COPE counting rule: rifles + Deagle (weapons not designed to be fired on the move)
+// DuelLens counting rule: rifles + Deagle (weapons not designed to be fired on the move)
 function isCopeWeapon(raw) { const w = weaponInfo(raw); return w.cls === 'rifle' || w.key === 'deagle'; }
 
 const SHOTGUNS = new Set(['nova', 'xm1014', 'mag7', 'sawedoff']);

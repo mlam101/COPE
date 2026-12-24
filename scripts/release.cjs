@@ -72,7 +72,7 @@ async function run() {
   fs.writeFileSync('dist/notes.md', notes);
   const files = [false, true].map(portable => 'dist/' + assetName(version, portable));
   gh('release', 'create', tag, ...files, 'dist/latest.json', '--verify-tag', '--repo', repo,
-    '--title', 'COPE ' + version, '--notes-file', 'dist/notes.md',
+    '--title', 'DuelLens ' + version, '--notes-file', 'dist/notes.md',
     ...(trackOf(version) === 'beta' ? ['--prerelease', '--latest=false'] : ['--latest']));
   if (!exists) gh('api', '--method', 'POST', endpoint + '/git/refs',
     '-f', 'ref=refs/heads/' + branch, '-f', 'sha=' + process.env.GITHUB_SHA);

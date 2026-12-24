@@ -1,7 +1,7 @@
 'use strict';
 (function () { // scoped: this file is also loaded as a plain <script> in the dashboard
 /**
- * COPE-style counters. Counters (not ratios) so that results from many demos
+ * DuelLens-style counters. Counters (not ratios) so that results from many demos
  * and many players can be summed and turned into rates afterwards.
  */
 const COLUMNS = [
@@ -24,10 +24,14 @@ const COLUMNS = [
   ['adadPct', 'AD-AD %', 'p', 'Duels with at least two left/right strafe reversals'],
   ['taggedPct', 'Tagged-accurate %', 'p', 'Accurate shots that were only accurate because an enemy hit slowed the player'],
   ['apmAvg', 'APM avg', 'f', 'Key presses per minute during duels (only demos with input data)'],
+  ['readyPct', 'Ready shots %', 'p', 'Share of judged shots without a movement, air or recovery penalty'],
+  ['burstReadyPct', 'Ready first bullets %', 'p', 'Share of judged burst openers without a movement, air or recovery penalty'],
+  ['recovering', 'Recovering', 'n', 'Burst openers with a residual weapon penalty'],
 ];
 
 function emptyCounters() {
   return { duels: 0, won: 0, decided: 0, shotsFired: 0, shotsHit: 0, inaccurate: 0, inaccurateHit: 0, accurate: 0, tagged: 0,
+    judged: 0, ready: 0, burstJudged: 0, burstReady: 0, recovering: 0,
     firstShots: 0, firstInaccurate: 0, firstStopped: 0, firstSpeedSum: 0, avg2sSum: 0, avg2sN: 0, adad: 0, apmSum: 0, apmN: 0, stillMs: [], speedHist: new Array(10).fill(0),
     // speed when the bullet left the gun, in 5% steps of the weapon's max speed (last bucket also holds anything faster)
     firstSpeedDist: new Array(DIST_BUCKETS).fill(0), shotSpeedDist: new Array(DIST_BUCKETS).fill(0) };
@@ -57,6 +61,15 @@ function countersFromDuels(duels, filter = 'all', tickrate = 64) {
     for (const s of d.shots) {
       c.shotsFired++;
       if (s.hit) c.shotsHit++;
+      if (s.verdict && s.shotAccurate != null) {
+        c.judged++;
+        if (s.shotAccurate) c.ready++;
+        if (s.verdict === 'recovering') c.recovering++;
+        if (s.burstShot === 1) {
+          c.burstJudged++;
+          if (s.shotAccurate) c.burstReady++;
+        }
+      }
       if (s.speedRatio == null) continue;
       c.speedHist[Math.max(0, Math.min(9, Math.floor((s.speedRatio || 0) * 10)))]++;
       c.shotSpeedDist[distBucket(s.speedRatio)]++;
@@ -81,7 +94,7 @@ function mergeCounters(a, b) {
   const o = emptyCounters();
   for (const k of Object.keys(o)) {
     if (HIST_KEYS.includes(k)) o[k] = o[k].map((_, i) => ((a[k] && a[k][i]) || 0) + ((b[k] && b[k][i]) || 0));
-    else o[k] = Array.isArray(o[k]) ? [...a[k], ...b[k]] : a[k] + b[k];
+    else o[k] = Array.isArray(o[k]) ? [...a[k], ...b[k]] : (a[k] ?? 0) + (b[k] ?? 0);
   }
   return o;
 }
@@ -97,6 +110,8 @@ function shares(hist) {
 
 function rates(c) {
   return {
+    readyPct: r(c.ready, c.judged), burstReadyPct: r(c.burstReady, c.burstJudged),
+    recovering: c.judged ? c.recovering : null,
     duels: c.duels, won: c.won, winPct: r(c.won, c.decided),
     shotsFired: c.shotsFired, shotsHit: c.shotsHit, shotsMissed: c.shotsFired - c.shotsHit, hitPct: r(c.shotsHit, c.shotsFired),
     unknownSpeedShots: c.shotsFired - c.accurate - c.inaccurate,

@@ -1,9 +1,7 @@
 body { --ink-3: #92a0b6; --good: #60d88b; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #ffd277; outline-offset: 3px; }
 .topbar, .tabs { flex-wrap: wrap; }
-.brand { font-size: 19px; }
-.brand .logo { font-size: 24px; }
-.brand .tag, #pillNetcon, .no-demo .file, .at-home #btnOpen { display: none; }
+#pillNetcon, .no-demo .file, .at-home #btnOpen { display: none; }
 #tabs button[data-tab]:disabled { display: none; }
 body:not(.has-player) :is(.topbar .chk, #btnOverlay, #btnReplay),
 body:not([data-view="player"],[data-view="review"]) :is(.player-pick, #btnReplay),
