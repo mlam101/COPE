@@ -2,6 +2,18 @@
 // English source strings double as message keys. Preserve spacing in fragments.
 const Messages = (() => {
   const french = Object.freeze({
+    "Coverage": "Couverture",
+    "No shots": "Aucun tir",
+    "Local estimates": "Estimations locales",
+    "Shot data quality": "Qualité des données de tir",
+    "All players, from the end of freeze time to the end of each round.": "Tous les joueurs, de la fin du temps de gel à la fin de chaque manche.",
+    "Gunshots recorded": "Tirs enregistrés",
+    "Speed and limit measured": "Vitesse et seuil mesurés",
+    "Measured with a verdict": "Mesures avec verdict",
+    "Missing measurement or verdict": "Mesure ou verdict manquant",
+    "No eligible gunshots in this demo.": "Aucun tir éligible dans cette démo.",
+    "Shot analysis unavailable. Local speed estimates are excluded from coverage.": "Analyse des tirs indisponible. Les estimations locales de vitesse sont exclues de la couverture.",
+    "Coverage counts shots with speed, limit and a known verdict. It does not measure aim accuracy.": "La couverture indique la part des tirs avec vitesse, seuil et verdict connus. Elle ne mesure pas la précision du joueur.",
     "Demo reader stopped. Reopen the demo to resume.": "Lecture interrompue. Rouvre la démo pour reprendre.",
     "2D map unavailable. Your duels are still accessible.": "Carte 2D indisponible. Tes duels restent accessibles.",
     "Preparing duels": "Préparation des duels",

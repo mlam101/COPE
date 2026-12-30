@@ -19,6 +19,16 @@ Pour découvrir DuelLens sans fichier ni jeu ouvert, clique sur **Essayer avec u
 2. Choisis un joueur dans la liste. Tu peux examiner ses duels pendant que DuelLens prépare les autres courbes. Le compteur indique combien sont disponibles. DuelLens affiche le temps écoulé puis une estimation quand il dispose de suffisamment de mesures.
 3. Dans **Match**, sélectionne une manche, puis une situation sous la carte. Passe de **Avantages** à **Duels**, **Utilitaires** ou **Économie** en gardant le même instant. Dans **Duels**, clique sur une ligne pour la revoir. Fais glisser la souris sur **Vitesse et tirs** pour avancer ou reculer. **Agrandir** sur la carte cadre l’action en cours. **＋** dans la colonne **Séance** ajoute ce duel à ta sélection. **Alt + ←** et **Alt + →** permettent de revenir en arrière et d’avancer dans l’historique.
 
+## Vérifier les données d’une démo
+
+Depuis la 0.4.29, clique sur **Couverture** sous le nom de la démo pour voir le détail. Le calcul porte sur les tirs de tous les joueurs entre la fin du temps de gel et la fin de chaque manche, y compris les tirs hors duel. Chaque tir compte une fois. Le pourcentage indique la part des tirs pour lesquels le moteur fournit une vitesse, un seuil et un verdict connu. Il est tronqué à deux décimales pour réserver 100 % aux démos complètes. La bibliothèque affiche aussi les nombres exacts après analyse.
+
+Sur Dust2, pour FURIA contre Spirit, le moteur a fourni les trois informations pour 3 198 tirs sur 3 199. Le tir restant figure dans le total. **Estimations locales** indique que le rapport du moteur manque. Le calcul de secours vérifie alors le zoom de l’AWP et du SSG 08 juste avant le tir lorsque la même arme était équipée.
+
+Si deux démos portent le même nom, ouvre la bonne depuis DuelLens. La synchronisation tient compte du chemin et du nombre de ticks communiqué par CS2. Si le jeu ne donne qu’un nom ambigu, renomme une des démos pour les distinguer. En mode verrouillé, DuelLens attend que CS2 confirme la caméra du joueur demandé après un saut vers un duel.
+
+Si un fichier de réglages ou de session contient du JSON invalide, DuelLens en conserve une copie avec le suffixe `.bak` dans le même dossier avant de réécrire le fichier. Les copies précédentes sont conservées.
+
 ## Lire le journal des tirs
 
 Depuis la version 0.4.18, lis ensemble la **vitesse au départ du coup**, le **verdict** et les **dégâts**. La courbe décrit le déplacement entre deux positions de la démo. Le journal utilise aussi les données enregistrées au moment du tir. Un léger décalage entre les deux vitesses est donc possible.

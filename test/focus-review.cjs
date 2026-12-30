@@ -292,6 +292,26 @@ async function run() {
         continue;
       }
       console.log('ready', await pg.evaluate(() => [S.sync.trueView, currentTick(), S.sync?.gsiAge]));
+      if (expected.regression) {
+        await pg.evaluate(() => api.demoCmd({ type: 'pause' }));
+        await pg.waitForFunction(() => S.sync.rate === 0 && !S.sync.awaitingSeek);
+        const check = await pg.evaluate(async () => {
+          const a = S.analysis, duel = a.duels.find(d => d.id === 17);
+          const other = S.header.players.find(p => p.steamid === duel.enemy);
+          if (!other || !S.sync.playerLocked) throw Error('Expected a locked player and an opponent');
+          await api.demoCmd({ type:'spectate', name:other.name });
+          const until = Date.now() + 4000;
+          while (S.sync.spectating !== other.steamid && Date.now() < until)
+            await new Promise(resolve => setTimeout(resolve, 50));
+          const changed = S.sync.spectating === other.steamid;
+          const result = await api.watchDuel(a.player.steamid, duel.id, duel.firstContactTick, { atContact:true });
+          const { sync } = await api.getState(true);
+          return { changed, ok:result.ok, locked:sync.playerLocked, returned:sync.spectating === a.player.steamid,
+            tick:sync.anchorTick, target:duel.firstContactTick, error: result.error };
+        });
+        console.log('LIVE locked camera', check);
+        assert(check.changed && check.ok && check.locked && check.returned && check.tick === check.target);
+      }
       const kinds = expected.regression ? ['errors', 'recovering', 'death'] : ['errors', 'death'];
       for (const kind of kinds) {
         const result = await pg.evaluate(async ({ kind, regression }) => {
@@ -344,6 +364,15 @@ async function run() {
       continue;
     }
     if (expected.regression) {
+      const coverage = await pg.evaluate(() => S.header.meta.coverage);
+      assert.deepEqual(coverage, { total: 3199, measured: 3198, judged: 3198, status: 'ready' });
+      await pg.click('#dataQuality');
+      assert.match(await pg.innerText('#dataQuality'), /99,96/);
+      assert.equal(await pg.locator('#qualityCounts b').last().innerText(), '1');
+      assert.match(await pg.innerText('#qualityTitle'), /Qualité/);
+      if (process.env.COPE_REVIEW_OUT)
+        await pg.screenshot({path:p.join(process.env.COPE_REVIEW_OUT,'coverage.png')});
+      await pg.keyboard.press('Escape');
       await checkRoundSteps();
       await checkInsights();
     }

@@ -34,7 +34,12 @@ require('./isolated-electron.cjs')(async () => {
     return { ok:true, saved:true };
   };
   Netcon.prototype.gotoTick = (target, paused) => { jumps.push([target, paused]); return true; };
-  Netcon.prototype.spectate = name => { cameras.push(name); return true; };
+  Netcon.prototype.spectate = name => {
+    cameras.push(name);
+    if (jumps.length) setImmediate(() => gsi.emit('state', { map: { name: raw.meta.map },
+      player: { steamid: players.find(p => p.name === name).steamid } }, Date.now()));
+    return true;
+  };
   Netcon.prototype.readDemoPosition = async () => `Currently playing ${tick} of 11000 ticks. Minutes:2 File:selection.dem`;
   require('../src/main/main');
   try {

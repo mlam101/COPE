@@ -209,13 +209,13 @@ function speedNow(t) {
     samples.clear();
     if (sampleAnalysis !== O.analysis) {
       sampleAnalysis = O.analysis;
-      shotsAtTick = new Map((O.analysis?.fireMarks || []).filter(f => f.verdict && f.speed != null).map(f => [f.tick, f]));
+      shotsAtTick = new Map((O.analysis?.fireMarks || []).filter(f => f.limit != null).map(f => [f.tick, f]));
     }
   }
   if (!samples.has(t)) {
     const current = speedAt(t, traceDuelAt(t));
     const shot = shotsAtTick.get(t);
-    samples.set(t, shot && current && !current.dead ? { ...current, speed: shot.speed, limit: shot.limit,
+    samples.set(t, shot && current && !current.dead ? { ...current, speed: shot.speed ?? current.speed, limit: shot.limit,
       weapon: shot.weapon, point: { ...current.point, air: shot.airborne } } : current);
   }
   return samples.get(t);

@@ -208,8 +208,10 @@ function onHeader(h) {
   MatchLoading.clear();
   showPreparation(null);
   S.sync = null; S.loading = null; S.header = h; S.analysis = null; S.selectedDuel = null;
-  $('fileInfo').innerHTML = `<b>${F.esc(demoTitle(h.meta.file))}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
-  $('fileInfo').title = demoTitle(h.meta.file);
+  $('fileName').innerHTML = `<b>${F.esc(demoTitle(h.meta.file))}</b> · ${F.esc(h.meta.map)} · ${h.rounds.length} rounds`;
+  $('fileName').title = demoTitle(h.meta.file);
+  $('qualityDetails').hidePopover();
+  renderQuality(h.meta.coverage);
   window.Pool?.opened(h);
   fillPlayerMenu(h);
   $('playerPickWrap').hidden = true;

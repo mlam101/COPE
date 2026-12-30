@@ -163,7 +163,11 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
   const enemyShots = raw.fires.filter((f) => f.steamid !== me && W.isGun(f.weapon));
 
   // positions of everyone at every relevant shot tick, for target attribution
-  const shotTicks = [...new Set([...myShots.map((s) => s.tick), ...enemyShots.map((s) => s.tick)])].sort((a, b) => a - b);
+  // Bolt-action rifles can leave the scope on the firing tick. Only request
+  // the extra sample when the shot record cannot supply the weapon limit.
+  const needsScope = s => (s.weapon === 'awp' || s.weapon === 'ssg08') && s.measurement?.limit == null && s.tick > 0;
+  const shotTicks = [...new Set([...myShots.flatMap(s => needsScope(s) ? [s.tick - 1, s.tick] : [s.tick]),
+    ...enemyShots.map(s => s.tick)])].sort((a, b) => a - b);
   const atShot = tickSource(shotTicks, null);
 
   const contacts = []; // { tick, enemy, kind }
@@ -175,14 +179,17 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     s.state = self || null;
     const reading = s.measurement;
     const rawSpeed = reading?.speed ?? speed2d(self);
-    const maxSpeed = reading?.maxSpeed || W.maxSpeedFor(s.weapon, self?.scoped, speeds);
-    const rawLimit = reading?.limit ?? W.accurateSpeed(s.weapon, self?.scoped, speeds);
+    const before = needsScope(s) && atShot.get(s.tick - 1)?.get(me);
+    const priorScope = before && before.alive !== false && W.weaponKey(before.weapon) === s.weapon && before.scoped;
+    const scoped = !!(priorScope || (reading?.scoped ?? self?.scoped));
+    const maxSpeed = reading?.maxSpeed || W.maxSpeedFor(s.weapon, scoped, speeds);
+    const rawLimit = reading?.limit ?? W.accurateSpeed(s.weapon, scoped, speeds);
     const accurate = reading?.withinLimit ?? (rawSpeed == null ? null : rawSpeed <= rawLimit);
     // Keep speed-only training metrics independent of the mechanical verdict.
     s.metrics = {
       ...reading, withinLimit: accurate, speed: reading?.speed ?? round1(rawSpeed), limit: reading?.limit ?? round1(rawLimit),
       maxSpeed, accurate, speedRatio: rawSpeed == null ? null : round1(rawSpeed / maxSpeed * 100) / 100,
-      scoped: reading?.scoped ?? !!self?.scoped, airborne: reading?.airborne ?? !!self?.airborne,
+      scoped, airborne: reading?.airborne ?? !!self?.airborne,
       ...(!reading && { verdictSource: 'local', verdict: null, shotAccurate: accurate }),
     };
     const enemyHit = s.hits.find((h) => h.victimTeam !== h.attackerTeam);
@@ -332,8 +339,9 @@ function analyzePlayer(raw, steamid, tickSource, userOpts = {}) {
     const traceAt = new Map(speedTrace.map(p => [p.tick, p]));
     for (const shot of shots) {
       const sample = traceAt.get(shot.tick);
+      if (sample && shot.limit != null) sample.limit = shot.limit;
       if (sample && shot.verdict && shot.speed != null)
-        Object.assign(sample, { speed: shot.speed, limit: shot.limit, air: shot.airborne });
+        Object.assign(sample, { speed: shot.speed, air: shot.airborne });
     }
     const counterStrafe = firstShotMovement(s0, speedTrace, traceAt, t => dense.get(t)?.get(me),
       incoming, Math.round(opts.counterStrafeLookbackSec * tr), tr);

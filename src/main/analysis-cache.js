@@ -141,7 +141,8 @@ class AnalysisCache {
     const existing = this.readIndex();
     const replaced = existing.filter(e => e.file === data.file && e.key !== key);
     let idx = existing.filter((e) => e.key !== key && e.file !== data.file);
-    idx.unshift({ key, file: data.file, map: h.meta && h.meta.map, rounds: (h.rounds || []).length, players: Object.keys(data.players || {}).length, savedAt: data.savedAt });
+    idx.unshift({ key, file: data.file, map: h.meta && h.meta.map, coverage: h.meta?.coverage,
+      rounds: (h.rounds || []).length, players: Object.keys(data.players || {}).length, savedAt: data.savedAt });
     const drop = idx.slice(MAX_DEMOS); idx = idx.slice(0, MAX_DEMOS);
     for (const e of [...replaced, ...drop]) {
       for (const file of [this.fileOf(e.key), this.summaryFile(e.key), this.reviewFile(e.key)]) {
