@@ -82,7 +82,7 @@ test('lazy duel reads use the last duplicate, exact button masks and consecutive
 });
 
 test('native transfer matches general tick reads on real movement and duel samples', {
-  skip: !process.env.COPE_CACHE_DEMO || process.platform !== 'win32' || process.arch !== 'x64',
+  skip: !(process.env.COPE_CACHE_DEMO || process.env.COPE_DUST_DEMO) || process.platform !== 'win32' || process.arch !== 'x64',
 }, () => {
   const { movement, duelSamples } = require('../src/core/native-columns');
   const { makeTickSource, movementColumns } = require('../src/core/demo-loader');

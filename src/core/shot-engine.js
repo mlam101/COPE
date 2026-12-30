@@ -105,6 +105,20 @@ async function readShotsAsync(file) {
   } catch (error) { return failed(error); }
 }
 
+// Count each fire event once across the roster, independent of duel attribution.
+function coverage(fires, rounds, status) {
+  let total = 0, measured = 0, judged = 0;
+  for (const { tick, weapon, measurement: m } of fires) {
+    if (!W.isGun(weapon) || !rounds.some(r => tick >= (r.freezeEndTick ?? r.startTick) &&
+      (r.endTick != null ? tick <= r.endTick : tick < (r.nextStartTick ?? Infinity)))) continue;
+    total++;
+    if (!Number.isFinite(m?.speed) || !Number.isFinite(m.limit) || m.limit <= 0) continue;
+    measured++;
+    if (typeof m.shotAccurate === 'boolean') judged++;
+  }
+  return { total, measured, judged, status };
+}
+
 function annotate(fires, report, players) {
   if (!report.index) return;
   const seen = new Set();
@@ -125,4 +139,4 @@ function annotate(fires, report, players) {
   fires.sort((a,b) => a.tick - b.tick);
 }
 
-module.exports = { available, version, readShots, readShotsAsync, indexRows, annotate, recoveryTicks, assessRecovery };
+module.exports = { available, version, readShots, readShotsAsync, indexRows, annotate, coverage, recoveryTicks, assessRecovery };

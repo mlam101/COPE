@@ -21,6 +21,7 @@ require('./isolated-electron.cjs')(async () => {
   const header = { meta: { ...raw.meta, file: path.basename(file) }, rounds: raw.rounds, players, movementRoster: players.map(p => p.steamid) };
   const saved = Object.fromEntries(players.map(p => [p.steamid, { ...analyzePlayer(raw, p.steamid, tickSource), timeline: [[900, 0, 1]] }]));
   new AnalysisCache(path.join(profile, 'analysis-cache')).write(file, { header, players: saved, all: [] });
+  require('./fixtures/match-cache.cjs')(profile, file, raw, players);
   let gsi;
   GsiServer.prototype.start = function () { gsi = this; return this; };
   Netcon.prototype.connect = function () { this.connected = true; this.emit('status', true); };
@@ -28,7 +29,12 @@ require('./isolated-electron.cjs')(async () => {
   const jumps = [], cameras = [];
   Netcon.prototype.gotoTick = (target, paused) => { jumps.push([target, paused]); return true; };
   Netcon.prototype.send = cmd => { assert.equal(cmd, 'spec_mode 1'); return true; };
-  Netcon.prototype.spectate = name => { cameras.push(name); return true; };
+  Netcon.prototype.spectate = name => {
+    cameras.push(name);
+    setImmediate(() => gsi.emit('state', { map: { name: raw.meta.map },
+      player: { steamid: players.find(p => p.name === name).steamid } }, Date.now()));
+    return true;
+  };
   Netcon.prototype.readDemoPosition = async () => `Currently playing ${tick} of 11000 ticks. Minutes:2 File:selection.dem`;
   require('../src/main/main');
   try {
@@ -72,7 +78,7 @@ require('./isolated-electron.cjs')(async () => {
     assert.deepEqual(await read('[S.analysis.player.name, S.selectedDuel]'), ['Charlie', second.id]);
     // A spectator without a matching player must not keep the old duel on screen.
     gsi.emit('state', { map: { name: raw.meta.map } }, Date.now());
-    await until(() => read("S.selectedDuel === null && $('detail').textContent.includes('Waiting for a player')"));
+    await until(() => read("S.selectedDuel === null && $('detail').textContent.includes('Select a player in the CS2 demo.')"));
     gsi.emit('state', { map: { name: raw.meta.map }, player: { steamid: '3' } }, Date.now());
     await until(() => read('S.selectedDuel === 2'));
     await read("document.querySelector('#duelTable tr[data-id=\"1\"]').click()");

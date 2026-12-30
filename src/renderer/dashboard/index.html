@@ -20,7 +20,16 @@
 <body class="at-home no-demo">
   <header class="topbar">
     <img class="brand" src="../../brand/logo.svg" alt="DuelLens" height="24">
-    <div class="file" id="fileInfo">No demo open</div>
+    <div class="file" id="fileInfo">
+      <div id="fileName">No demo open</div>
+      <button id="dataQuality" popovertarget="qualityDetails" hidden></button>
+    </div>
+    <section id="qualityDetails" popover aria-labelledby="qualityTitle">
+      <strong id="qualityTitle"></strong>
+      <p id="qualityScope"></p>
+      <div id="qualityCounts"></div>
+      <p id="qualityNote"></p>
+    </section>
     <div class="player-pick" id="playerPickWrap" hidden>
       <button id="playerSelect" popovertarget="playerMenu" title="Switch player">
         <span class="player-avatar" aria-hidden="true">?</span>

@@ -25,6 +25,7 @@ require('./isolated-electron.cjs')(async () => {
   const header = { meta: { ...raw.meta, file: path.basename(file) }, rounds: raw.rounds, players, movementRoster: ['1', '2'] };
   const saved = Object.fromEntries(players.map(p => [p.steamid, { ...analyzePlayer(raw, p.steamid, tickSource), timeline: [[900, 0, 1]] }]));
   new AnalysisCache(path.join(profile, 'analysis-cache')).write(file, { header, players: saved, all: [] });
+  require('./fixtures/match-cache.cjs')(profile, file, raw, players);
   let gsi, tick = 900;
   const jumps = [], cameras = [];
   const camera = steamid => gsi.emit('state', { map: { name: raw.meta.map }, player: { steamid } }, Date.now());
