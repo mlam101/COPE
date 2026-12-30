@@ -7,7 +7,7 @@ const Worker = require('./reader-process');
 const taskbar = require('./windows-taskbar');
 const { GsiServer } = require('./gsi-server');
 const { PlaybackRateLabel } = require('./playback-rate-label');
-const { PlaybackMonitor, readPosition, currentRecording } = require('./playback-monitor');
+const { PlaybackMonitor, readPosition, currentRecording, recordingIdentity, matchesRecording } = require('./playback-monitor');
 const { Netcon } = require('./netcon');
 const { ReplaySession } = require('./replay-session');
 const { installCfg, ensureCfg, findCs2CfgDir, defaultGsiToken } = require('./gsi-config');
@@ -37,10 +37,11 @@ const DEFAULT_SETTINGS = {
   },
 };
 let settings = DEFAULT_SETTINGS;
-const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const { profileStore } = require('./profile-store');
+const settingsStore = profileStore(path.join(app.getPath('userData'), 'settings.json'));
 function loadSettings() {
   try {
-    const saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    const saved = settingsStore.load();
     // layout 2 moved the movement HUD to the bottom centre and folded the timeline into it
     if ((saved.layout || 1) < 2 && saved.widgets) { delete saved.widgets.speed; delete saved.widgets.timeline; }
     // layout 3 raised the HUD and moved the keys into their own panel
@@ -56,7 +57,7 @@ function loadSettings() {
     settings = deepMerge(DEFAULT_SETTINGS, saved);
   } catch { settings = structuredClone(DEFAULT_SETTINGS); }
 }
-function saveSettings() { try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch { /* ignore */ } }
+function saveSettings() { return settingsStore.save(settings, 2); }
 function deepMerge(a, b) {
   if (typeof a !== 'object' || a === null || Array.isArray(a)) return b === undefined ? a : b;
   const o = { ...a };
@@ -75,18 +76,14 @@ if (settings.softwareRendering === true) app.disableHardwareAcceleration();
 // renderer (dashboard/session.js).
 const zlib = require('zlib');
 let session = {};
-const sessionFile = () => path.join(app.getPath('userData'), 'session.json');
+const sessionStore = profileStore(path.join(app.getPath('userData'), 'session.json'));
 const batchResultFile = () => path.join(app.getPath('userData'), 'batch-session-v2.json.gz');
-function loadSession() { try { session = JSON.parse(fs.readFileSync(sessionFile(), 'utf8')) || {}; } catch { session = {}; } }
+function loadSession() { session = sessionStore.load(); }
 function saveSession(patch) {
-  const next = { ...session, ...patch }, target = sessionFile();
-  try {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target + '.tmp', JSON.stringify(next));
-    fs.renameSync(target + '.tmp', target);
-    session = next;
-    return true;
-  } catch { return false; }
+  const next = { ...session, ...patch };
+  if (!sessionStore.save(next)) return false;
+  session = next;
+  return true;
 }
 function saveBatchResult(result) {
   try { const tmp = batchResultFile() + '.tmp'; fs.writeFileSync(tmp, zlib.gzipSync(JSON.stringify(result))); fs.renameSync(tmp, batchResultFile()); } catch { /* ignore */ }
@@ -140,7 +137,11 @@ const clock = new DemoClock(64);
 const rateLabel = new PlaybackRateLabel();
 const radar = new (require('./radar-service').RadarService)();
 let gsi = null, netcon = null, fgWatch = null;
-let replay = null, replayLaunch = false, currentFile = null;
+let replay = null, replayLaunch = false, currentFile = null, recording = null;
+function identityFor(file) {
+  const cfg = findCs2CfgDir();
+  return recordingIdentity(file, cfg && path.dirname(cfg), history().map(item => item.file));
+}
 const { ReplayCamera } = require('./replay-camera');
 const Coach = require('../core/coach');
 const { FocusReplay } = require('./focus-replay');
@@ -349,18 +350,20 @@ async function loadDemo(file, { restoring = false } = {}) {
     state.preparation = null;
     choosingFirstPlayer = true;
     releaseCameraWait();
-    currentFile = absolute;
     r.header.resumeKey = key;
     // The session key is path-based. Index membership uses file identity and, later, content.
     r.header.library = { file: absolute, identity: await require('./pool-cache').stamp(absolute), restoring };
+    currentFile = absolute;
+    recording = identityFor(absolute);
     const item = { file: absolute, key, map: r.header.meta.map, rounds: r.header.rounds.length, openedAt: Date.now(),
+      coverage: r.header.meta.coverage,
       player: player || null, name: player ? r.header.players.find(p => p.steamid === player)?.name : null };
     saveSession({ demo: absolute, player: item.player, recent: [item, ...history().filter(x => x.file !== absolute)].slice(0, 60) });
     r.header.savedPlayers = r.savedPlayers;
     onLoaded(r.header, r.fromDisk, r.details);
     const choice = preview?.loadId === r.loadId && r.header.players.some(p => p.steamid === preview.choice)
       ? preview.choice : null;
-    await startCameraPreparation(r.loadId, file, choice || player, choice);
+    await startCameraPreparation(r.loadId, recording, choice || player, choice);
     if (!restoringBookmark && !state.selected && player && r.header.players.some(p => p.steamid === player))
       await selectPlayer(player);
     return { ok: true, header: r.header };
@@ -809,6 +812,12 @@ ipcMain.handle('library:thumbnail', (e, map) => {
   return radar.request({thumbnail:map});
 });
 // The renderer can only request validated intervals from its current demo.
+ipcMain.handle('demo:spreadShots', async (e, key) => {
+  if (e.sender !== dashboard?.webContents || !key || state.header?.resumeKey !== key) return null;
+  const loadId = state.loadId;
+  const result = await ask({ type: 'spreadShots', loadId });
+  return result.ok && state.loadId === loadId && state.header?.resumeKey === key ? result.shots : null;
+});
 ipcMain.handle('radar:overview', (e, key) => {
   if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.resumeKey) return null;
   return radar.request({map:state.header.meta.map});
@@ -863,7 +872,8 @@ ipcMain.handle('replay:start', async event => {
         return { ok: false, error: "Wait for CS2 to show the menu or the demo." };
       if (file !== currentFile || !replay.session || !netcon.connected)
         return { ok: false, error: "The demo or session changed." };
-      if (!current || path.win32.basename(current.file).toLowerCase() !== path.basename(file).toLowerCase()) {
+      if (!matchesRecording(current, recording)) {
+        playback.reset();
         if (!netcon.playDemo(result.demo, 0)) return { ok: false, error: "Could not open the demo." };
       } else alreadyPlaying = true;
     }
@@ -872,8 +882,7 @@ ipcMain.handle('replay:start', async event => {
     return { ok: true, saved: result.saved };
   } finally { replayLaunch = false; }
 });
-// Bookmarks keep CS2's recording name as well as the local analysis path:
-// the game and DuelLens can open copies in different directories.
+// Keep CS2's spelling of the recording path for playdemo.
 const bookmarks = () => session.bookmarks || [];
 ipcMain.handle('bookmarks:list', () => bookmarks());
 function writeBookmarks(list) {
@@ -887,7 +896,7 @@ ipcMain.handle('bookmarks:add', async (_e, name, chosenRate) => {
     return { ok: false, error: "Start the replay and select a player in CS2 before adding a bookmark." };
   const pos = currentRecording(await netcon.readDemoPosition());
   const player = state.header?.players.find(p => p.steamid === steamid);
-  if (!pos || !player || loadId !== state.loadId || path.basename(file).toLowerCase() !== path.win32.basename(pos.file).toLowerCase() ||
+  if (!matchesRecording(pos, recording) || !player || loadId !== state.loadId ||
       state.spectating !== steamid || state.cameraMap !== state.header.meta.map || Date.now() - state.gsiSeen > 3000)
     return { ok: false, error: "The current demo and player must match CS2." };
   const rate = chosenRate ?? playback.lastSpeed ?? null;
@@ -908,10 +917,13 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
     const current = currentRecording(await netcon.readDemoPosition());
     if (!current && !(netcon.connected && state.gameMenu && Date.now() - state.gsiSeen < 3000))
       throw Error("Launch CS2 in replay mode to restore a bookmark.");
-    const matches = pos => pos && pos.file.toLowerCase() === mark.recording.toLowerCase() && pos.total === mark.total;
+    const expected = identityFor(mark.file);
+    expected.total = mark.total;
+    const matches = pos => matchesRecording(pos, expected);
     if (!matches(current)) {
       const start = Math.max(0, mark.tick - 2 * mark.tickrate);
-      if (!netcon.playDemo(mark.recording, start)) throw Error('Could not open the recording in CS2.');
+      const target = matches({ file: mark.recording || '', total: mark.total }) ? mark.recording : mark.file.replaceAll('\\', '/');
+      if (!netcon.playDemo(target, start)) throw Error('Could not open the recording in CS2.');
       const end = Date.now() + 20000;
       // demo_goto can already report the new filename at tick zero while CS2
       // is still loading its entity classes. A free camera has no player ID.
@@ -927,10 +939,11 @@ ipcMain.handle('bookmarks:open', async (_e, id) => {
       if (!ready) throw Error('CS2 did not start playing the bookmarked recording.');
     }
     netcon.pause();
-    if (session.demo !== mark.file || !state.header) {
+    if (currentFile !== mark.file || !state.header) {
       const loaded = await loadDemo(mark.file);
       if (!loaded.ok) throw Error(loaded.error);
     }
+    recording.total = mark.total;
     const seek = await jumpTo(mark.tick, { preRoll: false, pauseAtTarget: true });
     if (!seek.ok || seek.tick !== mark.tick) throw Error('CS2 did not confirm the bookmarked tick.');
     const requestedAt = Date.now(), end = requestedAt + 5000;
@@ -969,16 +982,19 @@ async function watchDuel(player, id, tick, options) {
     const seek = await jumpTo(tick, { preRoll: options?.atContact !== true, pauseAtTarget: clock.rate === 0 });
     if (!seek.ok || state.analysis !== analysis || state.selected !== player || restoringBookmark)
       return { ok: false, error: 'CS2 did not confirm the jump.' };
-    if (!aimAtPlayer(analysis.player.name))
-      return { ok: false, error: 'Could not select the player in CS2.' };
-    // Let the camera catch up before Follow CS2 can switch the analysis.
-    const end = Date.now() + 1500;
-    while (cameraPlayer() && cameraPlayer() !== player &&
-           Date.now() < end && !playback.pending && state.analysis === analysis)
-      await new Promise(resolve => setTimeout(resolve, 50));
-    if (cameraPlayer() && cameraPlayer() !== player)
-      return { ok: false, error: 'CS2 switched to another player.' };
-    return seek;
+    // Lock disables automatic selection, never verification of the actual camera.
+    const generation = playback.generation;
+    const before = state.gsiSequence;
+    for (let i = 0; i <= 45; i++) {
+      if (playback.generation !== generation || !playback.previous || !netcon.connected ||
+          state.analysis !== analysis || state.selected !== player || restoringBookmark || state.loading) break;
+      if (state.gsiSequence > before && state.spectating === player &&
+          state.cameraMap === state.header.meta.map && Date.now() - state.gsiSeen < 3000) return seek;
+      if (i === 45 || (i % 12 === 0 && !aimAtPlayer(analysis.player.name))) break;
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    return { ok: false, error: Messages.text('CS2 did not confirm the camera for {player}. Choose a duel to try again.',
+      settings.language).replace('{player}', () => analysis.player.name) };
   } finally {
     watchingDuel = false;
     pushSync();
@@ -1004,7 +1020,7 @@ ipcMain.handle('demo:focus', async (_e,key,id,kind,tick) => {
       // a poll during the seek. Never retry a mismatched recording.
       let position=await netcon.readDemoPosition();
       if (!position && live() && runner.active) position=await netcon.readDemoPosition();
-      if (!readPosition(position,currentFile) || !live() || !runner.active) return false;
+      if (!readPosition(position,recording) || !live() || !runner.active) return false;
       // When entering a clip from normal playback CS2 can advance past an
       // exact first readback. Stop before seeking, just as on the way back.
       if (runner.active.phase==='seek' && !netcon.pause()) return false;
@@ -1053,10 +1069,13 @@ ipcMain.handle('recent:list', async () => {
       else entries.push(item);
     }
   } catch { /* History works even without a saved analysis. */ }
-  return Promise.all(entries.slice(0, 60).map(async item => ({
-    ...item, active: item.file === currentFile,
-    missing: !await fs.promises.stat(item.file).then(st => st.isFile(), () => false),
-  })));
+  return Promise.all(entries.slice(0, 60).map(async item => {
+    const stat = await fs.promises.stat(item.file).catch(() => null);
+    const known = history().find(h => h.file === item.file);
+    const valid = stat?.isFile() && (!known || known.key === resumeKey(item.file, stat));
+    return { ...item, active: item.file === currentFile, missing: !stat?.isFile(),
+      coverage: valid ? item.coverage : undefined };
+  }));
 });
 ipcMain.handle('cache:clear', async () => {
   const loadId = state.loadId;
@@ -1160,7 +1179,7 @@ app.whenReady().then(() => {
     });
   } else netcon.connect();
   syncTimer = setInterval(() => {
-    if (netcon.connected && state.header) playback.poll(state.header.meta.file);
+    if (netcon.connected && state.header) playback.poll(recording);
     else pushSync();
   }, 250);
   const arg = process.argv.find((a) => a.toLowerCase().endsWith('.dem'));
@@ -1194,7 +1213,7 @@ require('./review-service').install(app,()=>({
       replayLaunch||playback.pending||importing)return false;
     watchingDuel=true;
     try {
-      if(!readPosition(await netcon.readDemoPosition(),currentFile)||header!==state.header)return false;
+      if(!readPosition(await netcon.readDemoPosition(),recording)||header!==state.header)return false;
       const seek=await jumpTo(tick,{preRoll:false,pauseAtTarget:true});
       if(!seek.ok||header!==state.header||!aimAtPlayer(player.name))return false;
       const start=Date.now();

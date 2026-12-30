@@ -11,6 +11,24 @@ body[data-view="player"]:not(.has-player) :is(.rule-toggle,#mode),
 body:is([data-view="lab"],[data-view="batch"]) :is(#fileInfo, #btnBookmarks, .index-controls, #gameMenuButton) { display:none; }
 #btnOverlay.on { color: var(--accent); border-color: var(--accent); }
 #gameMenuButton { anchor-name: --game-button; }
+#fileName { overflow:hidden; text-overflow:ellipsis }
+#fileInfo:has(#dataQuality:not([hidden])) { min-width:118px }
+#dataQuality { anchor-name:--coverage; background:none; padding:0; border:0; color:var(--ink-2);
+  font-size:12px; font-weight:600; cursor:pointer; font-variant-numeric:tabular-nums }
+#dataQuality::after { content:' ▾' }
+#dataQuality[data-state="full"] { color:var(--good) }
+#dataQuality[data-state="partial"] { color:#ffd277 }
+#dataQuality:hover { text-decoration:underline }
+#qualityDetails:popover-open { position:fixed; position-anchor:--coverage; inset:auto;
+  top:calc(anchor(bottom) + 8px); left:clamp(10px,anchor(left), 100vw - 350px);
+  margin:0; width:304px; padding:16px; border:1px solid var(--line); border-radius:12px;
+  color:var(--ink); background:var(--surface); box-shadow:0 12px 40px #0009 }
+#qualityDetails strong { font-size:15px }
+#qualityDetails p { color:var(--ink-2); margin:6px 0 0 }
+#qualityCounts { display:grid; grid-template-columns:1fr auto; gap:6px 12px; padding:10px 0; margin:10px 0;
+  border-block:1px solid var(--line); font-variant-numeric:tabular-nums }
+#qualityCounts b { text-align:right }
+.demo-info .coverage-summary { color:var(--ink-2); font-variant-numeric:tabular-nums }
 #gameMenuButton .pill { border: none; padding: 0 6px; color: var(--ink-2); }
 #gameMenuButton .pill.on { color: var(--good); }
 #gameMenu:popover-open {

@@ -20,7 +20,16 @@
 <body class="at-home no-demo">
   <header class="topbar">
     <img class="brand" src="../../brand/logo.svg" alt="DuelLens" height="24">
-    <div class="file" id="fileInfo">No demo open</div>
+    <div class="file" id="fileInfo">
+      <div id="fileName">No demo open</div>
+      <button id="dataQuality" popovertarget="qualityDetails" hidden></button>
+    </div>
+    <section id="qualityDetails" popover aria-labelledby="qualityTitle">
+      <strong id="qualityTitle"></strong>
+      <p id="qualityScope"></p>
+      <div id="qualityCounts"></div>
+      <p id="qualityNote"></p>
+    </section>
     <div class="player-pick" id="playerPickWrap" hidden>
       <button id="playerSelect" popovertarget="playerMenu" title="Switch player">
         <span class="player-avatar" aria-hidden="true">?</span>
@@ -312,37 +321,90 @@
           <summary><span>Weapon changes</span> · <span id="labRevisions"></span></summary>
           <div><table><tbody id="labDiff"></tbody></table></div>
         </details>
-        <div id="labWeapon" class="lab-buttons" role="group" aria-label="Weapon"></div>
+        <div class="lab-catalog">
+          <div id="labWeapon" class="lab-buttons" role="group" aria-label="Weapon"></div>
+          <label class="chk" hidden><input type="checkbox" id="labAlt"> <span id="labAltName"></span></label>
+          <div id="labModes" class="lab-buttons" role="group" aria-label="Spread mode">
+            <button class="btn small" data-mode="steady">Steady movement</button>
+            <button class="btn small" data-mode="transition">Shift to crouch</button>
+            <button class="btn small" data-mode="demo">Demo shots</button>
+          </div>
+        </div>
       </div>
-      <div class="lab-top">
+      <div class="lab-top" id="labSteady">
         <div class="lab-big" id="labPct">52%</div>
         <div class="lab-ctl">
           <div class="lab-title" id="labTitle">Speed when the bullet leaves the gun</div>
           <div class="lab-presets"><button class="btn small" data-pct="0">Standing</button><button class="btn small" data-pct="34">Crouch-walk</button><button class="btn small" data-pct="52">Shift-walk</button><button class="btn small" data-pct="100">Full sprint</button></div>
           <input type="range" id="labSpeed" aria-labelledby="labTitle" min="0" max="100" value="52" step="1">
-          <div class="lab-scale"><span>standing</span><span id="labSpeedText"></span><span>full sprint</span></div>
+          <div class="lab-scale"><span>0%</span><span id="labSpeedText"></span><span id="labCap"></span></div>
         </div>
         <div class="lab-weapon">
           <label class="chk"><input type="checkbox" id="labWalk"> Walking (Shift)</label>
           <label class="chk"><input type="checkbox" id="labCrouch"> crouched</label>
-          <label class="chk" hidden><input type="checkbox" id="labAlt"> <span id="labAltName"></span></label>
         </div>
+      </div>
+      <div id="labTransition" hidden>
+        <div class="lab-catalog">
+          <button class="btn small" id="labPlay">Play transition</button>
+          <label><span>Starting speed</span> <input type="number" min="34" max="52" value="52" id="labStart"> %</label>
+          <label class="chk"><input type="checkbox" id="labRelease" checked> Release Shift at the start</label>
+          <strong id="labCurrent"></strong>
+        </div>
+        <input type="range" min="0" max="100" value="0" id="labPhase" aria-label="Transition progress">
+        <div class="lab-scale"><span>Walking (Shift)</span><span>Illustration · linear braking and posture change, no time scale</span><span>Crouch-walk</span></div>
+      </div>
+      <div id="labDemo" hidden>
+        <div class="lab-catalog">
+          <strong id="labMap" class="nm"></strong>
+          <select id="labPlayer" aria-label="Player"></select>
+          <select id="labPose" aria-label="Posture">
+            <option value="">All postures</option><option value="stand">Without Shift</option>
+            <option value="walk">Walking (Shift)</option><option value="duck">crouched</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="labMoving"> Above 34% only</label>
+          <label class="chk"><input type="checkbox" id="labStable"> Confirmed stable posture only</label>
+          <label class="chk"><input type="checkbox" id="labZoom"> Zoom 33.75–35.25%</label>
+          <span id="labStatus" role="status"></span>
+          <button id="labRetry" class="btn small" hidden>Retry</button>
+        </div>
+        <div id="labSummary" class="lab-catalog">
+          <span class="lab-direct"><span>Direct</span> <b id="labDirect"></b></span>
+          <span class="lab-derived"><span>Reconstructed</span> <b id="labDerived"></b></span>
+          <span><span>Median absolute error</span> <b id="labMedian"></b></span>
+        </div>
+      </div>
+      <div class="lab-catalog" id="labBreakdown">
+        <span><span>Posture base</span> <b id="labBase"></b></span>
+        <span>+</span><span><span>Movement penalty</span> <b id="labMove"></b></span>
+        <span>=</span><strong id="labValue"></strong>
+        <span class="dim"><span>Intrinsic spread</span> <b id="labIntrinsic"></b></span>
       </div>
       <div class="lab-ranges" id="labRanges"></div>
       <div class="lab-bottom">
         <div>
           <div class="sub-head">
-            <h3>Movement inaccuracy by speed</h3>
-            <div class="lab-legend"><span>Without Shift</span><span id="labWalkKey">Walking (Shift)</span></div>
-            <b id="labValue"></b>
+            <h3 id="labGraphTitle"></h3>
+            <div class="lab-legend" id="labLegend"><span id="labRunKey">Without Shift</span><span id="labWalkKey">Walking (Shift)</span><span id="labDuckKey">crouched</span></div>
           </div>
           <div id="labCurve" class="chart-box"></div>
         </div>
         <div class="lab-note">
           <div class="sub-head"><h3 id="labName"></h3></div>
-          <p>Movement adds no penalty up to 34% of maximum speed. Walking with Shift uses a gentler curve up to 52%.</p>
+          <div id="labDetail" hidden>
+            <label><span>Selected shot</span> <select class="nm" id="labShot"></select></label>
+            <div class="lab-catalog"><b id="labObservedPose"></b><span id="labObservedSpeed"></span><span id="labMethod"></span></div>
+            <p id="labStance"></p>
+            <dl>
+              <dt>CS2 total inaccuracy</dt><dd id="labTotal"></dd>
+              <dt>Movement penalty</dt><dd id="labObserved"></dd>
+              <dt>Predicted penalty</dt><dd id="labPredicted"></dd>
+              <dt>Difference</dt><dd id="labDelta"></dd>
+            </dl>
+          </div>
+          <p id="labExplain"></p>
           <p id="labModel"></p>
-          <p id="labLimit" class="warn" hidden>Above crouch speed. This simulates a transition.</p>
+          <p id="labLimit" class="warn" hidden></p>
           <div id="labParams"></div>
         </div>
       </div>
@@ -473,6 +535,7 @@
   <script src="home.js"></script>
   <script src="bookmarks.js"></script>
   <script src="views.js"></script>
+  <script src="spread-chart.js"></script>
   <script src="spread-lab.js"></script>
   <script src="session.js"></script>
   <script src="experience.js"></script>

@@ -156,6 +156,18 @@ scripts/         analyze-cli.js, preview.js (screenshots via Playwright with a m
                  smoke-electron.js (npm run smoke: launches the real app and clicks through it)
 ```
 
+## Spread lab
+
+**Steady movement** limits speed to 34% when crouch-walking and 52% while walking with Shift. The first-shot estimate separates stance, movement and intrinsic spread. With an AK-47 at 215 u/s, switching from 39% with Shift to crouch caps the simulation at 73.1 u/s.
+
+**Shift to crouch** lets you scrub a hypothetical transition. It interpolates speed and stance linearly. Releasing Shift selects the running curve after the first frame. The animation uses a normalized progression and makes no prediction about how many ticks braking takes.
+
+**Demo shots** compares the movement component alone during live rounds. A direct measurement requires the extra movement field in the CS2 firing event. Otherwise the shot engine reconstructs the component from recorded inaccuracy and the weapon penalty. The chart retains signed residuals and full sample precision. Its median absolute error covers the current selection. The stable posture filter requires a consistent, fully standing or fully crouched state across the two samples. It does not imply constant velocity.
+
+Near 34%, small differences between sampled and actual firing speed can produce large prediction errors. Use the zoom and the individual shot selector to inspect these cases. Historical weapon values may be missing, and changing a weapon parameter updates the prediction only.
+
+Run `node test/spread-dust2.cjs path/to/furia-vs-spirit-m2-dust2.dem` to exercise all three views in Electron. Set `COPE_SCREENSHOTS` to a directory to save the views.
+
 ## Status and known limits
 
 - **Tested with real recordings and local CS2 demo playback on Windows.** demoparser2's own test demo (de_mirage, 9 rounds) loads and analyzes in about 2.5 s, with key data detected. Run `COPE_TEST_DEMO=path/to/match.dem npm test` to check any demo. The opt-in live test checks the console playback clock. GSI camera confirmation is covered separately with simulated events.

@@ -38,6 +38,26 @@ test('labels preserve sustained nonstandard rates and count distinct clock times
 });
 
 const demo = 'mirage.dem';
+test('different folders, ambiguous names and a changed length cannot confirm playback', async () => {
+  const { recordingIdentity, readPosition } = require('../src/main/playback-monitor');
+  const a = 'C:/csgo/replays/match.dem', b = 'D:/replays/match.dem';
+  const identity = recordingIdentity(a, 'C:/csgo', [a, b]);
+  const line = (file, total = 3000) => 'Currently playing 60 of ' + total + ' ticks. File:' + file;
+  assert.equal(readPosition(line(b), identity), null);
+  assert.equal(readPosition(line('match.dem'), identity), null);
+  assert.equal(readPosition(line('REPLAYS/MATCH.dem'), identity).tick, 60);
+  const { client, monitor } = setup();
+  client.readDemoPosition = async () => line(a);
+  await monitor.poll(identity);
+  assert.equal(identity.total, 3000);
+  for (const text of [line(b), line(a, 9000), line('match.dem')]) {
+    const seek = monitor.seek(60, { pauseAtTarget: true });
+    client.readDemoPosition = async () => text;
+    await monitor.poll(identity);
+    assert.equal((await seek).ok, false);
+    assert.equal(monitor.previous, null);
+  }
+});
 const position = (tick, file = demo) => `Currently playing ${tick} of 3000 ticks. Minutes:0.78 File:${file}`;
 
 function setup() {

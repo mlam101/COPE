@@ -21,6 +21,7 @@ require('./isolated-electron.cjs')(async () => {
   const header = { meta: { ...raw.meta, file: path.basename(file) }, rounds: raw.rounds, players, movementRoster: players.map(p => p.steamid) };
   const saved = Object.fromEntries(players.map(p => [p.steamid, { ...analyzePlayer(raw, p.steamid, tickSource), timeline: [[900, 0, 1]] }]));
   new AnalysisCache(path.join(profile, 'analysis-cache')).write(file, { header, players: saved, all: [] });
+  require('./fixtures/match-cache.cjs')(profile, file, raw, players);
   let gsi;
   GsiServer.prototype.start = function () { gsi = this; return this; };
   Netcon.prototype.connect = function () { this.connected = true; this.emit('status', true); };
@@ -72,6 +73,19 @@ require('./isolated-electron.cjs')(async () => {
     assert.equal(await read("S.analysis.player.name"), 'Charlie');
     assert.equal(await hud("document.querySelector('#upLock b').textContent"), 'Charlie');
     assert.equal(await hud("document.querySelectorAll('.up-row').length"), 2);
+    // The lock keeps Charlie selected, but does not prove that the camera
+    // actually left Alpha. Even a fresh update for Alpha must fail.
+    const wrong = hud(`api.watchDuel('3', 2, ${second.firstContactTick})`);
+    await until(() => jumps.length === 1);
+    tick = jumps[0][0];
+    await until(() => cameras.length === 1);
+    observe('1');
+    assert.equal((await wrong).ok, false);
+    assert.equal(await read('S.analysis.player.name'), 'Charlie');
+    jumps.length = cameras.length = 0;
+    tick = 900;
+    await until(() => read('S.sync.anchorTick === 900'));
+    observe('1');
     await read("api.setSettings({followSpectated:false})");
     await hud("$('upLock').click()");
     await until(() => hud("O.analysis.player.name === 'Alpha' && !O.sync.playerLocked && $('upLock').ariaPressed === 'false'"));
@@ -91,6 +105,7 @@ require('./isolated-electron.cjs')(async () => {
     tick = target;
     await until(() => cameras.length === 1);
     assert.deepEqual(cameras, ['Charlie']);
+    observe('3');
     await until(() => hud("!$('upcoming').hidden && !$('upList').querySelector('button').disabled"));
     const seek = read(`api.gotoTick(${second.firstContactTick}, false, true)`);
     await until(() => read('S.sync.awaitingSeek'));

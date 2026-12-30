@@ -49,7 +49,38 @@ async function renderRecent(verify = true) {
 window.addEventListener('focus', () => {
   if (V.tab === 'home' && !opening && !document.querySelector('dialog[open]')) renderRecent();
 });
-new MutationObserver(()=>{if($('poolInfo'))drawRecent();}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+function qualityLabel(q) {
+  if (!q.total) return Messages.local('No shots');
+  if (q.status !== 'ready') return Messages.local('Local estimates');
+  const percent = new Intl.NumberFormat(document.documentElement.lang, {
+    style: 'percent', maximumFractionDigits: 2, roundingMode: 'floor',
+  }).format(q.judged / q.total);
+  return Messages.local('Coverage') + ' ' + percent;
+}
+function renderQuality(q) {
+  const button = $('dataQuality');
+  button.hidden = !q;
+  if (!q) return;
+  const t = Messages.local;
+  button.textContent = qualityLabel(q);
+  button.dataset.state = !q.total ? 'empty' : q.judged === q.total ? 'full' : 'partial';
+  button.title = t('Shot data quality') + ' · ' + q.judged + ' / ' + q.total;
+  $('qualityTitle').textContent = t('Shot data quality');
+  $('qualityScope').textContent = t('All players, from the end of freeze time to the end of each round.');
+  const counts = $('qualityCounts');
+  counts.replaceChildren();
+  for (const [label, value] of [
+    ['Gunshots recorded', q.total], ['Speed and limit measured', q.measured],
+    ['Measured with a verdict', q.judged], ['Missing measurement or verdict', q.total - q.judged],
+  ]) counts.append(node('span', t(label)), node('b', value.toLocaleString(document.documentElement.lang)));
+  $('qualityNote').textContent = t(!q.total ? 'No eligible gunshots in this demo.' :
+    q.status !== 'ready' ? 'Shot analysis unavailable. Local speed estimates are excluded from coverage.' :
+      'Coverage counts shots with speed, limit and a known verdict. It does not measure aim accuracy.');
+}
+new MutationObserver(()=>{
+  if ($('poolInfo')) drawRecent();
+  if (S.header) renderQuality(S.header.meta.coverage);
+}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 function demoTitle(name) {
   return String(name).replace(/^(?:duellens|cope)-(.+)-[0-9a-f]{16}\.dem$/i, '$1.dem');
 }
@@ -174,6 +205,12 @@ function drawRecent() {
     const badge=node('small',item.missing ? item.file : infoLabel,item.missing ? 'nm' : 'pool-tag');
     if(r?.players)badge.title=r.players.map(p=>p.name+' · '+p.duels.length).join('\n');
     title.append(badge);
+    if (item.coverage && !item.missing) {
+      const q = item.coverage;
+      const summary = node('small', qualityLabel(q) + ' · ' + q.judged + ' / ' + q.total, 'coverage-summary');
+      summary.title = Messages.local('Shot data quality');
+      title.append(summary);
+    }
     const action = item.missing ? 'Locate…' : item.active ? poolText("Back to match") : item.name ? 'Resume' : 'Open';
     const date = item.openedAt || item.savedAt;
     const info = item.missing ? "File not found" : date ? new Date(date).toLocaleDateString(S.settings?.language || 'en', { day: 'numeric', month: 'short', year: 'numeric' }) : '';

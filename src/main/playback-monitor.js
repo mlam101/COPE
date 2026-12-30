@@ -1,7 +1,27 @@
 'use strict';
 
 const path = require('node:path');
-const basename = (file) => path.win32.basename(file).toLowerCase();
+const normalize = file => path.win32.normalize(file).toLowerCase();
+
+// CS2 may return an absolute path, a path relative to game/csgo, or just
+// the filename. Never discard directory evidence or silently switch length.
+function recordingIdentity(file, root, others = []) {
+  const full = normalize(file), name = path.win32.basename(full);
+  const ambiguous = others.some(other => other && normalize(other) !== full &&
+    path.win32.basename(normalize(other)) === name);
+  return { full, name, root, ambiguous, total: null };
+}
+
+function matchesRecording(pos, identity) {
+  if (!pos || !identity || !pos.total) return false;
+  const ref = typeof identity === 'string' ? recordingIdentity(identity) : identity;
+  if (ref.total != null && pos.total !== ref.total) return false;
+  const actual = normalize(pos.file);
+  if (actual === ref.full) return true;
+  if (actual === ref.name) return !ref.ambiguous;
+  return !!ref.root && !path.win32.isAbsolute(actual) &&
+    normalize(path.win32.resolve(ref.root, actual)) === ref.full;
+}
 const rates = [0.1, 0.125, 0.25, 0.5, 1, 1.5, 2, 4, 8];
 const nearestRate = value => rates.reduce((a, b) => Math.abs(a - value) <= Math.abs(b - value) ? a : b);
 
@@ -16,7 +36,7 @@ function currentRecording(output) {
 }
 function readPosition(output, file) {
   const pos = currentRecording(output);
-  return pos && basename(pos.file) === basename(file) ? { tick: pos.tick, total: pos.total } : null;
+  return matchesRecording(pos, file) ? { tick: pos.tick, total: pos.total } : null;
 }
 
 class PlaybackMonitor {
@@ -149,6 +169,7 @@ class PlaybackMonitor {
       }
       const pos = readPosition(text, file);
       if (!pos) { this.lastSpeed = null; this.reset(); this.publish(); return; }
+      if (typeof file === 'object' && pos.tick > 0) file.total ??= pos.total;
       const now = Date.now();
       if (this.pending) {
         const { target, completed } = this.pending;
@@ -225,4 +246,4 @@ class PlaybackMonitor {
   }
 }
 
-module.exports = { PlaybackRateLabel, PlaybackMonitor, readPosition, currentRecording };
+module.exports = { PlaybackRateLabel, PlaybackMonitor, readPosition, currentRecording, recordingIdentity, matchesRecording };

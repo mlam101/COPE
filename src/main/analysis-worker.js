@@ -443,6 +443,7 @@ parentPort.on('message', async (msg) => {
       next.header.squads ??= require('./teams').readTeams(next);
       stopPreparation(current);
       current = next;
+      next.loadId = msg.id;
       // The desktop receives complete timelines with their details below.
       // Avoid cloning those same duels through two IPC hops twice on restore.
       const streaming = workerData?.preview && current.fromDisk && workerData.prepareTimelines;
@@ -451,12 +452,15 @@ parentPort.on('message', async (msg) => {
       reply({ ok: true, loadId: msg.id, header: current.header, board: current.board, details, savedPlayers, fromDisk: current.fromDisk, ms: Date.now() - t0 });
       current.board = null;
       if (workerData?.prepareTimelines) {
-        next.loadId = msg.id;
         next.importCamera = msg.importCamera;
         const priority = msg.waitForCamera ? new Promise(resolve => { next.chooseFirstPlayer = resolve; }) : null;
         next.preparationTask = prepareTimelines(next, msg.id, priority).catch(error =>
           parentPort.postMessage({ preparation: { loadId: msg.id, error: error.message } }));
       }
+    } else if (msg.type === 'spreadShots') {
+      if (!current || current.loadId !== msg.loadId) return reply({ ok: false });
+      ensureParsed(current);
+      reply({ ok: true, shots: require('../core/shot-engine').spreadShots(current.raw) });
     } else if (msg.type === 'firstPlayer') {
       if (current?.loadId === msg.loadId) {
         current.chooseFirstPlayer?.(msg.steamid);

@@ -109,6 +109,7 @@ function loadDemo(file, buf = fs.readFileSync(file), events = null, pending = nu
         file: path.basename(file), map: header.map_name || 'unknown', server: header.server_name || null,
         tickrate: 64, lastTick, weaponData: require('./weapon-versions').resolve(header.patch_version),
         shotEngine: { version: engine.version, status: report.status },
+        coverage: engine.coverage(fires, rounds, report.status),
       },
       players: [...names.values()].filter((p) => p.team === 2 || p.team === 3 || fires.some((f) => f.steamid === p.steamid)),
       rounds, fires, hurts, deaths, prediction:report.prediction,

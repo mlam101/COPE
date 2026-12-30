@@ -18,6 +18,55 @@ test('the lab covers every gun, the Zeus, and only selectable secondary modes', 
   assert.equal(S.profile('revolver', true).spread, 68);
 });
 
+test('steady motion caps do not leak into transitional or demo samples', () => {
+  const ak = S.profile('ak47');
+  assert.deepEqual(S.steady(39, true, true), { cap:34, pct:34 });
+  assert.deepEqual(S.steady(99, false, true), { cap:52, pct:52 });
+  assert.deepEqual(S.steady(39, false, false), { cap:100, pct:39 });
+  near(S.transition(ak,39,0,true).error,S.inaccuracy(ak,39,false,true));
+  near(S.transition(ak,39,50,true).pct,36.5);
+  assert.ok(S.transition(ak,39,50,true).move > S.transition(ak,39,50,false).move);
+  for (const release of [false,true]) {
+    const end = S.transition(ak,52,100,release);
+    near(end.error,4.81);
+    near(end.move,0);
+    near(end.pct,34);
+  }
+});
+
+test('lab uses ground shots from live rounds, signed movement slopes and full precision speed', () => {
+  const engine = require('../src/core/shot-engine');
+  const raw = { steamid:'42', weapon:'weapon_ak47', accuracy_mode:'0', on_ground:'1',
+    speed:'73.10', sample_speed:'73.102', game_inaccuracy:'0.041', game_move_term:'0.002719',
+    ducking:'1', stable_stance:'1', game_extra:'0' };
+  const rows = [{},{},{ game_extra:'1',game_move_term:'0' }, {game_move_term:'-0.0001'},
+    {on_ground:'0'},{game_move_term:''},{}].map((r,i)=>({...raw,...r,tick:String(i)}));
+  const fires = [];
+  engine.annotate(fires,{rows,index:engine.indexRows(rows)},[{steamid:'42'}]);
+  const shots = engine.spreadShots({fires,rounds:[{freezeEndTick:1,endTick:5}]});
+  assert.deepEqual(shots.map(s=>s.tick),[1,2,3]);
+  assert.deepEqual(shots.map(s=>s.direct),[false,true,false]);
+  near(shots[0].move,2.719);
+  near(shots[0].total,41);
+  near(shots[2].move,-0.1);
+  assert.ok(shots[0].stable);
+  const sample = S.comparison(S.profile('ak47'),shots,'42','duck',true)[0];
+  assert.ok(sample.pct > 34 && sample.expected > 10);
+  near(sample.delta,2.719-sample.expected);
+  assert.equal(S.comparison(S.profile('ak47'),shots,'42','walk').length,0);
+  assert.equal(S.comparison(S.profile('ak47'),shots,'43','duck').length,0);
+});
+
+test('comparison matches the firing mode and uses the Shift curve independently of total inaccuracy', () => {
+  const w = S.profile('awp',true);
+  const shot = { weapon:'awp',mode:1,walking:true,speed:39,move:4,total:200 };
+  const shots = [shot,{...shot,mode:0},{...shot,weapon:'aug'}];
+  const matches = S.comparison(w,shots);
+  assert.equal(matches.length,1);
+  near(matches[0].expected,w.move*5/61);
+  near(matches[0].delta,4-w.move*5/61);
+});
+
 test('first shot reference points from weapon data and recorded fire_bullets', () => {
   const ak = S.profile('ak47');
   near(S.inaccuracy(ak, 0), 6.41);
