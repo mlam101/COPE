@@ -812,6 +812,12 @@ ipcMain.handle('library:thumbnail', (e, map) => {
   return radar.request({thumbnail:map});
 });
 // The renderer can only request validated intervals from its current demo.
+ipcMain.handle('demo:spreadShots', async (e, key) => {
+  if (e.sender !== dashboard?.webContents || !key || state.header?.resumeKey !== key) return null;
+  const loadId = state.loadId;
+  const result = await ask({ type: 'spreadShots', loadId });
+  return result.ok && state.loadId === loadId && state.header?.resumeKey === key ? result.shots : null;
+});
 ipcMain.handle('radar:overview', (e, key) => {
   if (e.sender !== dashboard?.webContents || !state.header || key !== state.header.resumeKey) return null;
   return radar.request({map:state.header.meta.map});

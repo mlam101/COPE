@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('api', {
   poolRead:(file,key,identity)=>ipcRenderer.invoke('review:pool',file,key,identity),
   poolStamp:files=>ipcRenderer.invoke('review:catalog',files),
   goalDetails:key=>ipcRenderer.invoke('review:goalDetails',key),
+  spreadShots:key=>ipcRenderer.invoke('demo:spreadShots',key),
   poolRemove:key=>ipcRenderer.invoke('review:poolRemove',key),
   poolClear:()=>ipcRenderer.invoke('review:poolClear'),
   reviewPick:()=>ipcRenderer.invoke('review:pick'),

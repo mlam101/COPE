@@ -22,6 +22,37 @@
   }
   function radiusAt(slope, dist) { return dist * slope / 1000; }
 
+  // Only constrain sustained motion. A demo sample can be above either cap.
+  function steady(pct, crouch, walk) {
+    const cap = crouch ? THRESHOLD : walk ? WALK : 100;
+    return { cap, pct: Math.max(0, Math.min(cap, Number(pct) || 0)) };
+  }
+
+  // Illustration, not a tick simulation. At 0 we are still walking. Once
+  // Shift is released the unmodified curve applies while speed falls.
+  function transition(w, start, phase, release) {
+    const t = Math.min(1, Math.max(0, phase / 100));
+    const from = Math.max(THRESHOLD, Math.min(WALK, start));
+    const pct = THRESHOLD + (from - THRESHOLD) * (1 - t);
+    const base = (1 - t) * w.base + t * w.crouch;
+    const move = w.move * penaltyFraction(pct, !release || t === 0);
+    return { pct, base, move, error: base + move };
+  }
+
+  function comparison(w, shots, player, stance, movingOnly) {
+    const rows = [];
+    for (const shot of shots) {
+      if (shot.weapon !== w.key || (w.alt && shot.mode !== Number(w.secondary)) ||
+          (player && player !== shot.steamid)) continue;
+      const pose = shot.ducking ? 'duck' : shot.walking ? 'walk' : 'stand';
+      const pct = shot.speed * 100 / w.maxSpeed;
+      if ((stance && stance !== pose) || (movingOnly && pct <= THRESHOLD)) continue;
+      const expected = w.move * penaltyFraction(pct, pose === 'walk');
+      rows.push({ ...shot, pct, pose, expected, delta: shot.move - expected });
+    }
+    return rows;
+  }
+
   // Target silhouette, crosshair (0,0) on the head centre, units, y up.
   const HEAD_R = 4.5;
   const RECTS = [
@@ -71,5 +102,5 @@
   }
 
   return { WEAPONS, version: data.version, RANGES, THRESHOLD, FULL, WALK, profile,
-    penaltyFraction, inaccuracy, radiusAt, simulate, hitTest, HEAD_R, RECTS };
+    steady, transition, comparison, penaltyFraction, inaccuracy, radiusAt, simulate, hitTest, HEAD_R, RECTS };
 });

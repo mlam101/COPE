@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync, execFile } = require('node:child_process');
 const W = require('./weapons');
 
-const version = '1.17.3-3';
+const version = '1.17.3-4';
 const root = __dirname.includes('app.asar' + path.sep) ? process.resourcesPath : path.join(__dirname, '../../vendor');
 const executable = path.join(root, 'shotreport', 'bin', process.platform === 'win32' ? 'duellens-shots.exe' : 'duellens-shots');
 const available = () => fs.existsSync(executable);
@@ -62,6 +62,9 @@ function indexRows(rows) {
       airborne: r.on_ground === '0', scoped: r.scoped === '1', verdict,
       officialVerdict, recovery, recoverySkip: r.recovery_skip || null,
       inaccuracy: number(r.game_inaccuracy), spread: number(r.game_spread),
+      moveTerm: number(r.game_move_term), directMove: r.game_extra === '1',
+      ducking: r.ducking === '1', walking: r.walking === '1', accuracyMode: number(r.accuracy_mode),
+      sampleSpeed: number(r.sample_speed), stableStance: r.stable_stance === '1',
       verdictSource: r.verdict_source === 'fb' ? 'fire_bullets' : 'speed',
       shotAccurate: verdict === 'unknown' || verdict === 'at_limit' ? null : verdict === 'accurate',
       stoppedBeforeMs: number(r.ms_stopped_before), tooEarlyMs: number(r.ms_too_early),
@@ -105,12 +108,30 @@ async function readShotsAsync(file) {
   } catch (error) { return failed(error); }
 }
 
+function liveShot(rounds, tick, weapon) {
+  return W.isGun(weapon) && rounds.some(r => tick >= (r.freezeEndTick ?? r.startTick) &&
+    (r.endTick != null ? tick <= r.endTick : tick < (r.nextStartTick ?? Infinity)));
+}
+
+// Keep signed reconstruction residuals. The lab converts slopes to mrad only once.
+function spreadShots({ fires, rounds }) {
+  const shots = [];
+  for (const { tick, steamid, weapon, measurement: m } of fires) {
+    if (!liveShot(rounds, tick, weapon) || !m || m.airborne || !Number.isFinite(m.speed) ||
+        !Number.isFinite(m.inaccuracy) || !Number.isFinite(m.moveTerm) || m.accuracyMode == null) continue;
+    shots.push({ tick, steamid, weapon: W.weaponKey(weapon), mode: m.accuracyMode,
+      speed: m.sampleSpeed ?? m.speed, ducking: m.ducking, walking: m.walking,
+      stable: m.stableStance, direct: m.directMove,
+      move: m.moveTerm * 1000, total: m.inaccuracy * 1000 });
+  }
+  return shots;
+}
+
 // Count each fire event once across the roster, independent of duel attribution.
 function coverage(fires, rounds, status) {
   let total = 0, measured = 0, judged = 0;
   for (const { tick, weapon, measurement: m } of fires) {
-    if (!W.isGun(weapon) || !rounds.some(r => tick >= (r.freezeEndTick ?? r.startTick) &&
-      (r.endTick != null ? tick <= r.endTick : tick < (r.nextStartTick ?? Infinity)))) continue;
+    if (!liveShot(rounds, tick, weapon)) continue;
     total++;
     if (!Number.isFinite(m?.speed) || !Number.isFinite(m.limit) || m.limit <= 0) continue;
     measured++;
@@ -139,4 +160,4 @@ function annotate(fires, report, players) {
   fires.sort((a,b) => a.tick - b.tick);
 }
 
-module.exports = { available, version, readShots, readShotsAsync, indexRows, annotate, coverage, recoveryTicks, assessRecovery };
+module.exports = { available, version, readShots, readShotsAsync, indexRows, annotate, coverage, spreadShots, recoveryTicks, assessRecovery };

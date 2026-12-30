@@ -67,7 +67,7 @@ func writeDuelLens(path string) error {
 	for _, field := range shotColumns {
 		cols[field.name] = field.value
 	}
-	keys := strings.Fields("steamid tick weapon speed max_speed threshold scoped on_ground verdict verdict_source ms_stopped_before ms_too_early kept_moving burst_shot cause ms_since_cause hit hitgroup punched hit_punch_deg punch_too_early_ms duel game_inaccuracy game_spread")
+	keys := strings.Fields("steamid tick weapon speed max_speed threshold scoped on_ground verdict verdict_source ms_stopped_before ms_too_early kept_moving burst_shot cause ms_since_cause hit hitgroup punched hit_punch_deg punch_too_early_ms duel game_inaccuracy game_spread ducking walking game_extra game_move_term")
 	rows := make([]map[string]string, 0, len(data.shots))
 	for _, sh := range data.shots {
 		row := make(map[string]string, len(keys))
@@ -75,6 +75,10 @@ func writeDuelLens(path string) error {
 			row[k] = cols[k](shotRow{sh, r})
 		}
 		if sh.hasSample {
+			row["accuracy_mode"] = strconv.Itoa(sh.modeIndex)
+			// Rounding speed to the CSV's two decimals distorts the onset at 34%.
+			row["sample_speed"] = strconv.FormatFloat(sh.speed, 'g', -1, 64)
+			row["stable_stance"] = flag01(sh.stableStance)
 			row["within_limit"] = flag01(sh.speed <= sh.threshold)
 		}
 		writeRecoveryInputs(row, sh, data.tracks[sh.player], r.tm)

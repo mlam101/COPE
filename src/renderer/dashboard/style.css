@@ -263,6 +263,29 @@ td.notes { color: var(--ink-3); font-size: 11px; }
 .lab-legend, .lab-values { font-size: 12px; gap: 14px; color: var(--ink-2); margin-top: 8px; }
 .lab-legend span::before { content: ''; display: inline-block; vertical-align: middle; width: 22px; border-top: 2px solid var(--ink); margin-right: 5px; }
 #labWalkKey::before { border-color: var(--zone-edge); }
+.lab { --lab-duck: #bf9cff; }
+#labModes { margin-left: auto; }
+#labDuckKey::before { border-color: var(--lab-duck); border-top-style: dashed; }
+#labBreakdown, #labSummary { margin: 10px 0; padding: 8px 12px; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--surface-2); border-radius: 6px; justify-content: center; }
+#labBreakdown b, #labSummary b { margin-left: 5px; }
+#labBreakdown .dim { padding-left: 14px; border-left: 1px solid var(--line); }
+#labPhase { width: 100%; accent-color: var(--accent); }
+#labStart { width: 60px; }
+#labCurrent { margin-left: auto; color: var(--accent); font-variant-numeric: tabular-nums; }
+#labDetail { margin: 12px 0; }
+#labDetail dl { display: grid; grid-template-columns: auto 1fr; gap: 5px; color: var(--ink-2); }
+#labDetail dd { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+#labDetail select { margin: 0 0 10px 6px; max-width: 100%; }
+#labCurve.lab-records, #rvLabSlot #labCurve.lab-records { height: clamp(270px, 42vh, 500px); }
+.lab-dot { cursor: pointer; opacity: .75; }
+.lab-dot:hover { opacity: 1; stroke: var(--accent); stroke-width: 2; }
+.lab-direct::before, .lab-derived::before { content: ''; display: inline-block; margin-right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--hit); }
+.lab-derived::before { background: var(--lab-duck); }
+@media (max-width: 1160px) {
+  .lab-top { grid-template-columns: 116px 1fr 132px; gap: 12px; }
+  .lab-big { font-size: 40px; }
+  #labBreakdown { gap: 6px; }
+}
 .lab-legend { margin-top: 0; }
 #labCurve { height: clamp(145px, 20vh, 210px); }
 .lab-note .params label { display: grid; gap: 4px; }

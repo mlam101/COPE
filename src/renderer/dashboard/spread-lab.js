@@ -1,5 +1,5 @@
 'use strict';
-/* global api, V, F, Spread, $, svgEl */
+/* global api, S, V, F, Spread, $, svgEl, spreadChart */
 // The simulator is shared by the standalone and match-backed progress views.
 const renderLab = (() => {
   const groups = { rifle: 'Rifles', sniper: 'Sniper rifles', pistol: 'Pistols', smg: 'SMGs',
@@ -76,15 +76,11 @@ const renderLab = (() => {
   };
   $('labWalk').onchange = e => {
     state.walk = e.target.checked;
-    if (state.walk) {
-      state.crouch = false;
-      state.pct = Math.min(state.pct, Spread.WALK);
-    }
+    if (state.walk) state.crouch = false;
     render();
   };
   $('labSpeed').oninput = e => {
     state.pct = +e.target.value;
-    if (state.pct > Spread.WALK) state.walk = false;
     render();
   };
   const presets = document.querySelectorAll('.lab-presets button');
@@ -122,37 +118,121 @@ const renderLab = (() => {
     stats.innerHTML = `<div><span>${label}</span><b>${F.pct(sim.hit, sim.hit < 0.1 ? 1 : 0)}</b></div><div><span>${headLabel}</span><b>${F.pct(sim.head, sim.head < 0.1 ? 1 : 0)}</b><span class="dim">${odds}</span></div>`;
     container.appendChild(stats);
   }
-  function labCurve(container, w) {
-    container.innerHTML = '';
-    const W = container.clientWidth || 520, H = container.clientHeight || 210, m = { l: 44, r: 12, t: 24, b: 28 };
-    const svg = svgEl('svg', { width: W, height: H, class: 'chart', role: 'img', 'aria-label': 'Movement inaccuracy by speed' }, container);
-    const maxI = Math.max(1, Spread.inaccuracy(w, 100, state.crouch) * 1.05);
-    const x = (p) => m.l + (p / 100) * (W - m.l - m.r), y = (v) => H - m.b - (v / maxI) * (H - m.t - m.b);
-    svgEl('rect', { x: x(0), y: m.t, width: x(Spread.THRESHOLD) - x(0), height: H - m.t - m.b, fill: 'var(--zone)' }, svg);
-    for (let i = 0; i <= 4; i++) {
-      const v = (maxI / 4) * i;
-      svgEl('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)' }, svg);
-      svgEl('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = v.toFixed(maxI < 10 ? 2 : 0);
-    }
-    for (const p of [0, Spread.THRESHOLD, Spread.WALK, ...(W > 960 ? [Spread.FULL] : []), 100]) svgEl('text', { x: x(p), y: H - 8, 'text-anchor': p === 0 ? 'start' : p === 100 ? 'end' : 'middle', class: 'axis-label' }, svg).textContent = p + '%';
-    svgEl('text', { x: m.l + 4, y: m.t + 12, class: 'axis-label zone-label' }, svg).textContent = 'no penalty';
-    function curve(walking, end, stroke) {
-      // Sample in penalty space so the steep onset stays smooth near 34%.
-      let d = 'M' + x(0) + ',' + y(Spread.inaccuracy(w, 0, state.crouch));
-      const steps = walking ? 1 : 120;
-      for (let i = 0; i <= steps; i++) {
-        const p = Spread.THRESHOLD + (end - Spread.THRESHOLD) * (i / steps) ** (walking ? 1 : 4);
-        d += 'L' + x(p).toFixed(2) + ',' + y(Spread.inaccuracy(w, p, state.crouch, walking)).toFixed(2);
+  const mrad = n => n.toFixed(2) + ' mrad';
+  const speed = (w, pct) => +(w.maxSpeed * pct / 100).toFixed(2) + ' u/s';
+  let mode = 'steady', frame = 0, dataset;
+  const phase = $('labPhase'), start = $('labStart'), release = $('labRelease');
+  const player = $('labPlayer'), pose = $('labPose'), moving = $('labMoving'), shot = $('labShot');
+  const modes = Array.from($('labModes').children);
+
+  function pause() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    $('labPlay').textContent = 'Play transition';
+  }
+  $('labPlay').onclick = () => {
+    if (frame) return pause();
+    if (+phase.value === 100) phase.value = 0;
+    const origin = performance.now() - 40 * +phase.value;
+    $('labPlay').textContent = 'Pause';
+    function advance(now) {
+      if (!$('labTransition').offsetWidth) return pause();
+      const p = Math.min(100, Math.floor((now-origin)/40));
+      if (p !== +phase.value) {
+        phase.value = p;
+        render();
       }
-      if (!walking) d += 'H' + x(100);
-      svgEl('path', { d, fill: 'none', stroke, 'stroke-width': 2 }, svg);
+      if (p >= 100) pause();
+      else frame = requestAnimationFrame(advance);
     }
-    curve(false, Spread.FULL, 'var(--ink)');
-    if (!state.crouch) curve(true, Spread.WALK, 'var(--zone-edge)');
-    const cur = Spread.inaccuracy(w, state.pct, state.crouch, state.walk);
-    svgEl('line', { x1: x(state.pct), x2: x(state.pct), y1: m.t, y2: H - m.b, stroke: 'var(--accent)', 'stroke-dasharray': '3 3' }, svg);
-    svgEl('circle', { cx: x(state.pct), cy: y(cur), r: 5, fill: 'var(--accent)', stroke: 'var(--surface)', 'stroke-width': 2 }, svg);
-    svgEl('text', { x: m.l - 6, y: 10, 'text-anchor': 'end', class: 'axis-label' }, svg).textContent = 'mrad';
+    frame = requestAnimationFrame(advance);
+  };
+  phase.oninput = () => { pause(); render(); };
+  start.onchange = release.onchange = () => {
+    pause();
+    start.value = Math.max(Spread.THRESHOLD, Math.min(Spread.WALK, Math.round(+start.value)));
+    render();
+  };
+  for (const b of modes) b.onclick = () => {
+    if (mode === b.dataset.mode) return;
+    pause();
+    if (b.dataset.mode === 'transition' && mode === 'steady') {
+      start.value = state.walk && state.pct > Spread.THRESHOLD ? state.pct : Spread.WALK;
+      phase.value = 0;
+    }
+    mode = b.dataset.mode;
+    render();
+  };
+  const stable = $('labStable'), zoom = $('labZoom');
+  for (const el of [player,pose,moving,stable,zoom]) el.onchange = render;
+  $('labRetry').onclick = () => { dataset = null; render(); };
+  api.on('demo:loaded', () => { dataset = null; pause(); });
+
+  function fetchShots(key) {
+    const current = dataset = { key, names:new Map(), status:'Reading demo…' };
+    player.replaceChildren(new Option('All players',''));
+    pose.value = '';
+    moving.checked = stable.checked = zoom.checked = false;
+    if (!key) {
+      current.status = 'Open a demo to compare shots.';
+      return;
+    }
+    for (const p of S.header.players) {
+      current.names.set(p.steamid, p.name);
+      player.add(new Option(p.name, p.steamid));
+    }
+    api.spreadShots(key).catch(() => null).then(shots => {
+      if (dataset !== current || key !== S.header?.resumeKey) return;
+      current.shots = shots;
+      current.status = shots ? 'No comparable ground shots for this selection.' : 'Shot data unavailable.';
+      if (mode === 'demo') render();
+    });
+  }
+
+  function demoChart(w) {
+    const key = S.header?.resumeKey;
+    if (!dataset || dataset.key !== key) fetchShots(key);
+    const bounds = zoom.checked ? [33.75,35.25] : null;
+    const rows = Spread.comparison(w,dataset.shots || [],player.value,pose.value,moving.checked)
+      .filter(r => (!stable.checked || r.stable) && (!bounds || (r.pct >= bounds[0] && r.pct <= bounds[1])));
+    $('labMap').textContent = S.header?.meta?.map || '';
+    $('labStatus').textContent = rows.length ? '' : dataset.status;
+    $('labRetry').hidden = dataset.shots !== null;
+    $('labDetail').hidden = $('labSummary').hidden = !rows.length;
+    $('labLimit').hidden = true;
+    $('labExplain').textContent = 'Ground shots during live rounds. Only the movement penalty is compared. Total inaccuracy also includes weapon recovery.';
+    $('labModel').textContent = 'Direct values come from CS2. Otherwise the engine subtracts the estimated weapon penalty from recorded inaccuracy. Near 34%, small speed differences matter.';
+    const direct = rows.filter(r => r.direct).length;
+    $('labDirect').textContent = direct;
+    $('labDerived').textContent = rows.length - direct;
+    const errors = rows.map(r => Math.abs(r.delta)).sort((a,b) => a-b);
+    const half = Math.floor(errors.length/2);
+    $('labMedian').textContent = errors.length ? mrad((errors[half]+errors[Math.floor((errors.length-1)/2)])/2) : '—';
+    const old = shot.value;
+    shot.replaceChildren(...rows.map(r => new Option((dataset.names.get(r.steamid) || r.steamid)+' · Tick '+r.tick, r.steamid+':'+r.tick)));
+    shot.value = old;
+    function pick(i) {
+      shot.selectedIndex = i;
+      const r = rows[i];
+      if (r) {
+        $('labObservedPose').textContent = {stand:'Without Shift',walk:'Walking (Shift)',duck:'crouched'}[r.pose];
+        $('labObservedSpeed').textContent = +r.speed.toFixed(4)+' u/s · '+ +r.pct.toFixed(4)+'%';
+        $('labMethod').textContent = r.direct ? 'Direct' : 'Reconstructed';
+        $('labStance').textContent = r.stable ? 'Stable posture confirmed across two ticks.' : 'Stable posture unconfirmed. A transition is possible.';
+        $('labTotal').textContent = mrad(r.total);
+        $('labObserved').textContent = mrad(r.move);
+        $('labPredicted').textContent = mrad(r.expected);
+        $('labDelta').textContent = (r.delta>0 ? '+' : '')+mrad(r.delta);
+        $('labLimit').hidden = r.pct <= Spread.steady(100,r.ducking,r.walking).cap;
+        $('labLimit').textContent = r.stable && r.ducking
+          ? 'The recorded speed exceeds the crouch limit despite a stable posture. Speed alone cannot establish the exact penalty.'
+          : 'Above steady speed. The model uses the recorded posture and speed without limiting them.';
+      }
+      spreadChart($('labCurve'), w, { mode, rows, selected:i, pick, bounds });
+    }
+    shot.onchange = () => pick(shot.selectedIndex);
+    const example = rows.findIndex(r => r.ducking && r.pct > Spread.THRESHOLD);
+    pick(shot.selectedIndex >= 0 ? shot.selectedIndex : Math.max(0,example));
   }
   function parameters(w, id) {
     const params = $('labParams');
@@ -181,8 +261,11 @@ const renderLab = (() => {
     const selected = $('labHistorical').checked && catalog.historical || catalog.current;
     const base = selected.weapons[state.weapon];
     state.alt = !!base.alt && (state.alt ?? defaultAlt(base));
-    state.pct = Math.max(0, Math.min(100, Number(state.pct) || 0));
-    state.walk = !!state.walk && !state.crouch && state.pct <= Spread.WALK;
+    state.walk = !!state.walk && !state.crouch;
+    const { cap, pct } = Spread.steady(state.pct, state.crouch, state.walk);
+    state.pct = pct;
+    $('labSpeed').max = cap;
+    $('labCap').textContent = cap + '%';
     const id = [selected.version, state.weapon, state.alt].join(':');
     const w = { ...Spread.profile(state.weapon, state.alt, selected.weapons), ...overrides.get(id) };
     remembered.set(w.cls, state.weapon);
@@ -196,9 +279,18 @@ const renderLab = (() => {
     $('labAlt').checked = state.alt;
     $('labCrouch').checked = !!state.crouch;
     $('labWalk').checked = state.walk;
-    $('labWalkKey').hidden = !!state.crouch;
-    $('labLimit').hidden = !state.crouch || state.pct <= Spread.THRESHOLD;
-    const pct = state.pct;
+    for (const b of modes) b.setAttribute('aria-pressed', b.dataset.mode === mode);
+    const demo = mode === 'demo', changing = mode === 'transition';
+    $('labSteady').hidden = changing || demo;
+    $('labDemo').hidden = !demo;
+    $('labTransition').hidden = !changing;
+    $('labRanges').hidden = $('labBreakdown').hidden = demo;
+    $('labDetail').hidden = $('labLimit').hidden = true;
+    $('labCurve').classList.toggle('lab-records',demo);
+    $('labGraphTitle').textContent = demo ? 'Movement penalty by speed' : changing ? 'Transition progress' : 'Movement inaccuracy by speed';
+    $('labRunKey').textContent = changing ? 'Inaccuracy (mrad)' : 'Without Shift';
+    $('labWalkKey').textContent = changing ? 'Speed (%)' : 'Walking (Shift)';
+    $('labDuckKey').hidden = demo || changing;
     $('labSpeed').value = pct;
     $('labPct').textContent = pct + '%';
     $('labPct').className = 'lab-big ' + (pct <= Spread.THRESHOLD ? 'acc' : 'mov');
@@ -209,8 +301,6 @@ const renderLab = (() => {
       b.classList.toggle('on', active);
       b.setAttribute('aria-pressed', active);
     }
-    const error = Spread.inaccuracy(w, pct, state.crouch, state.walk);
-    $('labValue').textContent = error.toFixed(2) + ' mrad';
     $('labName').textContent = w.name;
     const source = overrides.has(id) ? 'custom' : selected === catalog.historical ? 'historical' : catalog.source;
     if ($('labSource').dataset.source !== source) {
@@ -218,6 +308,23 @@ const renderLab = (() => {
       $('labOrigin').textContent = sourceNames[source];
     }
     $('labVersion').textContent = 'CS2 ' + selected.version;
+    parameters(w, id);
+    if (demo) return demoChart(w);
+    const step = changing ? Spread.transition(w,+start.value,+phase.value,release.checked) : null;
+    const error = step?.error ?? Spread.inaccuracy(w, pct, state.crouch, state.walk);
+    const floor = step?.base ?? (state.crouch ? w.crouch : w.base);
+    $('labValue').textContent = mrad(error);
+    $('labBase').textContent = mrad(floor);
+    $('labMove').textContent = mrad(error-floor);
+    $('labIntrinsic').textContent = mrad(w.spread);
+    if (changing) {
+      $('labCurrent').textContent = step.pct.toFixed(1)+'% · '+speed(w,step.pct);
+      $('labExplain').textContent = release.checked
+        ? 'Releasing Shift switches immediately to the running curve. The penalty falls as speed approaches 34%.'
+        : 'This illustration keeps the Shift curve until speed drops to 34%.';
+    } else {
+      $('labExplain').textContent = 'Crouch-walking stops at 34% of maximum speed. Shift-walking reaches 52%. Both have zero movement penalty up to 34% in this model.';
+    }
     $('labModel').textContent = w.pellets > 1
       ? 'Estimate per pellet. The fixed pattern of a full shell is not simulated.'
       : w.key === 'taser' ? 'Estimated contact within Zeus range. Aim at the head of a stationary target.'
@@ -231,8 +338,8 @@ const renderLab = (() => {
       wrap.appendChild(c);
       rangeCard(c, r, w, error);
     }
-    if ($('labCurve').offsetWidth) labCurve($('labCurve'), w);
-    parameters(w, id);
+    spreadChart($('labCurve'), w, { mode, pct:step?.pct ?? pct, error,
+      phase:+phase.value, start:+start.value, release:release.checked });
   }
   window.addEventListener('resize', () => { if ($('labCurve').offsetWidth) render(); });
   return render;
